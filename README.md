@@ -3,7 +3,7 @@
   <h1>SoSo Music</h1>
   <p>Your favorites, new discoveries and lyrics in a music player for Windows and Linux.</p>
   <p><a href="https://github.com/CatJAM223/SoSo-Music/releases">Download</a> · <a href="README.ru.md">Русский</a> · <a href="https://github.com/CatJAM223/SoSo-Music/issues">Report an issue</a></p>
-  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/Linux-x64-444" alt="Linux x64"> <img src="https://img.shields.io/badge/version-4.2.6-eab308" alt="Version 4.2.6"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a></p>
+  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/Linux-x64-444" alt="Linux x64"> <img src="https://img.shields.io/badge/version-4.3.1-eab308" alt="Version 4.3.1"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a></p>
 </div>
 
 Search SoundCloud and YouTube Music, build a personal library, and let **My Wave** find your next track. Switch between listening, karaoke and guitar practice without leaving the player.
@@ -34,8 +34,8 @@ Search SoundCloud and YouTube Music, build a personal library, and let **My Wave
 
 Download the `.deb` or `.AppImage` file from [GitHub Releases](https://github.com/CatJAM223/SoSo-Music/releases). Run the commands below in the download folder.
 
-- **Ubuntu and Debian.** Run `sudo apt install ./SoSo-Music-4.2.6-linux-amd64.deb`, then open **SoSo Music** from the application menu.
-- **Portable AppImage.** Run `chmod +x SoSo-Music-4.2.6-linux-x86_64.AppImage` and open the file.
+- **Ubuntu and Debian.** Run `sudo apt install ./SoSo-Music-4.3.1-linux-amd64.deb`, then open **SoSo Music** from the application menu.
+- **Portable AppImage.** Run `chmod +x SoSo-Music-4.3.1-linux-x86_64.AppImage` and open the file.
 
 Closing the main window on Linux exits the player. Tray behavior and global shortcuts depend on your desktop environment. Wayland may limit overlay positioning. The `.deb` installs a launcher and registers support for `sosomusic://` links with the desktop environment.
 
@@ -121,7 +121,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Some checks la
 
 GitHub Actions runs `test:all`, including formatting, types, architecture, Node, Electron UI and deliberate regression sensitivity checks. Built main/preload and the production YouTube adapter are checked after building. Per-step logs are written to `scratch/check-logs` and uploaded on CI failures. Documentation-only and empty pushes do not start CI; newer runs cancel outdated ones.
 
-CI also builds the Linux packages and checks the production Electron bundle on Ubuntu. Run **Desktop release** manually to download the Windows and Linux build artifacts. A tag matching the package version, such as `v4.2.6`, publishes both platforms with SHA-256 checksums and the corresponding release notes.
+CI also builds the Linux packages and checks the production Electron bundle on Ubuntu. Run **Desktop release** manually to download the Windows and Linux build artifacts. A tag matching the package version, such as `v4.3.1`, publishes both platforms with SHA-256 checksums and the corresponding release notes.
 
 ### Project layout
 
