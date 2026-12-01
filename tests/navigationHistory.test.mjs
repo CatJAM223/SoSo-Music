@@ -53,6 +53,33 @@ test('Returning from a playlist preserves all My Music tabs and their filters', 
   }
 });
 
+test('Playlist edits refresh old visits and deleting the playlist removes those visits', () => {
+  const playlist = { id: 'one', name: 'Before' };
+  let state = navigate(initialNavigationHistory, 'playlist_one', { playlist });
+  state = reduce(state, {
+    type: 'snapshot',
+    id: current(state).id,
+    page: { playlistQuery: 'Song' },
+  });
+  state = navigate(state, 'playlist_two', { playlist: { id: 'two', name: 'Other' } });
+  state = navigate(state, 'playlist_one', { playlist });
+
+  const updated = { ...playlist, name: 'After', description: 'Edited', cover_url: '' };
+  state = reduce(state, { type: 'playlist-updated', playlist: updated });
+  assert.deepEqual(current(state).playlist, updated);
+  const firstVisit = current(reduce(reduce(state, { type: 'back' }), { type: 'back' }));
+  assert.deepEqual(firstVisit.playlist, updated);
+  assert.equal(firstVisit.page.playlistQuery, 'Song');
+
+  state = reduce(state, { type: 'playlist-deleted', playlistId: playlist.id });
+  assert.equal(current(state).view, 'discover');
+  assert.deepEqual(
+    state.entries.map((entry) => entry.view),
+    ['discover', 'playlist_two', 'discover'],
+  );
+  assert.equal(current(reduce(state, { type: 'back' })).playlist.name, 'Other');
+});
+
 test('Separate searches do not overwrite each other; late writes target their original entry', () => {
   let state = navigate(initialNavigationHistory, 'search', { searchQuery: 'first' });
   const first = current(state).id;

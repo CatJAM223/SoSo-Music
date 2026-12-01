@@ -27,6 +27,12 @@ function Probe() {
   return (
     <>
       <WallpaperBackground />
+      <button
+        data-probe="background-pause"
+        onClick={() => theme.setPauseBackgroundOnBlur(!theme.pauseBackgroundOnBlur)}
+      >
+        Pause wallpaper when unfocused
+      </button>
       <button data-probe="select" onClick={() => void run('select')}>
         Select wallpaper
       </button>

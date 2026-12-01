@@ -11,13 +11,14 @@ import {
 } from '../../utils/artistParser.ts';
 import { fixMojibake, isMojibake } from '../../utils/formatters.ts';
 import { parseSoundCloudTags } from '../../utils/genreSearch.ts';
+import { resizeSoundCloudArtwork } from '../../utils/trackArtwork.ts';
 
 /**
  * Converts any SoundCloud artwork/avatar URL variant to high definition 500x500
  */
 export function toSoundCloudHdCover(url?: string | null): string {
   if (!url || typeof url !== 'string') return '';
-  return url.replace(/-(?:large|t300x300|crop|small|badge)\./, '-t500x500.');
+  return resizeSoundCloudArtwork(url, 't500x500');
 }
 
 export function cleanSoundCloudPlaylistId(id?: string | number): string {
@@ -231,7 +232,7 @@ export function transformSCTrack(item: any): Track | null {
       id: `sc_track_album_${item.id}`,
       title: albumTitle,
       cover: finalCover,
-      cover_small: finalCover,
+      cover_small: rawArtwork,
       cover_medium: finalCover,
       cover_big: finalCover,
       cover_xl: finalCover,

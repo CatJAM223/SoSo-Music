@@ -36,6 +36,10 @@ import type {
   ZapretCheckResult,
 } from '../../../../shared/types';
 import { createLanPairingPayload } from '../../../../shared/utils/lanSyncPairing';
+import {
+  DEFAULT_OVERLAY_OPACITY,
+  MIN_OVERLAY_OPACITY,
+} from '../../../../shared/utils/desktopControls';
 import { SettingsAbout } from './SettingsAbout';
 import { SettingsOverview } from './SettingsOverview';
 import { SettingsAppearance } from './SettingsAppearance';
@@ -103,6 +107,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const settingsDialog = useNativeModal();
   const lastFm = useLastFmKeySettings(isOpen && activeTab === 'api');
   const overlay = useOverlaySettings(isOpen && activeTab === 'integrations');
+  const overlayOpacityId = settingsId + '-overlay-opacity';
   const [showApiHelp, setShowApiHelp] = useState(false);
   const [showYouTubeSessionHelp, setShowYouTubeSessionHelp] = useState(false);
   const { youtubeAccount, youtubeAccountBusy, youtubeAccountFeedback, handleYouTubeAccount } =
@@ -311,9 +316,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Offline Cache stats state
-  const [cacheStats, setCacheStats] = useState<{ count: number; formattedSize: string }>({
+  const [cacheStats, setCacheStats] = useState({
     count: 0,
     formattedSize: '0 MB',
+    pendingRemovals: 0,
   });
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [confirmCacheClear, setConfirmCacheClear] = useState(false);
@@ -332,6 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCacheStats({
         count: stats.count,
         formattedSize: stats.formattedSize,
+        pendingRemovals: stats.pendingRemovals,
       });
     } catch (e) {
       console.error('Error loading cache stats:', e);
@@ -1008,6 +1015,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="settings-row-note">
                   {t('В играх используйте оконный режим или окно без рамок.')}
                 </p>
+                <div className="settings-row">
+                  <label className="settings-row-copy" htmlFor={overlayOpacityId}>
+                    <strong>{t('Непрозрачность оверлея')}</strong>
+                  </label>
+                  <div className="settings-row-control settings-range-control overlay-opacity-control">
+                    <input
+                      id={overlayOpacityId}
+                      ref={overlay.opacityInput}
+                      type="range"
+                      min={MIN_OVERLAY_OPACITY}
+                      max={DEFAULT_OVERLAY_OPACITY}
+                      step={1}
+                      value={overlay.opacity ?? DEFAULT_OVERLAY_OPACITY}
+                      aria-valuetext={overlay.opacity === null ? undefined : overlay.opacity + '%'}
+                      disabled={
+                        overlay.opacity === null || !window.electronAPI?.setPlayerOverlayOpacity
+                      }
+                      onChange={(event) => overlay.setOpacity(event.currentTarget.valueAsNumber)}
+                    />
+                    <span aria-hidden="true">
+                      {overlay.opacity === null ? '—' : overlay.opacity + '%'}
+                    </span>
+                  </div>
+                </div>
                 <div className="settings-row overlay-position-row">
                   <div className="settings-row-copy">
                     <strong>{t('Положение на экране')}</strong>
@@ -1357,7 +1388,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ref={cacheClearButton}
                     type="button"
                     className="settings-action"
-                    disabled={cacheStats.count === 0 || isClearingCache}
+                    disabled={(!cacheStats.count && !cacheStats.pendingRemovals) || isClearingCache}
                     onClick={() => setConfirmCacheClear(true)}
                   >
                     {isClearingCache ? t('Очищаем…') : t('Очистить кэш')}

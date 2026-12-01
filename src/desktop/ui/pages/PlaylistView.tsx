@@ -1,25 +1,26 @@
 import { useLocale } from '../../../shared/i18n/useLocale';
 import { t } from '../../../shared/i18n/locale';
 import React, { useEffect, useState, useMemo } from 'react';
-import { ListMusic, Play, Trash2, Music, Search, X, Plus, ImagePlus } from 'lucide-react';
+import { ListMusic, Play, Music, Search, X, Plus, Pencil } from 'lucide-react';
 import { Playlist, Track } from '../../../shared/types';
 import { TasteContextMenu } from '../../../shared/components/TasteContextMenu';
 import { TrackTable } from '../components/TrackTable';
 import { useAudioControls } from '../../../shared/context/AudioContext';
-import { ConfirmDeleteModal } from '../components/modals/ConfirmDeleteModal';
+import { EditPlaylistModal } from '../components/modals/EditPlaylistModal';
 import { AddTrackToPlaylistModal } from '../components/modals/AddTrackToPlaylistModal';
 import { usePlaylistTracks } from '../../../shared/hooks/usePlaylistTracks';
 import { platformBridge } from '../../../shared/bridge/platformBridge';
 import { CatLoader } from '../components/CatLoader';
-import { preparePlaylistCover } from '../../../shared/utils/playlistCover';
 import { playlistDescription } from '../../../shared/utils/playlistDescription';
+import './PlaylistView.css';
 
 interface PlaylistViewProps {
   playlist: Playlist;
   initialQuery?: string;
   onQueryChange?: (query: string) => void;
   onOpenAddToPlaylist: (track: Track) => void;
-  onPlaylistDeleted: () => void;
+  onPlaylistUpdated: (playlist: Playlist) => void;
+  onPlaylistDeleted: (playlistId: string) => void;
   onNavigateToArtist?: (artist: { id?: string | number; name: string }) => void;
   onNavigateToAlbum?: (album: any) => void;
   onNavigateToSearch?: (query?: string) => void;
@@ -30,6 +31,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   initialQuery = '',
   onQueryChange,
   onOpenAddToPlaylist,
+  onPlaylistUpdated,
   onPlaylistDeleted,
   onNavigateToArtist,
   onNavigateToAlbum,
@@ -42,25 +44,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     onQueryChange?.(searchQuery);
   }, [searchQuery, onQueryChange]);
   const [isAddTrackModalOpen, setIsAddTrackModalOpen] = useState(false);
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [coverUrl, setCoverUrl] = useState(playlist.cover_url || '');
-  const [coverError, setCoverError] = useState('');
-
-  useEffect(() => setCoverUrl(playlist.cover_url || ''), [playlist.id, playlist.cover_url]);
-
-  const handleCoverChange = async (file?: File) => {
-    if (!file) return;
-    try {
-      const next = await preparePlaylistCover(file);
-      if (!(await platformBridge.setPlaylistCover(playlist.id, next)))
-        throw new Error(t('Не удалось сохранить обложку.'));
-      setCoverUrl(next);
-      setCoverError('');
-      window.dispatchEvent(new CustomEvent('soso:playlists-updated'));
-    } catch (error) {
-      setCoverError(error instanceof Error ? error.message : t('Не удалось загрузить обложку.'));
-    }
-  };
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
   const queryLower = searchQuery.trim().toLowerCase();
   const filteredTracks = useMemo(() => {
@@ -84,10 +68,13 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   };
 
   const confirmDelete = async () => {
-    await platformBridge.deletePlaylist(playlist.id);
-    setIsDeleteModalOpen(false);
-    window.dispatchEvent(new CustomEvent('soso:playlists-updated'));
-    onPlaylistDeleted();
+    if (!(await platformBridge.deletePlaylist(playlist.id)))
+      throw new Error(t('Не удалось удалить плейлист.'));
+    setIsEditModalOpen(false);
+    window.dispatchEvent(
+      new CustomEvent('soso:playlists-updated', { detail: { playlistId: playlist.id } }),
+    );
+    onPlaylistDeleted(playlist.id);
   };
 
   const totalDurationSeconds = tracks.reduce((sum, track) => sum + (track.duration || 180), 0);
@@ -96,16 +83,27 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     <div className="space-y-8 animate-fade-in">
       {/* Playlist Hero Banner */}
       <div className="relative rounded-2xl overflow-hidden bg-slate-50 dark:bg-zinc-900 p-4 sm:p-6 md:p-8 border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
-        <div className="w-24 h-24 sm:w-40 sm:h-40 md:w-48 md:h-48 rounded-xl bg-slate-200 dark:bg-zinc-800 flex items-center justify-center shrink-0 overflow-hidden">
-          {coverUrl ? (
+        <div className="relative w-24 h-24 sm:w-40 sm:h-40 md:w-48 md:h-48 rounded-xl bg-slate-200 dark:bg-zinc-800 flex items-center justify-center shrink-0 overflow-hidden">
+          {playlist.cover_url ? (
             <img
-              src={coverUrl}
+              src={playlist.cover_url}
               alt={t('Обложка плейлиста')}
+              width={192}
+              height={192}
               className="w-full h-full object-cover"
             />
           ) : (
             <ListMusic className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-soso-brand" />
           )}
+          <button
+            type="button"
+            aria-label={t('Редактировать плейлист')}
+            aria-haspopup="dialog"
+            onClick={() => setIsEditModalOpen(true)}
+            className="playlist-cover-edit"
+          >
+            <Pencil aria-hidden="true" className="playlist-cover-edit-icon" />
+          </button>
         </div>
 
         <div className="space-y-2 sm:space-y-3 flex-1 min-w-0 text-center sm:text-left w-full">
@@ -120,39 +118,6 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               {playlistDescription(playlist.description)}
             </p>
           )}
-          <div className="flex items-center justify-center sm:justify-start gap-3 text-xs">
-            <label className="inline-flex items-center gap-1 cursor-pointer text-soso-brand font-semibold">
-              <ImagePlus className="w-4 h-4" /> {t(' Загрузить обложку')}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(event) => {
-                  void handleCoverChange(event.target.files?.[0]);
-                  event.target.value = '';
-                }}
-              />
-            </label>
-            {coverUrl && (
-              <button
-                type="button"
-                onClick={async () => {
-                  if (await platformBridge.setPlaylistCover(playlist.id, '')) {
-                    setCoverUrl('');
-                    window.dispatchEvent(new CustomEvent('soso:playlists-updated'));
-                  }
-                }}
-              >
-                {t('Убрать')}
-              </button>
-            )}
-            {coverError && (
-              <span role="alert" className="text-red-500">
-                {coverError}
-              </span>
-            )}
-          </div>
-
           <div className="pt-1 sm:pt-2 flex items-center justify-center sm:justify-start gap-2.5 sm:gap-4 flex-wrap">
             <button
               onClick={handlePlayAll}
@@ -174,13 +139,6 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
             </button>
 
             <TasteContextMenu scope="playlist" id={playlist.id} label={playlist.name} />
-            <button
-              onClick={() => setIsDeleteModalOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-full bg-white dark:bg-zinc-800/80 hover:bg-red-50 dark:hover:bg-red-500/20 text-slate-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 text-xs font-semibold border border-slate-200 dark:border-zinc-700 transition-colors shadow-xs"
-            >
-              <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>{t('Удалить плейлист')}</span>
-            </button>
           </div>
         </div>
       </div>
@@ -261,14 +219,15 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         onClose={() => setIsAddTrackModalOpen(false)}
       />
 
-      {/* Styled Delete Confirmation Modal */}
-      <ConfirmDeleteModal
-        isOpen={isDeleteModalOpen}
-        title={t('Удалить плейлист')}
-        itemName={playlist.name}
-        onConfirm={confirmDelete}
-        onClose={() => setIsDeleteModalOpen(false)}
-      />
+      {isEditModalOpen && (
+        <EditPlaylistModal
+          key={playlist.id}
+          playlist={playlist}
+          onSave={onPlaylistUpdated}
+          onDelete={confirmDelete}
+          onClose={() => setIsEditModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

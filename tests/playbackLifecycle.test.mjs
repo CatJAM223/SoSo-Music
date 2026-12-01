@@ -1681,16 +1681,19 @@ test('Whole playback selects duplicate queue occurrences for next, manual select
   await f.h.api().nextTrack();
   await f.h.flush();
   assert.equal(f.props.queueIndexRef.current, 1);
+  assert.equal(f.h.api().trackChangeDirection, 'next');
   assert.equal(
     queueEntries.queueEntryKey(f.h.api().currentTrack),
     queueEntries.queueEntryKey(queue[1]),
   );
   await f.h.api().playTrack(queue[0]);
   await f.h.flush();
+  assert.equal(f.h.api().trackChangeDirection, undefined);
   f.props.isShuffleRef.current = true;
   f.props.shuffleCycleRef.current.prioritize(queueEntries.queueEntryKey(queue[1]));
   await f.h.api().nextTrack();
   await f.h.flush();
+  assert.equal(f.h.api().trackChangeDirection, 'next');
   assert.equal(f.props.queueIndexRef.current, 1);
   assert.equal(
     queueEntries.queueEntryKey(f.h.api().currentTrack),
@@ -1699,6 +1702,7 @@ test('Whole playback selects duplicate queue occurrences for next, manual select
   f.audio.currentTime = 0;
   f.h.api().prevTrack();
   await f.h.flush();
+  assert.equal(f.h.api().trackChangeDirection, 'previous');
   assert.equal(f.props.queueIndexRef.current, 0);
   assert.equal(
     queueEntries.queueEntryKey(f.h.api().currentTrack),

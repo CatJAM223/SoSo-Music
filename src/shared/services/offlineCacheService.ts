@@ -1,16 +1,34 @@
 import { readBoundedAudioBlob } from './audioCacheService.ts';
 import { RustTsDemuxer } from '../compute/audioCore.ts';
+import type { Track } from '../types/index.ts';
 /**
  * Offline Audio Cache Service
  * Provides IndexedDB-backed audio caching for offline playback and instantaneous loading.
  */
 
 const DB_NAME = 'soso_offline_cache';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'cached_tracks';
-// Lightweight metadata store (no audio blobs) so listings/stats never need to
-// load multi-megabyte blobs via getAll() — which silently fails once the cache grows.
-const META_STORE = 'cached_meta';
+const META_STORE = 'cached_track_index';
+const REMOVAL_STORE = 'pending_file_removals';
+const REMOVAL_TRACK_INDEX = 'by_track';
+
+type OfflineSource = NonNullable<Track['source']>;
+const SOURCE_PREFIX = { soundcloud: 'sc_', youtube: 'yt_', deezer: 'dz_' } as const;
+
+function offlineSource(trackId: string, source?: string): OfflineSource {
+  const id = trackId.toLowerCase();
+  if (id.startsWith('sc_')) return 'soundcloud';
+  if (id.startsWith('yt_')) return 'youtube';
+  if (id.startsWith('dz_')) return 'deezer';
+  return source === 'youtube' || source === 'deezer' ? source : 'soundcloud';
+}
+
+export function offlineTrackKey(trackId: string | number, source?: string): string {
+  const id = String(trackId);
+  const prefix = SOURCE_PREFIX[offlineSource(id, source)];
+  return id.toLowerCase().startsWith(prefix) ? prefix + id.slice(prefix.length) : prefix + id;
+}
 
 // Object URLs created from IndexedDB blobs, so playback-error handling can tell
 // offline-cache blobs apart from transient in-memory (audioCacheService) blobs.
@@ -34,22 +52,30 @@ export interface CachedTrackRecord {
 
 export type CachedTrackMeta = Omit<CachedTrackRecord, 'blob' | 'coverBlob'>;
 
+type CachedTrackIndex = CachedTrackMeta & {
+  cacheKey: string;
+  audioKeys: string[];
+  nativeFileIds: string[];
+};
+
 export function toMetaRecord(record: Partial<CachedTrackRecord>): CachedTrackMeta {
+  const trackId = String(record.trackId ?? '');
   return {
     ...(record.nativeStored ? { nativeStored: true, nativeFileId: record.nativeFileId } : {}),
-    trackId: String(record.trackId || ''),
+    trackId,
     title: record.title || 'Untitled',
     artist: record.artist || 'Artist',
     album: record.album || '',
     coverUrl: record.coverUrl || '',
     duration: Number(record.duration) || 180,
-    source: record.source || 'soundcloud',
+    source: offlineSource(trackId, record.source),
     sizeBytes: Number(record.sizeBytes) || 0,
     cachedAt: record.cachedAt || new Date().toISOString(),
   };
 }
 
 let dbInstance: IDBDatabase | null = null;
+let openingDB: Promise<IDBDatabase> | null = null;
 const trackObjectUrls = new Map<string, string>();
 const pendingTrackUrls = new Map<string, Promise<string | null>>();
 const coverObjectUrls = new Map<string, string>();
@@ -57,6 +83,7 @@ const MAX_COVER_URLS = 4;
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const changeListeners = new Set<() => void>();
 let cacheGeneration = 0;
+let urlGeneration = 0;
 const downloads = new Map<string, AbortController>();
 const operations = new Map<string, AbortController>();
 const MAX_OFFLINE_BYTES = 100 * 1024 * 1024;
@@ -75,10 +102,11 @@ function notifyCacheChanged(): void {
   });
 }
 
-async function getDB(): Promise<IDBDatabase> {
-  if (dbInstance) return dbInstance;
+function getDB(): Promise<IDBDatabase> {
+  if (dbInstance) return Promise.resolve(dbInstance);
+  if (openingDB) return openingDB;
 
-  return new Promise((resolve, reject) => {
+  openingDB = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       return reject(new Error('IndexedDB is not supported'));
     }
@@ -93,50 +121,134 @@ async function getDB(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'trackId' });
       }
-      if (!db.objectStoreNames.contains(META_STORE)) {
-        db.createObjectStore(META_STORE, { keyPath: 'trackId' });
-      }
-
-      // v1 -> v2 migration: rebuild lightweight metadata from existing blob records
-      if (event.oldVersion < 2) {
-        try {
-          const src = tx.objectStore(STORE_NAME);
-          const metaStore = tx.objectStore(META_STORE);
-          const cursorReq = src.openCursor();
-          cursorReq.onsuccess = () => {
-            const cursor = cursorReq.result;
-            if (cursor) {
-              try {
-                metaStore.put(toMetaRecord(cursor.value));
-              } catch {}
-              cursor.continue();
-            }
+      const index = db.createObjectStore(META_STORE, { keyPath: 'cacheKey' });
+      db.createObjectStore(REMOVAL_STORE).createIndex(REMOVAL_TRACK_INDEX, 'cacheKey');
+      if (db.objectStoreNames.contains('cached_meta')) db.deleteObjectStore('cached_meta');
+      if (event.oldVersion > 0) {
+        // v2 metadata contained overlapping aliases. Rebuild it from actual audio rows,
+        // keeping their original physical keys so migration does not copy any blobs.
+        const request = tx.objectStore(STORE_NAME).openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          const audioKey = String(cursor.primaryKey);
+          const meta = toMetaRecord({ ...cursor.value, trackId: audioKey });
+          const cacheKey = offlineTrackKey(audioKey, meta.source);
+          const previous = index.get(cacheKey);
+          previous.onsuccess = () => {
+            const current: CachedTrackIndex | undefined = previous.result;
+            const preferred =
+              !current ||
+              meta.cachedAt > current.cachedAt ||
+              (meta.cachedAt === current.cachedAt && audioKey === cacheKey);
+            const audioKeys = current?.audioKeys ?? [];
+            if (preferred) audioKeys.unshift(audioKey);
+            else audioKeys.push(audioKey);
+            const nativeFileIds = new Set(current?.nativeFileIds);
+            if (meta.nativeFileId) nativeFileIds.add(meta.nativeFileId);
+            index.put({
+              ...(preferred ? meta : current),
+              trackId: cacheKey,
+              cacheKey,
+              audioKeys,
+              nativeFileIds: [...nativeFileIds],
+            } satisfies CachedTrackIndex);
+            cursor.continue();
           };
-        } catch (e) {
-          console.warn('[OfflineCache] Metadata migration warning:', e);
-        }
+        };
       }
     };
 
     req.onsuccess = () => {
-      dbInstance = req.result;
-      // Close the connection gracefully if another context upgrades the DB,
-      // so the next call to getDB() re-opens a fresh connection.
-      dbInstance.onversionchange = () => {
-        dbInstance?.close();
-        dbInstance = null;
-        console.info(
-          '[OfflineCache] DB connection closed — version change detected. Will re-open on next access.',
-        );
+      const db = req.result;
+      dbInstance = db;
+      const forgetConnection = () => {
+        if (dbInstance === db) dbInstance = null;
       };
-      resolve(dbInstance);
+      db.onclose = forgetConnection;
+      db.onversionchange = () => {
+        db.close();
+        forgetConnection();
+      };
+      resolve(db);
+      void removePendingFiles(db).catch(reportRemovalFailure);
     };
 
-    req.onerror = () => {
-      dbInstance = null; // ensure next call to getDB() retries opening instead of using a null ref
-      reject(req.error);
-    };
+    req.onerror = () => reject(req.error);
+  }).finally(() => {
+    openingDB = null;
   });
+  return openingDB;
+}
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Offline cache transaction aborted'));
+  });
+}
+
+function reportRemovalFailure(error: unknown): void {
+  console.warn('[OfflineCache] File removal will be retried', error);
+}
+
+const fileRemovals = new Map<string, Promise<void>>();
+async function removePendingFiles(db: IDBDatabase, fileIds?: readonly string[]): Promise<boolean> {
+  const ids =
+    fileIds ??
+    (await requestResult(db.transaction(REMOVAL_STORE).objectStore(REMOVAL_STORE).getAllKeys()));
+  const remove = typeof window === 'undefined' ? undefined : window.electronAPI?.removeOfflineAudio;
+  let complete = true;
+  let removed = false;
+  for (const id of ids) {
+    if (typeof id !== 'string') continue;
+    let pending = fileRemovals.get(id);
+    if (!pending) {
+      pending = (async () => {
+        if (!remove) throw new Error('Offline file removal is unavailable');
+        await remove(id);
+        const tx = db.transaction(REMOVAL_STORE, 'readwrite');
+        tx.objectStore(REMOVAL_STORE).delete(id);
+        await transactionDone(tx);
+      })().finally(() => fileRemovals.delete(id));
+      fileRemovals.set(id, pending);
+    }
+    try {
+      await pending;
+      removed = true;
+    } catch (error) {
+      complete = false;
+      reportRemovalFailure(error);
+    }
+  }
+  if (!fileIds && removed) notifyCacheChanged();
+  return complete;
+}
+
+async function discardDownload(cacheKey: string, id: string): Promise<void> {
+  try {
+    const remove = window.electronAPI?.removeOfflineAudio;
+    if (!remove) throw new Error('Offline file removal is unavailable');
+    await remove(id);
+  } catch (error) {
+    try {
+      const db = await getDB();
+      const tx = db.transaction(REMOVAL_STORE, 'readwrite');
+      tx.objectStore(REMOVAL_STORE).put({ cacheKey }, id);
+      await transactionDone(tx);
+      notifyCacheChanged();
+      reportRemovalFailure(error);
+    } catch (journalError) {
+      console.error('[OfflineCache] Failed to record unfinished download cleanup', journalError);
+    }
+  }
 }
 
 /**
@@ -466,47 +578,59 @@ export async function fetchCompleteAudioBlob(
   return blob;
 }
 
-export function getPossibleKeyVariants(trackId: string | number): string[] {
-  const idStr = String(trackId);
-  const cleanId = idStr.replace(/^(dz_|sc_|yt_|ym_|ya_)/i, '');
-  return Array.from(new Set([idStr, cleanId, `dz_${cleanId}`, `sc_${cleanId}`, `yt_${cleanId}`]));
+async function readCachedAudio(key: string): Promise<CachedTrackRecord | undefined> {
+  const db = await getDB();
+  const tx = db.transaction([META_STORE, STORE_NAME], 'readonly');
+  const entry: CachedTrackIndex | undefined = await requestResult(
+    tx.objectStore(META_STORE).get(key),
+  );
+  if (entry) return requestResult(tx.objectStore(STORE_NAME).get(entry.audioKeys[0]));
+}
+
+function removeIndexedAudio(
+  tx: IDBTransaction,
+  entry: CachedTrackIndex,
+  keepFileId?: string,
+): string[] {
+  for (const key of entry.audioKeys) tx.objectStore(STORE_NAME).delete(key);
+  const ids = entry.nativeFileIds.filter((id) => id !== keepFileId);
+  for (const id of ids) tx.objectStore(REMOVAL_STORE).put({ cacheKey: entry.cacheKey }, id);
+  return ids;
+}
+
+function invalidateUrls(key?: string): void {
+  urlGeneration++;
+  if (key === undefined) {
+    pendingTrackUrls.clear();
+    for (const url of offlineBlobUrls) URL.revokeObjectURL(url);
+    offlineBlobUrls.clear();
+    trackObjectUrls.clear();
+    for (const url of coverObjectUrls.values()) URL.revokeObjectURL(url);
+    coverObjectUrls.clear();
+    return;
+  }
+  pendingTrackUrls.delete(key);
+  const audio = trackObjectUrls.get(key);
+  if (audio) {
+    URL.revokeObjectURL(audio);
+    offlineBlobUrls.delete(audio);
+    trackObjectUrls.delete(key);
+  }
+  const cover = coverObjectUrls.get(key);
+  if (cover) {
+    URL.revokeObjectURL(cover);
+    coverObjectUrls.delete(key);
+  }
 }
 
 export const offlineCacheService = {
   /**
    * Check if a track is cached locally
    */
-  async isTrackCached(trackId: string | number): Promise<boolean> {
+  async isTrackCached(trackId: string | number, source?: string): Promise<boolean> {
     try {
-      const db = await getDB();
-      const keys = getPossibleKeyVariants(trackId);
-
-      return new Promise((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        let index = 0;
-
-        const checkNext = () => {
-          if (index >= keys.length) {
-            resolve(false);
-            return;
-          }
-          const req = store.get(keys[index++]);
-          req.onsuccess = () => {
-            if (
-              req.result &&
-              (req.result.nativeStored || (req.result.blob && req.result.blob.size >= 20000))
-            ) {
-              resolve(true);
-            } else {
-              checkNext();
-            }
-          };
-          req.onerror = () => checkNext();
-        };
-
-        checkNext();
-      });
+      const record = await readCachedAudio(offlineTrackKey(trackId, source));
+      return !!(record?.nativeFileId || (record?.blob && record.blob.size >= 20000));
     } catch {
       return false;
     }
@@ -515,8 +639,11 @@ export const offlineCacheService = {
   /**
    * Fetch audio stream and optional cover art, caching them in IndexedDB
    */
-  beginDownload(trackId: string | number): { signal: AbortSignal; finish: () => void } {
-    const id = String(trackId);
+  beginDownload(
+    trackId: string | number,
+    source?: string,
+  ): { signal: AbortSignal; finish: () => void } {
+    const id = offlineTrackKey(trackId, source);
     operations.get(id)?.abort();
     const controller = new AbortController();
     operations.set(id, controller);
@@ -535,11 +662,14 @@ export const offlineCacheService = {
   ): Promise<boolean> {
     if (!track || !streamUrl || signal?.aborted) return false;
     const generation = cacheGeneration;
-    const trackId = String(track.id || track.track_id || track.deezer_id);
-    if (downloads.has(trackId)) return false;
+    const trackId = String(track.id ?? track.track_id ?? track.deezer_id ?? '');
+    if (!trackId) return false;
+    const source = offlineSource(trackId, track.source);
+    const cacheKey = offlineTrackKey(trackId, source);
+    if (downloads.has(cacheKey)) return false;
     const controller = new AbortController();
     signal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    downloads.set(trackId, controller);
+    downloads.set(cacheKey, controller);
 
     let native: { id: string; size: number } | undefined;
     let committed = false;
@@ -554,9 +684,9 @@ export const offlineCacheService = {
           if (event.requestId === requestId && event.totalBytes > 0)
             onProgress?.(0.18 + Math.min(0.62, (event.receivedBytes / event.totalBytes) * 0.62));
         });
-        signal.throwIfAborted();
-        signal.addEventListener('abort', cancel, { once: true });
         try {
+          signal.throwIfAborted();
+          signal.addEventListener('abort', cancel, { once: true });
           native = await api.downloadAudioFile(streamUrl, requestId);
         } finally {
           signal.removeEventListener('abort', cancel);
@@ -626,7 +756,7 @@ export const offlineCacheService = {
         album: albumTitle,
         coverUrl,
         duration: track.duration || 180,
-        source: track.source || 'soundcloud',
+        source,
         blob,
         coverBlob,
         ...(native ? { nativeStored: true, nativeFileId: native.id } : {}),
@@ -636,61 +766,77 @@ export const offlineCacheService = {
 
       if (generation !== cacheGeneration || signal?.aborted) return false;
 
-      const keys = getPossibleKeyVariants(trackId);
-      const metaRecord = toMetaRecord(record);
-      // A download started before clearing must not silently restore deleted audio.
-      if (generation !== cacheGeneration || signal?.aborted) return false;
-
-      return await new Promise<boolean>((resolve, reject) => {
-        const tx = db.transaction([STORE_NAME, META_STORE], 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        const metaStore = tx.objectStore(META_STORE);
-        // Full audio blob written ONCE under the canonical key — writing it
-        // under every alias key multiplied storage ×5 and blew the quota.
-        store.put(record);
-        // Lightweight metadata is cheap — index it under all alias keys so
-        // listings/lookups by any id variant still work.
-        keys.forEach((k) => {
-          metaStore.put({ ...metaRecord, trackId: k });
-        });
-        tx.oncomplete = () => {
-          committed = true;
-          onProgress?.(1);
-          notifyCacheChanged();
-          resolve(true);
-        };
-        tx.onerror = () => reject(tx.error);
-      });
+      const tx = db.transaction([STORE_NAME, META_STORE, REMOVAL_STORE], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const previous = metaStore.get(cacheKey);
+      let replaced: string[] = [];
+      previous.onsuccess = () => {
+        if (signal.aborted) {
+          tx.abort();
+          return;
+        }
+        if (previous.result) replaced = removeIndexedAudio(tx, previous.result, native?.id);
+        tx.objectStore(STORE_NAME).put({ ...record, trackId: cacheKey });
+        metaStore.put({
+          ...toMetaRecord(record),
+          trackId: cacheKey,
+          cacheKey,
+          audioKeys: [cacheKey],
+          nativeFileIds: native ? [native.id] : [],
+        } satisfies CachedTrackIndex);
+      };
+      const abort = () => {
+        try {
+          tx.abort();
+        } catch {
+          // The transaction may already have committed.
+        }
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      try {
+        await transactionDone(tx);
+        committed = true;
+      } finally {
+        signal.removeEventListener('abort', abort);
+      }
+      invalidateUrls(cacheKey);
+      notifyCacheChanged();
+      if (replaced.length) {
+        void removePendingFiles(db, replaced).then(notifyCacheChanged, reportRemovalFailure);
+      }
+      onProgress?.(1);
+      return true;
     } catch (e) {
       console.error(`[OfflineCache] Failed to cache track ${trackId}:`, e);
       return false;
     } finally {
-      if (native && !committed) {
-        try {
-          await window.electronAPI?.removeOfflineAudio?.(native.id);
-        } catch {}
-      }
-      if (downloads.get(trackId) === controller) downloads.delete(trackId);
+      if (native && !committed) await discardDownload(cacheKey, native.id);
+      if (downloads.get(cacheKey) === controller) downloads.delete(cacheKey);
     }
   },
 
-  /**
-   * Retrieve cached Audio Blob as an Object URL
-   */
-  async getCachedTrackUrl(trackId: string | number): Promise<string | null> {
-    const keys = getPossibleKeyVariants(trackId);
-    for (const key of keys) if (trackObjectUrls.has(key)) return trackObjectUrls.get(key)!;
-    const key = keys[0];
+  async getCachedTrackUrl(trackId: string | number, source?: string): Promise<string | null> {
+    const key = offlineTrackKey(trackId, source);
+    const cached = trackObjectUrls.get(key);
+    if (cached) return cached;
     const existing = pendingTrackUrls.get(key);
     if (existing) return existing;
-    const generation = cacheGeneration;
-    const pending = this.readCachedTrackUrl(trackId).then((url) => {
-      if (url && generation !== cacheGeneration) {
-        this.forgetBlobUrl(url);
-        return null;
-      }
-      return url;
-    });
+
+    const pending: Promise<string | null> = readCachedAudio(key)
+      .then(async (record) => {
+        if (!record || pendingTrackUrls.get(key) !== pending) return null;
+        if (record.nativeFileId) {
+          const api = typeof window === 'undefined' ? undefined : window.electronAPI;
+          const url = await api?.getOfflineAudioUrl?.(record.nativeFileId);
+          return pendingTrackUrls.get(key) === pending ? (url ?? null) : null;
+        }
+        if (!record.blob || record.blob.size < 20000) return null;
+        const url = URL.createObjectURL(record.blob);
+        offlineBlobUrls.add(url);
+        trackObjectUrls.set(key, url);
+        return url;
+      })
+      .catch(() => null);
     pendingTrackUrls.set(key, pending);
     try {
       return await pending;
@@ -702,68 +848,10 @@ export const offlineCacheService = {
   /** Release only RAM handles. Downloaded files and their metadata remain in IndexedDB. */
   releaseUnusedTrackUrls(activeUrls: readonly (string | undefined | null)[]): void {
     const active = new Set(activeUrls.filter(Boolean));
-    for (const url of [...offlineBlobUrls]) if (!active.has(url)) this.forgetBlobUrl(url);
+    for (const url of offlineBlobUrls) if (!active.has(url)) this.forgetBlobUrl(url);
   },
 
-  async readCachedTrackUrl(trackId: string | number): Promise<string | null> {
-    const keys = getPossibleKeyVariants(trackId);
-    for (const k of keys) {
-      if (trackObjectUrls.has(k)) {
-        return trackObjectUrls.get(k)!;
-      }
-    }
-
-    try {
-      const db = await getDB();
-
-      return new Promise((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        let index = 0;
-
-        const checkNext = () => {
-          if (index >= keys.length) {
-            resolve(null);
-            return;
-          }
-          const key = keys[index++];
-          const req = store.get(key);
-          req.onsuccess = () => {
-            if (req.result?.nativeFileId) {
-              const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
-              Promise.resolve(api?.getOfflineAudioUrl?.(req.result.nativeFileId)).then(
-                (url) => resolve(url ?? null),
-                () => resolve(null),
-              );
-            } else if (req.result && req.result.blob) {
-              // Sanity check: If blob is too small (< 20 KB), it's a corrupted/legacy text manifest -> clean it up!
-              if (req.result.blob.size < 20000) {
-                store.delete(key);
-                checkNext();
-              } else {
-                const objectUrl = URL.createObjectURL(req.result.blob);
-                offlineBlobUrls.add(objectUrl);
-                keys.forEach((k) => trackObjectUrls.set(k, objectUrl));
-                resolve(objectUrl);
-              }
-            } else {
-              checkNext();
-            }
-          };
-          req.onerror = () => checkNext();
-        };
-
-        checkNext();
-      });
-    } catch {
-      return null;
-    }
-  },
-
-  /**
-   * True when the given blob: URL was created by this service (offline cache),
-   * as opposed to a transient in-memory playback cache URL.
-   */
+  /** True for URLs belonging to the offline cache, including native audio files. */
   ownsBlobUrl(url: string): boolean {
     return (
       offlineBlobUrls.has(url) ||
@@ -771,180 +859,81 @@ export const offlineCacheService = {
     );
   },
 
-  /**
-   * Revoke and stop tracking an Object URL previously handed out by this service.
-   */
   forgetBlobUrl(url: string): void {
-    if (offlineBlobUrls.delete(url)) {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {}
-      for (const [k, v] of trackObjectUrls.entries()) {
-        if (v === url) trackObjectUrls.delete(k);
-      }
+    if (!offlineBlobUrls.delete(url)) return;
+    URL.revokeObjectURL(url);
+    for (const [key, cached] of trackObjectUrls) {
+      if (cached === url) trackObjectUrls.delete(key);
     }
   },
 
-  /**
-   * Retrieve cached Cover Art as an Object URL
-   */
   async getCachedCoverUrl(
     trackId: string | number,
     isCurrent: () => boolean = () => true,
+    source?: string,
   ): Promise<string | null> {
     if (!isCurrent()) return null;
-    const keys = getPossibleKeyVariants(trackId);
-    for (const k of keys) {
-      const cached = coverObjectUrls.get(k);
-      if (cached) {
-        coverObjectUrls.delete(k);
-        coverObjectUrls.set(k, cached);
-        return cached;
-      }
-    }
-
-    const generation = cacheGeneration;
-    const isRelevant = () => generation === cacheGeneration && isCurrent();
+    const key = offlineTrackKey(trackId, source);
+    const generation = urlGeneration;
     try {
-      const db = await getDB();
-      if (!isRelevant()) return null;
-      return new Promise((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        let index = 0;
-
-        const checkNext = () => {
-          if (!isRelevant() || index >= keys.length) {
-            resolve(null);
-            return;
-          }
-          const key = keys[index++];
-          const req = store.get(key);
-          req.onsuccess = () => {
-            if (!isRelevant()) {
-              resolve(null);
-              return;
-            }
-            const cover = req.result?.coverBlob;
-            if (cover && cover.size > 500 && cover.size <= MAX_COVER_BYTES) {
-              const objUrl = coverObjectUrls.get(key) ?? URL.createObjectURL(cover);
-              coverObjectUrls.delete(key);
-              coverObjectUrls.set(key, objUrl);
-              if (coverObjectUrls.size > MAX_COVER_URLS) {
-                const oldest = coverObjectUrls.keys().next().value!;
-                URL.revokeObjectURL(coverObjectUrls.get(oldest)!);
-                coverObjectUrls.delete(oldest);
-              }
-              resolve(objUrl);
-            } else {
-              checkNext();
-            }
-          };
-          req.onerror = () => checkNext();
-        };
-
-        checkNext();
-      });
+      const cover = coverObjectUrls.has(key) ? undefined : (await readCachedAudio(key))?.coverBlob;
+      if (generation !== urlGeneration || !isCurrent()) return null;
+      const cached = coverObjectUrls.get(key);
+      if (!cached && (!cover || cover.size <= 500 || cover.size > MAX_COVER_BYTES)) return null;
+      const url = cached ?? URL.createObjectURL(cover!);
+      coverObjectUrls.delete(key);
+      coverObjectUrls.set(key, url);
+      if (coverObjectUrls.size > MAX_COVER_URLS) {
+        const oldest = coverObjectUrls.keys().next().value!;
+        URL.revokeObjectURL(coverObjectUrls.get(oldest)!);
+        coverObjectUrls.delete(oldest);
+      }
+      return url;
     } catch {
       return null;
     }
   },
 
-  /**
-   * Get all cached track records (metadata only, no blobs)
-   */
   async getAllCachedTracks(): Promise<CachedTrackMeta[]> {
     try {
       const db = await getDB();
-      return new Promise((resolve) => {
-        const tx = db.transaction(META_STORE, 'readonly');
-        const store = tx.objectStore(META_STORE);
-        const req = store.getAll();
-        req.onsuccess = () => {
-          const rawList = req.result || [];
-          const seen = new Set<string>();
-          const list: CachedTrackMeta[] = [];
-
-          for (const r of rawList) {
-            const cleanId = String(r.trackId).replace(/^(dz_|sc_|yt_|ym_|ya_)/i, '');
-            const dedupKey = `${cleanId}_${(r.title || '').toLowerCase()}_${(r.artist || '').toLowerCase()}`;
-            if (!seen.has(dedupKey)) {
-              seen.add(dedupKey);
-              list.push({
-                ...(r.nativeStored ? { nativeStored: true, nativeFileId: r.nativeFileId } : {}),
-                trackId: r.trackId,
-                title: r.title,
-                artist: r.artist,
-                album: r.album,
-                coverUrl: r.coverUrl,
-                duration: r.duration,
-                source: r.source,
-                sizeBytes: r.sizeBytes,
-                cachedAt: r.cachedAt,
-              });
-            }
-          }
-          resolve(list);
-        };
-        req.onerror = () => {
-          console.error('[OfflineCache] Failed to list cached tracks:', req.error);
-          resolve([]);
-        };
-      });
-    } catch (e) {
-      console.error('[OfflineCache] getAllCachedTracks error:', e);
+      const entries: CachedTrackIndex[] = await requestResult(
+        db.transaction(META_STORE).objectStore(META_STORE).getAll(),
+      );
+      return entries.map(toMetaRecord);
+    } catch (error) {
+      console.error('[OfflineCache] Failed to list cached tracks:', error);
       return [];
     }
   },
 
-  /**
-   * Delete a single track from the offline cache
-   */
-  async removeCachedTrack(trackId: string | number): Promise<boolean> {
-    for (const key of getPossibleKeyVariants(trackId)) {
-      downloads.get(key)?.abort();
-      operations.get(key)?.abort();
-    }
-    const keys = getPossibleKeyVariants(trackId);
-    keys.forEach((k) => {
-      if (trackObjectUrls.has(k)) {
-        const url = trackObjectUrls.get(k)!;
-        try {
-          URL.revokeObjectURL(url);
-        } catch {}
-        offlineBlobUrls.delete(url);
-        trackObjectUrls.delete(k);
-      }
-      if (coverObjectUrls.has(k)) {
-        try {
-          URL.revokeObjectURL(coverObjectUrls.get(k)!);
-        } catch {}
-        coverObjectUrls.delete(k);
-      }
-    });
-
+  async removeCachedTrack(trackId: string | number, source?: string): Promise<boolean> {
+    const key = offlineTrackKey(trackId, source);
+    downloads.get(key)?.abort();
+    operations.get(key)?.abort();
     try {
-      const nativeIds = (await this.getAllCachedTracks())
-        .filter((record) => keys.includes(record.trackId))
-        .map((record) => record.nativeFileId)
-        .filter(Boolean) as string[];
       const db = await getDB();
-      return new Promise((resolve) => {
-        const tx = db.transaction([STORE_NAME, META_STORE], 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        const metaStore = tx.objectStore(META_STORE);
-        keys.forEach((k) => {
-          store.delete(k);
-          metaStore.delete(k);
-        });
-        tx.oncomplete = () => {
-          for (const id of nativeIds)
-            void window.electronAPI?.removeOfflineAudio?.(id).catch(() => {});
-          notifyCacheChanged();
-          resolve(true);
-        };
-        tx.onerror = () => resolve(false);
-      });
+      const tx = db.transaction([STORE_NAME, META_STORE, REMOVAL_STORE], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const request = metaStore.get(key);
+      const journal = tx.objectStore(REMOVAL_STORE);
+      const retries = journal.index(REMOVAL_TRACK_INDEX).getAllKeys(key);
+      let ids: string[] = [];
+      request.onsuccess = () => {
+        if (request.result) {
+          ids = removeIndexedAudio(tx, request.result);
+          metaStore.delete(key);
+        }
+      };
+      await transactionDone(tx);
+      invalidateUrls(key);
+      try {
+        return await removePendingFiles(db, [
+          ...new Set([...ids, ...(retries.result as string[])]),
+        ]);
+      } finally {
+        notifyCacheChanged();
+      }
     } catch {
       return false;
     }
@@ -953,25 +942,32 @@ export const offlineCacheService = {
   /**
    * Get total cache stats (deduplicated per track)
    */
-  async getCacheStats(): Promise<{ count: number; totalBytes: number; formattedSize: string }> {
+  async getCacheStats(): Promise<{
+    count: number;
+    totalBytes: number;
+    formattedSize: string;
+    pendingRemovals: number;
+  }> {
     try {
-      const list = await this.getAllCachedTracks();
+      const db = await getDB();
+      const [list, pendingRemovals] = await Promise.all([
+        this.getAllCachedTracks(),
+        requestResult(db.transaction(REMOVAL_STORE).objectStore(REMOVAL_STORE).count()),
+      ]);
       const totalBytes = list.reduce((acc, it) => acc + (it.sizeBytes || 0), 0);
       const mb = (totalBytes / (1024 * 1024)).toFixed(1);
       return {
         count: list.length,
         totalBytes,
         formattedSize: `${mb} MB`,
+        pendingRemovals,
       };
     } catch (e) {
       console.error('[OfflineCache] getCacheStats error:', e);
-      return { count: 0, totalBytes: 0, formattedSize: '0 MB' };
+      return { count: 0, totalBytes: 0, formattedSize: '0 MB', pendingRemovals: 0 };
     }
   },
 
-  /**
-   * Clear all offline cached tracks
-   */
   async clearCache(): Promise<boolean> {
     for (const controller of operations.values()) controller.abort();
     operations.clear();
@@ -979,38 +975,23 @@ export const offlineCacheService = {
     downloads.clear();
     cacheGeneration++;
 
-    trackObjectUrls.forEach((url) => {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {}
-      offlineBlobUrls.delete(url);
-    });
-    trackObjectUrls.clear();
-
-    coverObjectUrls.forEach((url) => {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {}
-    });
-    coverObjectUrls.clear();
-
     try {
-      const nativeIds = (await this.getAllCachedTracks())
-        .map((record) => record.nativeFileId)
-        .filter(Boolean) as string[];
       const db = await getDB();
-      return new Promise((resolve) => {
-        const tx = db.transaction([STORE_NAME, META_STORE], 'readwrite');
+      const tx = db.transaction([STORE_NAME, META_STORE, REMOVAL_STORE], 'readwrite');
+      const metaStore = tx.objectStore(META_STORE);
+      const request = metaStore.getAll();
+      request.onsuccess = () => {
+        const journal = tx.objectStore(REMOVAL_STORE);
+        for (const entry of request.result as CachedTrackIndex[]) {
+          for (const id of entry.nativeFileIds) journal.put({ cacheKey: entry.cacheKey }, id);
+        }
         tx.objectStore(STORE_NAME).clear();
-        tx.objectStore(META_STORE).clear();
-        tx.oncomplete = () => {
-          for (const id of nativeIds)
-            void window.electronAPI?.removeOfflineAudio?.(id).catch(() => {});
-          notifyCacheChanged();
-          resolve(true);
-        };
-        tx.onerror = () => resolve(false);
-      });
+        metaStore.clear();
+      };
+      await transactionDone(tx);
+      invalidateUrls();
+      notifyCacheChanged();
+      return await removePendingFiles(db);
     } catch {
       return false;
     }

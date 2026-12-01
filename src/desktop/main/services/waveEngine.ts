@@ -15,16 +15,17 @@ import {
   waveQueueContext,
 } from '../../../shared/utils/waveRecommendations.ts';
 import {
-  buildWaveSongIdentity,
+  createWaveShowMatcher,
   getWaveArtistKeys,
   getWaveArtistNames,
-  type WaveSongIdentity,
+  hasHiddenWaveArtist,
 } from '../../../shared/utils/waveIdentity.ts';
 import {
   CURATED_WAVE_FALLBACK_QUERIES,
   spreadWaveSeedArtists,
   isWaveGarbageRemix,
   isWaveMixOrPodcast,
+  matchesDislikedWaveTrack,
   sequenceWaveTracks,
   type DislikedWaveTrack,
 } from '../../../shared/utils/waveQueue.ts';
@@ -40,14 +41,12 @@ import {
 
 export type { WaveMood } from '../../../shared/types/index.ts';
 const SESSION_TTL_MS = 10 * 60 * 1000;
-const SESSION_LIMIT = 800;
 const OFFERED_LIMIT = 80;
 const RELATED_ANCHOR_LIMIT = 24;
 const BATCH_SIZE = 25;
 const waveRequests = new WaveRequestScheduler();
 interface SessionPrint {
   track: Track;
-  song: WaveSongIdentity;
   at: number;
 }
 
@@ -81,7 +80,7 @@ export class WaveEngine {
     const oldest = Date.now() - SESSION_TTL_MS;
     this.sessionPrints = this.sessionPrints
       .filter((entry) => entry.at >= oldest)
-      .slice(-SESSION_LIMIT);
+      .slice(-OFFERED_LIMIT);
   }
 
   private static includeLikes(options: WaveMoodCandidates): void {
@@ -111,25 +110,23 @@ export class WaveEngine {
     remember: boolean,
     signal?: AbortSignal,
   ): Promise<void> {
-    if (!options.hasTaste || options.mood === 'favorites') return;
-    const discover = options.mood === 'discover';
-    const result = await gatherWaveDiscovery(
-      selectWaveMoodSeeds(
-        options.seeds.filter((track) => matchesWaveSource(track, context.source)),
-        options.mood,
-      ),
-      context,
-      {
-        familiarArtists: options.artists,
-        allowExpansion: discover,
-        perRadio: discover ? 6 : 3,
-        maxRadioPosition:
-          discover || context.recentTracks?.length || context.offeredTracks?.length ? 20 : 5,
-        recentAnchorIds: remember ? this.relatedAnchorIds : [],
-        related: options.catalog.related,
-        accept: (track, anchor) => options.pool.add(track, 'radio', String(anchor.id)),
-      },
+    if (!options.hasTaste) return;
+    const matchingSource = options.seeds.filter((track) =>
+      matchesWaveSource(track, context.source),
     );
+    if (options.mood === 'favorites') return;
+    const discover = options.mood === 'discover';
+    const radioSeeds = selectWaveMoodSeeds(matchingSource, options.mood);
+    const result = await gatherWaveDiscovery(radioSeeds, context, {
+      familiarArtists: options.artists,
+      allowExpansion: discover,
+      perRadio: discover ? 6 : 3,
+      maxRadioPosition:
+        discover || context.recentTracks?.length || context.offeredTracks?.length ? 20 : 5,
+      recentAnchorIds: remember ? this.relatedAnchorIds : [],
+      related: options.catalog.related,
+      accept: (track, anchor) => options.pool.add(track, 'radio', String(anchor.id)),
+    });
     signal?.throwIfAborted();
     if (remember)
       this.relatedAnchorIds = [...this.relatedAnchorIds, ...result.usedAnchors].slice(
@@ -165,7 +162,7 @@ export class WaveEngine {
     limit = BATCH_SIZE,
   ): Track[] {
     const seeds = options.seeds;
-    const genres = this.tasteProvider?.report().genres;
+    const genres = context.mixSeedId ? undefined : this.tasteProvider?.report().genres;
     const rankingContext = {
       ...context,
       offeredTracks,
@@ -190,7 +187,6 @@ export class WaveEngine {
         if (metadata)
           this.sessionPrints.push({
             track: metadata,
-            song: buildWaveSongIdentity(track, options.artists),
             at: Date.now(),
           });
       }
@@ -228,6 +224,19 @@ export class WaveEngine {
           learnedTracks: this.tasteProvider.enrichCached(context.learnedTracks || []),
         };
       }
+      const mixSeed = seedTracks.find((track) => String(track.id) === context.mixSeedId);
+      if (context.mixSeedId && !mixSeed) return [];
+      if (mixSeed) {
+        seedTracks = [mixSeed];
+        followedArtists = [];
+        context = {
+          ...context,
+          tasteTracks: [mixSeed],
+          positiveTracks: [mixSeed],
+          learnedTracks: [],
+          discoveryAdjustment: 0,
+        };
+      }
       const history = rememberSession ? this.sessionPrints : [];
       const artists = familiarArtistNames(seedTracks, followedArtists);
       const offered = [
@@ -241,10 +250,11 @@ export class WaveEngine {
       const pool = new WaveCandidatePool({
         mood,
         source: context.source,
+        hiddenArtistKeys: context.hiddenArtistKeys,
         excluded: excludeIds,
         disliked: dislikedTracks,
         familiarArtists: artists,
-        heard: context.recentTracks || [],
+        heard: [...(context.recentTracks || []), ...(mixSeed ? [mixSeed] : [])],
         offered: dailyShowHistory || offered,
         oldestOffersFirst: dailyShowHistory !== undefined,
       });
@@ -263,7 +273,9 @@ export class WaveEngine {
         artists,
         pool,
         exposedTracks,
-        libraryGenres: this.tasteProvider?.report().genres.map((genre) => genre.name),
+        libraryGenres: mixSeed
+          ? undefined
+          : this.tasteProvider?.report().genres.map((genre) => genre.name),
         hasTaste: artists.length > 0 || seedTracks.length > 0,
         methodScores: context.novelty ? context.methodScores : undefined,
         catalog: createWaveCatalog(request, context.source),
@@ -274,19 +286,42 @@ export class WaveEngine {
             weights,
           ),
       };
-      this.includeLikes(options);
-      await Promise.all([
-        (async () => {
-          await this.includeRelated(options, context, rememberSession, signal);
-          await this.fillCandidates(options, rememberSession, signal);
-        })(),
-        includeWaveGenreDiscovery(
-          options,
-          this.tasteProvider?.report().genres || [],
-          context.recentTracks,
-          signal,
-        ),
-      ]);
+      if (mixSeed) {
+        const { usedAnchors } = await gatherWaveDiscovery(
+          [mixSeed],
+          { ...context, offeredTracks: offered },
+          {
+            familiarArtists: [],
+            perRadio: 12,
+            recentAnchorIds: rememberSession ? this.relatedAnchorIds : [],
+            expandFromRadio: (track) =>
+              !track.playbackUnavailable &&
+              !hasHiddenWaveArtist(track, context.hiddenArtistKeys ?? []) &&
+              !dislikedTracks.some((disliked) => matchesDislikedWaveTrack(track, disliked)),
+            related: options.catalog.related,
+            accept: (track, anchor) => pool.add(track, 'radio', String(anchor.id)),
+          },
+        );
+        signal?.throwIfAborted();
+        if (rememberSession)
+          this.relatedAnchorIds = [...this.relatedAnchorIds, ...usedAnchors].slice(
+            -RELATED_ANCHOR_LIMIT,
+          );
+      } else {
+        this.includeLikes(options);
+        await Promise.all([
+          (async () => {
+            await this.includeRelated(options, context, rememberSession, signal);
+            await this.fillCandidates(options, rememberSession, signal);
+          })(),
+          includeWaveGenreDiscovery(
+            options,
+            this.tasteProvider?.report().genres || [],
+            context.recentTracks,
+            signal,
+          ),
+        ]);
+      }
       for (
         let attempt = 0;
         options.searchHasMore && requireRustCompute().wave_search_retry(pool.size, attempt);
@@ -297,7 +332,7 @@ export class WaveEngine {
         options.searchHasMore = false;
         await this.fillCandidates(options, rememberSession, signal);
       }
-      if (mood === 'discover' && options.hasTaste) {
+      if (!mixSeed && mood === 'discover' && options.hasTaste) {
         signal?.throwIfAborted();
         await fillDiscoverFallback(options);
       }
@@ -311,6 +346,11 @@ export class WaveEngine {
       }
       signal?.throwIfAborted();
       if (dailyShowHistory) candidates = identifyCatalogTracks(candidates);
+      else if (offered.length && candidates.length > BATCH_SIZE) {
+        const previous = createWaveShowMatcher(offered, artists);
+        const fresh = candidates.filter((track) => previous(track, undefined, true) < 0);
+        if (fresh.length >= BATCH_SIZE) candidates = fresh;
+      }
       return this.rankBatch(
         options,
         context,

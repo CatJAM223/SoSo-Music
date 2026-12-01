@@ -10,8 +10,13 @@ import {
 } from '../../../shared/utils/dailyRecommendations';
 
 let load: ReturnType<typeof createDailyRecommendationLoader> | undefined;
+let playlistRevision = 0;
+const EMPTY_RETRY_DELAY = 30_000;
+const PARTIAL_RETRY_DELAY = 5 * 60_000;
+
 function loader() {
-  if (!load)
+  if (!load) {
+    window.addEventListener('soso:playlists-updated', () => playlistRevision++);
     load = createDailyRecommendationLoader(
       {
         getItem: (key) => window.localStorage.getItem(key),
@@ -24,7 +29,9 @@ function loader() {
       },
       () => new Date(),
       () => readTastePolicy().revision,
+      () => playlistRevision,
     );
+  }
   return load;
 }
 
@@ -37,6 +44,7 @@ export function useDailyRecommendations(
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [nextRetry, setNextRetry] = useState<{ delay: number } | null>(null);
   const visible = useWindowVisible();
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -46,12 +54,22 @@ export function useDailyRecommendations(
   const publishedKey = useRef('');
   const refresh = useCallback(async () => {
     const request = ++generation.current;
-    const snapshotKey = JSON.stringify([localRecommendationDay(), dislikeKey, source]);
-    if (publishedKey.current !== snapshotKey) {
+    const currentPlaylists = playlistRevision;
+    const snapshotKey = JSON.stringify([
+      localRecommendationDay(),
+      readTastePolicy().revision,
+      dislikeKey,
+      source,
+      currentPlaylists,
+    ]);
+    const hasCurrentTracks = publishedKey.current === snapshotKey;
+    if (!hasCurrentTracks) {
+      publishedKey.current = '';
       setTracks([]);
       setLoading(true);
     }
     setFailed(false);
+    setNextRetry(null);
 
     try {
       await refreshTastePolicy();
@@ -61,16 +79,25 @@ export function useDailyRecommendations(
       if (
         result.day !== localRecommendationDay() ||
         result.tasteRevision !== readTastePolicy().revision ||
-        result.dislikeKey !== dislikeKey
+        result.dislikeKey !== dislikeKey ||
+        currentPlaylists !== playlistRevision
       ) {
         void refresh();
         return;
       }
       day.current = result.day;
-      publishedKey.current = snapshotKey;
-      setTracks(result.tracks);
+      if (result.tracks.length > 0) {
+        publishedKey.current = snapshotKey;
+        setTracks(result.tracks);
+      }
+      if (result.tracks.length < 5) {
+        setNextRetry({ delay: result.tracks.length ? PARTIAL_RETRY_DELAY : EMPTY_RETRY_DELAY });
+      }
     } catch {
-      if (request === generation.current) setFailed(true);
+      if (request === generation.current) {
+        setFailed(!hasCurrentTracks);
+        setNextRetry({ delay: EMPTY_RETRY_DELAY });
+      }
     } finally {
       if (request === generation.current) setLoading(false);
     }
@@ -78,11 +105,12 @@ export function useDailyRecommendations(
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
-    if (!visible || loading || failed || tracks.length >= 5) return;
-    const retry = setTimeout(() => void refresh(), 5 * 60 * 1000);
+    if (!visible || !nextRetry) return;
+    const retry = setTimeout(() => void refresh(), nextRetry.delay);
     return () => clearTimeout(retry);
-  }, [visible, loading, failed, tracks, refresh]);
+  }, [visible, nextRetry, refresh]);
   useEffect(() => {
+    loader();
     const refreshWhenVisible = () => {
       if (visibleRef.current) {
         refreshOnShow.current = false;
@@ -107,11 +135,13 @@ export function useDailyRecommendations(
       if (day.current && day.current !== localRecommendationDay()) refreshWhenVisible();
     };
     window.addEventListener('soso:taste-policy-changed', refreshWhenVisible);
+    window.addEventListener('soso:playlists-updated', refreshWhenVisible);
     window.addEventListener('focus', resumed);
     return () => {
       generation.current++;
       clearTimeout(timer);
       window.removeEventListener('soso:taste-policy-changed', refreshWhenVisible);
+      window.removeEventListener('soso:playlists-updated', refreshWhenVisible);
       window.removeEventListener('focus', resumed);
     };
   }, [refresh]);

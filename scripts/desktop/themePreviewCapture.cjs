@@ -24,7 +24,7 @@ app
       ['default', 'dark', 'clear', 'default-dark'],
       ['default', 'light', 'clear', 'default-light'],
       ['sakura', 'light', 'clear', 'sakura'],
-      ['weather', 'dark', 'clear', 'weather-clear'],
+      ['weather', 'light', 'clear', 'weather-clear'],
       ['weather', 'dark', 'rain', 'weather-rain'],
       ['blackhole', 'dark', 'clear', 'blackhole'],
       ['nighttrain', 'dark', 'clear', 'nighttrain'],

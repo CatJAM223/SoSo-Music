@@ -234,6 +234,7 @@ export class MusicAggregatorService {
   public static async getCharts(region: ChartRegion = 'GLOBAL'): Promise<ChartData> {
     const chart = await YouTubeMusicService.getCharts(100, region);
     return {
+      ...(chart.ranking && { ranking: chart.ranking }),
       tracks: {
         data: cleanDiscoveryTracks(
           chart.data.filter((track) => track.source === 'youtube'),

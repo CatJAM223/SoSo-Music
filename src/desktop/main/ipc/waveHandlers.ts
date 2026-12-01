@@ -1,7 +1,11 @@
 import { validateWaveContext, validateWaveSeeds } from './waveInput.ts';
 import { waveTasteSnapshot } from '../services/waveTasteSnapshot.ts';
 import { identifyCatalogTracks } from '../services/recordingCatalog.ts';
-import { filterTasteContext, isTasteEligible } from '../../../shared/utils/tastePolicy.ts';
+import {
+  createTasteTrackExclusionMatcher,
+  filterTasteContext,
+  isTasteEligible,
+} from '../../../shared/utils/tastePolicy.ts';
 import type { IpcMain } from 'electron';
 import type { DatabaseManager } from '../db/index.ts';
 import type { WaveBatchContext, WaveMood } from '../../../shared/types/index.ts';
@@ -12,6 +16,7 @@ import {
 import { MusicAggregatorService } from '../services/musicAggregator.ts';
 import { WaveBatchRequestRegistry } from '../services/waveBatchRequestRegistry.ts';
 import { matchesDislikedWaveTrack } from '../../../shared/utils/waveQueue.ts';
+import { WAVE_EXCLUSION_LIMIT } from '../../../shared/utils/waveHistoryLimits.ts';
 
 export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
   const requests = new WaveBatchRequestRegistry();
@@ -38,7 +43,7 @@ export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
       if (
         excluded !== undefined &&
         (!Array.isArray(excluded) ||
-          excluded.length > 4096 ||
+          excluded.length > WAVE_EXCLUSION_LIMIT ||
           excluded.some(
             (id) =>
               !['string', 'number'].includes(typeof id) ||
@@ -57,16 +62,23 @@ export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
         const policy = db.getTastePolicy();
         const { disliked } = snapshot;
         const dislikedTracks = db.getDislikedWaveTracks();
-        const seeds = [
-          ...snapshot.waveSeeds,
-          ...(Array.isArray(provided) ? provided.slice(0, 8) : [])
-            .map(normalizeWaveSeed)
-            .filter((track) => track !== null && isTasteEligible(track, policy)),
-        ].filter((track): track is NonNullable<typeof track> => track !== null);
+        const providedSeeds = (provided ?? [])
+          .slice(0, 8)
+          .map(normalizeWaveSeed)
+          .filter((track) => track !== null && isTasteEligible(track, policy));
+        const mixSeed = providedSeeds.find((track) => String(track?.id) === context?.mixSeedId);
+        if (context?.mixSeedId && !mixSeed) return [];
+        const seeds = mixSeed
+          ? [mixSeed]
+          : [...snapshot.waveSeeds, ...providedSeeds].filter((track) => track !== null);
         const batch = await MusicAggregatorService.getWaveBatch(
           mood,
           seeds,
-          [...(Array.isArray(excluded) ? excluded : []), ...disliked],
+          [
+            ...(excluded ?? []),
+            ...disliked,
+            ...policy.exclusions.filter((rule) => rule.scope === 'track').map((rule) => rule.id),
+          ],
           [
             ...snapshot.artists,
             ...snapshot.likes.map((track) => ({ name: track.artist })),
@@ -77,6 +89,7 @@ export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
           dislikedTracks,
           normalizeWaveBatchContext({
             ...filterTasteContext(context || {}, policy),
+            mixSeedId: mixSeed ? String(mixSeed.id) : undefined,
             tasteTracks:
               context?.tasteRevision === snapshot.revision && Array.isArray(context.tasteTracks)
                 ? context.tasteTracks.filter((track) => isTasteEligible(track, policy))
@@ -90,8 +103,15 @@ export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
           revision === db.getChangeRevision?.() && revision !== undefined
             ? dislikedTracks
             : db.getDislikedWaveTracks();
+        const tasteExcluded = createTasteTrackExclusionMatcher(
+          revision === db.getChangeRevision?.() && revision !== undefined
+            ? policy
+            : db.getTastePolicy(),
+        );
         return tracks.filter(
-          (track) => !latestDislikes.some((disliked) => matchesDislikedWaveTrack(track, disliked)),
+          (track) =>
+            !tasteExcluded(track) &&
+            !latestDislikes.some((disliked) => matchesDislikedWaveTrack(track, disliked)),
         );
       } catch (error) {
         if (request.signal.aborted) return [];

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useTheme } from '../context/ThemeContext';
 import { useAudioState } from '../context/AudioContext';
-import { useAnimationsPaused } from '../hooks/useAnimationsPaused';
+import { useBackgroundAnimationsPaused } from '../hooks/useBackgroundAnimationsPaused';
 import { decorativeCanvasScale } from '../utils/decorativeCanvas';
 import './ListeningScenes.css';
 
@@ -181,7 +181,7 @@ function analogMotion(ctx: CanvasRenderingContext2D, w: number, h: number, time:
 export function ListeningSceneBackground() {
   const { themePreset, sceneIntensity } = useTheme();
   const { isPlaying } = useAudioState();
-  const paused = useAnimationsPaused();
+  const paused = useBackgroundAnimationsPaused();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
   const timeRef = useRef(0);

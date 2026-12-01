@@ -90,3 +90,58 @@ test('Failed async snapshots remove their temporary file and leave the prior dat
   assert.deepEqual(fs.readFileSync(db.dbFilePath), previous);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['state.sqlite', 'state.sqlite.bak']);
 });
+
+for (const failLatest of [false, true]) {
+  test(`An overlapping save waits for its own revision and ${failLatest ? 'rejects on failure' : 'persists it'}`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soso-db-overlapping-save-'));
+    const db = new DatabaseManager(path.join(dir, 'library.sqlite'));
+    await db.init();
+    t.after(() => {
+      db.db?.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const oldWrite = Promise.withResolvers();
+    const newWrite = Promise.withResolvers();
+    const write = fs.promises.writeFile;
+    let writes = 0;
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(fs.promises, 'writeFile', async (...args) => {
+      const current = ++writes;
+      await (current === 1 ? oldWrite.promise : newWrite.promise);
+      if (current === 2 && failLatest) throw new Error('second revision failed');
+      return write(...args);
+    });
+    db.db.run('CREATE TABLE overlapping_saves (entry INTEGER)');
+    db.db.run('INSERT INTO overlapping_saves VALUES (1)');
+    const first = db.saveAsync();
+    db.db.run('INSERT INTO overlapping_saves VALUES (2)');
+    let settled = false;
+    const second = db.saveAsync().finally(() => {
+      settled = true;
+    });
+    const result = failLatest ? assert.rejects(second, /Не удалось сохранить/) : second;
+    oldWrite.resolve();
+    try {
+      await first;
+      await new Promise(setImmediate);
+      assert.equal(writes, 2);
+      assert.equal(settled, false);
+    } finally {
+      newWrite.resolve();
+      await result;
+    }
+    if (failLatest) {
+      assert.equal(db.getPersistenceStatus().state, 'error');
+    } else {
+      const snapshot = new db.db.constructor(fs.readFileSync(db.dbFilePath));
+      try {
+        assert.deepEqual(
+          snapshot.exec('SELECT entry FROM overlapping_saves ORDER BY entry')[0].values,
+          [[1], [2]],
+        );
+      } finally {
+        snapshot.close();
+      }
+    }
+  });
+}

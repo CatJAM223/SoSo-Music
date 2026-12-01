@@ -16,6 +16,7 @@ export interface AudioProgressContextType {
 export interface AudioStateContextType {
   // Current track & playback state (infrequent updates)
   currentTrack: Track | null;
+  trackChangeDirection?: import('../services/playbackEngine').TrackChangeDirection;
   playbackPhase: import('../services/playbackEngine').PlaybackPhase;
   isPlaying: boolean;
   isLoadingTrack: boolean;
@@ -35,6 +36,7 @@ export interface AudioStateContextType {
   waveMood: WaveMood;
   waveSource: MusicSource;
   waveNovelty?: WaveNovelty;
+  waveHiddenArtists: ReadonlyArray<{ key: string; name: string }>;
 
   // Snippet preview (10-second clip)
   snippetTrack: Track | null;
@@ -71,6 +73,10 @@ export interface AudioControlsContextType {
   setWaveNovelty: (value: WaveNovelty) => void;
   waveSearchOptions: (mood: WaveMood, source: MusicSource) => WaveSearchOptions;
   startWave: (mood?: WaveMood, seedTrack?: Track) => Promise<void>;
+  startTrackMix: (track: Track) => Promise<void>;
+  changeWaveMood: (mood: WaveMood) => Promise<void>;
+  hideWaveArtist: (artist: string) => void;
+  unhideWaveArtist: (key: string) => void;
   stopWave: () => void;
 
   // Dislike actions
@@ -151,8 +157,11 @@ export interface AudioControlsContextType {
 
   // Offline Caching
   cacheTrackForOffline: (track: Track) => Promise<boolean>;
-  removeOfflineCachedTrack: (trackId: string | number) => Promise<boolean>;
-  isOfflineCached: (trackId: string | number) => boolean;
+  removeOfflineCachedTrack: (
+    trackId: string | number,
+    source?: Track['source'],
+  ) => Promise<boolean>;
+  isOfflineCached: (trackId: string | number, source?: Track['source']) => boolean;
   refreshCachedTracks: () => Promise<void>;
 }
 

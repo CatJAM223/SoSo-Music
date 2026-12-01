@@ -17,6 +17,7 @@ import type {
   MusicSource,
   PlaybackSessionUpdate,
   Playlist,
+  PlaylistChanges,
   PlaylistTrack,
   SavedAlbum,
   SearchHistoryItem,
@@ -399,6 +400,16 @@ export const platformBridge = {
       return nativeElectron.createPlaylist(name, description);
     }
     throw new Error('Desktop preload API is unavailable');
+  },
+  updatePlaylist: async (
+    playlistId: string,
+    changes: PlaylistChanges,
+  ): Promise<Playlist | null> => {
+    if (!nativeElectron?.updatePlaylist) throw new Error('Desktop preload API is unavailable');
+    const updated = await nativeElectron.updatePlaylist(playlistId, changes);
+    if (updated)
+      window.dispatchEvent(new CustomEvent('soso:playlists-updated', { detail: { playlistId } }));
+    return updated;
   },
 
   setPlaylistCover: async (playlistId: string, coverUrl: string): Promise<boolean> => {

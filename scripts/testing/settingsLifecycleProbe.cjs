@@ -210,6 +210,21 @@ app.whenReady().then(async () => {
                 await until(() => document.querySelector('.settings-appearance'));
                 await tick();
                 const appearanceMode = dialog().querySelector('[aria-label="Режим оформления"]');
+                const colors = dialog().querySelector('[aria-label="Цветовой акцент"]');
+                const pauseRow = colors.parentElement.nextElementSibling;
+                const pauseBackground = pauseRow.querySelector('input[role="switch"]');
+                check(
+                  pauseBackground?.checked &&
+                    pauseRow.textContent.includes('Приостанавливать фон в неактивном окне'),
+                  'Background pause setting must be enabled beneath the accent colors',
+                );
+                pauseBackground.click();
+                await until(
+                  () => localStorage.getItem('soso_pause_background_on_blur') === 'false',
+                );
+                check(!pauseBackground.checked, 'Background pause switch did not turn off');
+                pauseBackground.click();
+                await until(() => localStorage.getItem('soso_pause_background_on_blur') === 'true');
                 const scheme = () => document.querySelector('meta[name="color-scheme"]').content;
                 const mode = (label) =>
                   [...appearanceMode.querySelectorAll('button')].find(

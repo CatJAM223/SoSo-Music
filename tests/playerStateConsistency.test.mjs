@@ -6,6 +6,7 @@ import * as queueEntries from '../src/shared/utils/queueEntry.ts';
 import { DatabaseManager } from '../src/desktop/main/db/index.ts';
 import { matchesDislikedWaveTrack } from '../src/shared/utils/waveQueue.ts';
 import { recordingKey } from '../src/shared/types/musicDomain.ts';
+import { offlineTrackKey } from '../src/shared/services/offlineCacheService.ts';
 
 const deferred = () => {
   let resolve;
@@ -142,6 +143,7 @@ function libraryBindings(bridge, offline = { getAllCachedTracks: async () => [] 
     '../bridge/platformBridge': { platformBridge: bridge },
     '../services/offlineCacheService': {
       offlineCacheService: offline,
+      offlineTrackKey,
       subscribeOfflineCacheChanges: () => () => {},
     },
   };

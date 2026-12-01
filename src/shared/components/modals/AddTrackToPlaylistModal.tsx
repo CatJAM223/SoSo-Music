@@ -6,6 +6,7 @@ import { Search, X, Plus, Check, Music2, Loader2 } from 'lucide-react';
 import { Playlist, Track } from '../../types';
 import { platformBridge } from '../../bridge/platformBridge';
 import { formatTime, resolveTrackCover } from '../../utils/formatters';
+import { advanceTrackArtwork } from '../../utils/trackArtwork';
 import { likedTrackToTrack } from '../../utils/libraryTrack';
 import { emitToast } from '../../context/ToastContext';
 
@@ -284,7 +285,7 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
             visibleResults.map((track) => {
               const isAdded = addedIds.has(String(track.id));
               const isAdding = addingId === track.id;
-              const cover = resolveTrackCover(track);
+              const cover = resolveTrackCover(track, undefined, 'thumbnail');
               const artistName =
                 typeof track.artist === 'object'
                   ? track.artist?.name || 'Unknown'
@@ -303,9 +304,9 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
                           alt={track.title}
                           className="w-full h-full object-cover"
                           loading="lazy"
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
+                          onError={(event) =>
+                            advanceTrackArtwork(event.currentTarget, track, 'thumbnail')
+                          }
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-zinc-400">

@@ -383,12 +383,12 @@ html[data-anim-paused] .animated {
 /* 🌸 1. Sakura Blossom (Delicate White-Pink with Falling Petals) */
 html[data-theme='sakura'] {
   --bg-app: #fdf4f6;
-  --bg-sidebar: #faebf0;
+  --bg-sidebar: #f7e6ed;
   --bg-card: #ffffff;
   --bg-card-hover: #fce7ee;
-  --bg-player: #ffffff;
-  --text-primary: #1f1316;
-  --text-secondary: #88636e;
+  --bg-player: #fff7fa;
+  --text-primary: #26171e;
+  --text-secondary: #6f485a;
   --border-color: rgba(244, 114, 182, 0.22);
   --theme-accent: #f43f5e;
   --theme-accent-rgb: 244, 63, 94;
@@ -398,7 +398,7 @@ html[data-theme='sakura'] .bg-soso-brand {
   background-color: #f43f5e !important;
 }
 html[data-theme='sakura'] .text-soso-brand {
-  color: #f43f5e !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='sakura'] .border-soso-brand {
   border-color: #f43f5e !important;
@@ -416,7 +416,7 @@ html[data-theme='sakura'] .hover\:border-soso-brand\/50:hover {
   border-color: rgba(244, 63, 94, 0.5) !important;
 }
 html[data-theme='sakura'] .hover\:text-soso-brand:hover {
-  color: #f43f5e !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='sakura'] .bg-soso-brand\/10 {
   background-color: rgba(244, 63, 94, 0.1) !important;
@@ -474,7 +474,7 @@ html[data-theme='default'] .bg-soso-brand {
   background-color: var(--theme-accent, #18c95f) !important;
 }
 html[data-theme='default'] .text-soso-brand {
-  color: var(--theme-accent, #18c95f) !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='default'] .border-soso-brand {
   border-color: var(--theme-accent, #18c95f) !important;
@@ -492,7 +492,7 @@ html[data-theme='default'] .hover\:border-soso-brand\/50:hover {
   border-color: rgba(var(--theme-accent-rgb, 24, 201, 95), 0.5) !important;
 }
 html[data-theme='default'] .hover\:text-soso-brand:hover {
-  color: var(--theme-accent, #18c95f) !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='default'] .bg-soso-brand\/10 {
   background-color: rgba(var(--theme-accent-rgb, 24, 201, 95), 0.1) !important;
@@ -517,83 +517,85 @@ html[data-theme='default'] input[type='range'].accent-soso-brand {
 html[data-theme='weather'][data-weather='clear'],
 html[data-theme='weather']:not([data-weather='rain']) {
   --bg-app: #f5f9f6;
-  --bg-sidebar: #ebf3ee;
+  --bg-sidebar: #e4efe8;
   --bg-card: #ffffff;
   --bg-card-hover: #e1ede5;
-  --bg-player: #ffffff;
+  --bg-player: #f7fbf6;
   --text-primary: #132219;
-  --text-secondary: #4a6b57;
+  --text-secondary: #375748;
   --border-color: rgba(16, 185, 129, 0.22);
-  --theme-accent: #059669;
-  --theme-accent-rgb: 5, 150, 105;
+  --theme-accent: #158460;
+  --theme-accent-rgb: 21, 132, 96;
   --theme-glow: #10b981;
 }
 
 html[data-theme='weather'][data-weather='clear'] .bg-soso-brand,
 html[data-theme='weather']:not([data-weather='rain']) .bg-soso-brand {
-  background-color: #059669 !important;
+  background-color: var(--theme-accent) !important;
   color: #ffffff !important;
 }
 html[data-theme='weather'][data-weather='clear'] .text-soso-brand,
 html[data-theme='weather']:not([data-weather='rain']) .text-soso-brand {
-  color: #059669 !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .border-soso-brand,
 html[data-theme='weather']:not([data-weather='rain']) .border-soso-brand {
-  border-color: #059669 !important;
+  border-color: var(--theme-accent) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .fill-soso-brand,
 html[data-theme='weather']:not([data-weather='rain']) .fill-soso-brand {
-  fill: #059669 !important;
+  fill: var(--theme-accent) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .ring-soso-brand,
 html[data-theme='weather']:not([data-weather='rain']) .ring-soso-brand {
-  --tw-ring-color: #059669 !important;
+  --tw-ring-color: var(--theme-accent) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .hover\:border-soso-brand\/40:hover,
 html[data-theme='weather']:not([data-weather='rain']) .hover\:border-soso-brand\/40:hover {
-  border-color: rgba(5, 150, 105, 0.4) !important;
+  border-color: rgba(var(--theme-accent-rgb), 0.4) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .hover\:border-soso-brand\/50:hover,
 html[data-theme='weather']:not([data-weather='rain']) .hover\:border-soso-brand\/50:hover {
-  border-color: rgba(5, 150, 105, 0.5) !important;
+  border-color: rgba(var(--theme-accent-rgb), 0.5) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .hover\:text-soso-brand:hover,
 html[data-theme='weather']:not([data-weather='rain']) .hover\:text-soso-brand:hover {
-  color: #10b981 !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .bg-soso-brand\/10,
 html[data-theme='weather']:not([data-weather='rain']) .bg-soso-brand\/10 {
-  background-color: rgba(5, 150, 105, 0.12) !important;
+  background-color: rgba(var(--theme-accent-rgb), 0.12) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .bg-soso-brand\/15,
 html[data-theme='weather']:not([data-weather='rain']) .bg-soso-brand\/15 {
-  background-color: rgba(5, 150, 105, 0.18) !important;
+  background-color: rgba(var(--theme-accent-rgb), 0.18) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .bg-soso-brand\/20,
 html[data-theme='weather']:not([data-weather='rain']) .bg-soso-brand\/20 {
-  background-color: rgba(5, 150, 105, 0.24) !important;
+  background-color: rgba(var(--theme-accent-rgb), 0.24) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .shadow-soso-brand\/25,
 html[data-theme='weather']:not([data-weather='rain']) .shadow-soso-brand\/25 {
-  box-shadow: 0 10px 15px -3px rgba(5, 150, 105, 0.3) !important;
+  box-shadow: 0 10px 15px -3px rgba(var(--theme-accent-rgb), 0.3) !important;
 }
 html[data-theme='weather'][data-weather='clear'] .shadow-soso-brand\/50,
 html[data-theme='weather']:not([data-weather='rain']) .shadow-soso-brand\/50 {
-  box-shadow: 0 10px 15px -3px rgba(5, 150, 105, 0.55) !important;
+  box-shadow: 0 10px 15px -3px rgba(var(--theme-accent-rgb), 0.55) !important;
 }
 html[data-theme='weather'][data-weather='clear'] input[type='range'].accent-soso-brand,
 html[data-theme='weather']:not([data-weather='rain']) input[type='range'].accent-soso-brand {
-  accent-color: #059669 !important;
+  accent-color: var(--theme-accent) !important;
 }
 
 /* 🌧️ Rainy Storm Mode (Moody Atmospheric Dark Slate Theme) */
 html[data-theme='weather'][data-weather='rain'] {
   --bg-app: #090e14;
-  --bg-sidebar: #05080d;
-  --bg-card: #0f1622;
-  --bg-card-hover: #162030;
-  --bg-player: #070b10;
+  --bg-sidebar: #0a1422;
+  --bg-card: #101e2e;
+  --bg-card-hover: #1a2b3e;
+  --bg-player: #0b1725;
+  --text-primary: #eaf3ff;
+  --text-secondary: #a7bfd5;
   --border-color: rgba(56, 189, 248, 0.25);
   --theme-accent: #38bdf8;
   --theme-accent-rgb: 56, 189, 248;
@@ -605,7 +607,7 @@ html[data-theme='weather'][data-weather='rain'] .bg-soso-brand {
   color: #082f49 !important;
 }
 html[data-theme='weather'][data-weather='rain'] .text-soso-brand {
-  color: #38bdf8 !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='weather'][data-weather='rain'] .border-soso-brand {
   border-color: #38bdf8 !important;
@@ -661,12 +663,12 @@ html[data-theme='blackhole'] {
   /* Opaque void base on <html>; body stays transparent so the canvas shows through */
   background-color: #030208;
   --bg-app: rgba(6, 3, 11, 0.46);
-  --bg-sidebar: rgba(9, 5, 16, 0.55);
+  --bg-sidebar: rgba(14, 8, 24, 0.86);
   --bg-card: rgba(15, 9, 24, 0.6);
   --bg-card-hover: rgba(23, 13, 36, 0.72);
-  --bg-player: rgba(5, 3, 9, 0.76);
+  --bg-player: rgba(10, 5, 18, 0.94);
   --text-primary: #f2ecff;
-  --text-secondary: #a79bc0;
+  --text-secondary: #c1afd3;
   --border-color: rgba(167, 139, 250, 0.18);
   --theme-accent: #fb923c;
   --theme-accent-rgb: 251, 146, 60;
@@ -737,11 +739,11 @@ html[data-theme='blackhole'] .app-sidebar {
 html[data-theme='wallpaper'] {
   /* Opaque base on <html>; body stays transparent so the video shows through */
   background-color: #050507;
-  --bg-app: rgba(10, 10, 16, 0.45);
-  --bg-sidebar: rgba(8, 8, 12, 0.55);
+  --bg-app: rgba(10, 10, 16, 0.64);
+  --bg-sidebar: rgba(8, 8, 12, 0.8);
   --bg-card: rgba(18, 18, 26, 0.55);
   --bg-card-hover: rgba(26, 26, 38, 0.7);
-  --bg-player: rgba(6, 6, 10, 0.78);
+  --bg-player: rgba(6, 6, 10, 0.91);
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --border-color: rgba(255, 255, 255, 0.12);
@@ -749,11 +751,11 @@ html[data-theme='wallpaper'] {
 
 html:not(.dark)[data-theme='wallpaper'] {
   background-color: #e2e8f0;
-  --bg-app: rgba(255, 255, 255, 0.58);
-  --bg-sidebar: rgba(248, 250, 252, 0.72);
+  --bg-app: rgba(255, 255, 255, 0.76);
+  --bg-sidebar: rgba(248, 250, 252, 0.88);
   --bg-card: rgba(255, 255, 255, 0.68);
   --bg-card-hover: rgba(255, 255, 255, 0.88);
-  --bg-player: rgba(255, 255, 255, 0.85);
+  --bg-player: rgba(255, 255, 255, 0.94);
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --border-color: rgba(0, 0, 0, 0.1);
@@ -768,7 +770,7 @@ html[data-theme='wallpaper'] .bg-soso-brand {
   background-color: var(--theme-accent, #18c95f) !important;
 }
 html[data-theme='wallpaper'] .text-soso-brand {
-  color: var(--theme-accent, #18c95f) !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='wallpaper'] .border-soso-brand {
   border-color: var(--theme-accent, #18c95f) !important;
@@ -786,7 +788,7 @@ html[data-theme='wallpaper'] .hover\:border-soso-brand\/50:hover {
   border-color: rgba(var(--theme-accent-rgb, 24, 201, 95), 0.5) !important;
 }
 html[data-theme='wallpaper'] .hover\:text-soso-brand:hover {
-  color: var(--theme-accent, #18c95f) !important;
+  color: var(--theme-label-accent) !important;
 }
 html[data-theme='wallpaper'] .hover\:bg-soso-brand\/20:hover {
   background-color: rgba(var(--theme-accent-rgb, 24, 201, 95), 0.2) !important;
@@ -1230,17 +1232,29 @@ html:not(.dark) .soso-search-input:focus {
 }
 .soso-seek-preview {
   position: absolute;
-  bottom: calc(100% + 48px);
+  z-index: 2;
+  bottom: calc(50% + 12px);
   transform: translateX(-50%);
   pointer-events: none;
-  padding: 4px 8px;
+  padding: 2px 7px;
+  border: 1px solid #ffffff38;
   border-radius: 7px;
-  background: #202024;
+  background: #15151a;
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 16px;
-  box-shadow: 0 3px 12px #0003;
-  animation: sosoSeekPreview 100ms ease-out;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px #0006;
+}
+.soso-seek-preview::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 4px solid transparent;
+  border-top-color: #15151a;
 }
 .soso-transport .soso-transport-skip {
   width: 36px;
@@ -1332,16 +1346,6 @@ html:not(.dark) .soso-search-input:focus {
     border-color: rgba(var(--theme-accent-rgb), 0.4);
   }
 }
-@keyframes sosoSeekPreview {
-  from {
-    opacity: 0;
-    translate: 0 3px;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
 @keyframes sosoControlIcon {
   from {
     opacity: 0.4;
@@ -1396,6 +1400,30 @@ html:not(.dark) .soso-search-input:focus {
 }
 .soso-art-enter {
   animation: sosoArtEnter 160ms ease-out;
+}
+.soso-track-switch[data-track-direction='previous'] {
+  --track-slide-offset: -28px;
+}
+.soso-track-switch[data-track-direction='next'] {
+  --track-slide-offset: 28px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .soso-track-switch[data-track-direction] {
+    animation: sosoTrackSlide 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .soso-track-switch[data-track-direction] :is(.soso-track-enter, .soso-art-enter) {
+    animation: none;
+  }
+}
+@keyframes sosoTrackSlide {
+  from {
+    opacity: 0.35;
+    transform: translateX(var(--track-slide-offset));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 @keyframes sosoViewEnter {
   from {

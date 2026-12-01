@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createWaveRefreshPolicy,
+  fullWaveRefreshSlots,
   WAVE_REFRESH_COOLDOWN_MS,
 } from '../src/shared/services/waveRefreshPolicy.ts';
 import { createWaveSessionState } from '../src/shared/services/waveSession.ts';
@@ -57,11 +58,23 @@ test('Mode sessions restore their own reactions and idle reset releases them all
   const ordinary = state.forMode('default');
   ordinary.artistFeedback.set('artist', -0.6);
   ordinary.skippedTracks.push({ id: 'skipped' });
+  state.hideArtist('Aster');
   const discovery = state.forMode('discover');
   assert.equal(discovery.artistFeedback.size, 0);
   assert.equal(discovery.skippedTracks.length, 0);
   assert.equal(state.forMode('default'), ordinary);
+  assert.deepEqual(state.hiddenKeys(), ['aster']);
   state.clear();
   assert.equal(state.forMode('default').artistFeedback.size, 0);
   assert.equal(state.forMode('discover').skippedTracks.length, 0);
+  assert.deepEqual(state.hiddenKeys(), []);
+});
+
+test('The full queue trial protects the announced track, manual additions and unmarked entries', () => {
+  const queue = Array.from({ length: 53 }, (_, id) => ({ id, queueEntryRole: 'wave' }));
+  queue[3].queueEntryRole = 'manual';
+  delete queue[4].queueEntryRole;
+  assert.deepEqual(fullWaveRefreshSlots(queue.slice(0, 50), 0, 2, true), []);
+  assert.deepEqual(fullWaveRefreshSlots(queue, 0, 2, false), []);
+  assert.deepEqual(fullWaveRefreshSlots(queue, 0, 2, true), [5, 6, 7]);
 });

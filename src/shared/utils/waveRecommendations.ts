@@ -6,7 +6,13 @@ import type { Track, WaveBatchContext, WaveMood } from '../types/index.ts';
 import { detectTrackSource } from './formatters.ts';
 import { getWaveArtistKeys, getWaveArtistNames, normalizeWaveArtist } from './waveIdentity.ts';
 import type { WaveQueueOptions } from './waveQueue.ts';
-import { WAVE_HISTORY_LIMIT } from './waveHistoryLimits.ts';
+import {
+  WAVE_ARTIST_FEEDBACK_KEY_LIMIT,
+  WAVE_ARTIST_FEEDBACK_LIMIT,
+  WAVE_ARTIST_KEY_LIMIT,
+  WAVE_HIDDEN_ARTIST_LIMIT,
+  WAVE_HISTORY_LIMIT,
+} from './waveHistoryLimits.ts';
 import { readWaveMethodScores, readWaveNovelty } from '../types/wavePolicy.ts';
 
 /** Taste storage exposes both provider tracks and database rows. Keep the provider identity. */
@@ -24,7 +30,7 @@ export function normalizeWaveSeed(seed: any): Track | null {
     artist: { ...(typeof seed.artist === 'object' ? seed.artist : {}), name: artist },
     album: typeof seed.album === 'object' && seed.album ? seed.album : { title: seed.album || '' },
     preview: seed.preview || seed.preview_url || '',
-    duration: Number(seed.duration) || 180,
+    duration: Number.isFinite(Number(seed.duration)) ? Math.max(0, Number(seed.duration)) : 0,
     source: detectTrackSource({ ...seed, id }),
     ...waveMusicMetadata(seed),
   };
@@ -51,7 +57,7 @@ export function normalizeWaveBatchContext(value: unknown): WaveBatchContext {
         artist: { name: track.artist.name.slice(0, 500) },
         album: { title: '' },
         preview: '',
-        duration: Number.isFinite(track.duration) ? track.duration : 180,
+        duration: track.duration,
         source: track.source,
         ...waveMusicMetadata(track),
       }));
@@ -60,14 +66,29 @@ export function normalizeWaveBatchContext(value: unknown): WaveBatchContext {
   const artistFeedback: Record<string, number> = {};
   const feedback = input.artistFeedback;
   if (feedback && typeof feedback === 'object' && !Array.isArray(feedback)) {
-    for (const [artist, value] of Object.entries(feedback).slice(0, 100)) {
-      const key = normalizeWaveArtist(artist.slice(0, 500));
+    for (const [artist, value] of Object.entries(feedback).slice(-WAVE_ARTIST_FEEDBACK_LIMIT)) {
+      const key = normalizeWaveArtist(artist.slice(0, WAVE_ARTIST_FEEDBACK_KEY_LIMIT));
       if (key && Number.isFinite(value)) artistFeedback[key] = Math.max(-2, Math.min(2, value));
     }
   }
   return {
     tasteRevision: Number.isSafeInteger(input.tasteRevision) ? input.tasteRevision : undefined,
     source: normalizeWaveSource(input.source),
+    mixSeedId:
+      typeof input.mixSeedId === 'string' && input.mixSeedId.length <= 128
+        ? input.mixSeedId
+        : undefined,
+    hiddenArtistKeys: Array.isArray(input.hiddenArtistKeys)
+      ? [
+          ...new Set(
+            input.hiddenArtistKeys
+              .slice(0, WAVE_HIDDEN_ARTIST_LIMIT)
+              .filter((key) => typeof key === 'string' && key.length <= WAVE_ARTIST_KEY_LIMIT)
+              .map(normalizeWaveArtist)
+              .filter((key) => key.length > 0 && key.length <= WAVE_ARTIST_KEY_LIMIT),
+          ),
+        ]
+      : undefined,
     novelty: readWaveNovelty(input.novelty),
     methodScores: readWaveMethodScores(input.methodScores),
     recentTracks,
@@ -183,8 +204,10 @@ export function selectWaveRelatedSeeds(
     .sort((a, b) => a.score - b.score);
   // Repeated skips should redirect discovery itself, not only reorder its eventual songs.
   // Keep a fallback for a tiny profile whose only available artists were recently skipped.
-  const preferred = candidates.filter((candidate) =>
-    candidate.artists.every((artist) => (context.artistFeedback?.[artist] || 0) > -0.8),
+  const preferred = candidates.filter(
+    (candidate) =>
+      String(candidate.track.id) === context.mixSeedId ||
+      candidate.artists.every((artist) => (context.artistFeedback?.[artist] || 0) > -0.8),
   );
   const eligible = preferred.length ? preferred : candidates;
   const result: Track[] = [];
@@ -195,8 +218,12 @@ export function selectWaveRelatedSeeds(
   };
   const capacity = Math.max(0, Math.min(3, Math.floor(limit)));
   if (!capacity) return result;
+  const selected = eligible.find((candidate) => String(candidate.track.id) === context.mixSeedId);
+  if (selected) take(selected);
+  if (result.length === capacity) return result;
   for (const candidate of eligible) {
-    if (candidate.artists.some((artist) => usedArtists.has(artist))) continue;
+    if (candidate === selected || candidate.artists.some((artist) => usedArtists.has(artist)))
+      continue;
     // Reserve the final slot for another available provider without repeating an anchor artist.
     if (
       result.length === capacity - 1 &&

@@ -88,3 +88,13 @@ export function encodeNumbers(values: readonly number[]): Uint8Array<ArrayBuffer
   values.forEach((value, i) => view.setFloat64(i * 8, value, true));
   return new Uint8Array(view.buffer);
 }
+
+export function decisionPacket(songs: Uint8Array, tailSize: number) {
+  const length = 4 + songs.length + tailSize;
+  if (length > MAX_COMPUTE_INPUT) throw Error('Song decision packet exceeds limits');
+  const bytes = new Uint8Array(length);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, songs.length, true);
+  bytes.set(songs, 4);
+  return { bytes, tail: new DataView(bytes.buffer, 4 + songs.length) };
+}

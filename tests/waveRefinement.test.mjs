@@ -34,13 +34,18 @@ const storage = () => {
   };
 };
 
-test('brief auditions expire after thirty minutes while substantial listens survive for a day', () => {
+test('brief auditions stay out of a five-hour listening session while substantial listens survive for a day', () => {
   const saved = storage();
   let now = 100000;
   const memory = createWaveMemory(saved, () => now);
   memory.recordPlayback(track('brief', 'First artist'), 2);
   memory.recordPlayback(track('substantial', 'Second artist'), 100);
-  now += 30 * 60 * 1000 + 1;
+  now += 5 * 60 * 60 * 1000;
+  assert.deepEqual(
+    memory.playedTracks().map((t) => t.id),
+    ['brief', 'substantial'],
+  );
+  now += 60 * 60 * 1000 + 1;
   assert.deepEqual(
     memory.playedTracks().map((t) => t.id),
     ['substantial'],
@@ -69,7 +74,7 @@ test('A short replay preserves the original cooldown across reload without exten
   memory.recordPlayback(heard, 5, true);
   memory.recordPlayback(track('new', 'New artist'), 5);
   assert.ok(memory.playedTracks().some((item) => item.id === heard.id));
-  now += 31 * 60_000;
+  now += 6 * 60 * 60 * 1000 + 1;
   const restored = createWaveMemory(saved, () => now);
   assert.deepEqual(
     restored.playedTracks().map((item) => item.id),

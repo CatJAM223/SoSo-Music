@@ -29,6 +29,7 @@ export const ChartsView: React.FC<ChartsViewProps> = ({
   const { playTrack, togglePlay } = useAudioControls();
   const { currentTrack, isPlaying } = useAudioState();
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [isVideoRanking, setIsVideoRanking] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [hasLoadError, setHasLoadError] = useState<boolean>(false);
   const [refreshToken, setRefreshToken] = useState<number>(0);
@@ -48,11 +49,13 @@ export const ChartsView: React.FC<ChartsViewProps> = ({
       setLoading(true);
       setHasLoadError(false);
       setTracks([]);
+      setIsVideoRanking(false);
       try {
         const chartData = await platformBridge.getCharts(region);
         if (isMounted) {
           const nextTracks = chartData?.tracks?.data || [];
           setTracks(nextTracks);
+          setIsVideoRanking(chartData?.ranking === 'music-videos');
           setHasLoadError(false);
         }
       } catch (e) {
@@ -93,6 +96,11 @@ export const ChartsView: React.FC<ChartsViewProps> = ({
           <h1 className="text-xl md:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
             {t('Чарты')}
           </h1>
+          {isVideoRanking && tracks.length > 0 && (
+            <p className="mt-1 text-xs text-slate-600 dark:text-zinc-300">
+              {t('Топ клипов YouTube в России')}
+            </p>
+          )}
         </div>
 
         {/* Play All Button */}

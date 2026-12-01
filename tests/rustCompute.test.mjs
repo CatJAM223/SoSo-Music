@@ -10,7 +10,7 @@ import {
   createSongDeduplicator,
 } from '../src/shared/compute/waveSongMatrix.ts';
 import { buildWaveSongIdentity } from '../src/shared/utils/waveIdentity.ts';
-import { areSameWaveSong } from './fixtures/waveBeforeFullRust.mjs';
+import { areSameWaveSong as legacySameWaveSong } from './fixtures/waveBeforeFullRust.mjs';
 import { waveComputeFixture } from './helpers/waveComputeFixture.mjs';
 import { sequenceWaveTracks } from '../src/shared/utils/waveQueue.ts';
 import { sequenceWaveTracks as referenceSequence } from './fixtures/waveSequenceReference.mjs';
@@ -65,6 +65,32 @@ function printSong(index) {
       dur: index % 4 ? 200 + (index % 15) : 0,
     },
   };
+}
+// Keep the historical reference fixture intact for before/after benchmarks.
+function areSameWaveSong(left, right) {
+  const [small, large] = [left, right].sort(
+    (a, b) => a.print.tokens.length - b.print.tokens.length,
+  );
+  const tokens = small.print.tokens;
+  if (tokens.length === large.print.tokens.length) {
+    const family = (song) => ({ ...song, print: { ...song.print, dur: 0 } });
+    return legacySameWaveSong(family(left), family(right));
+  }
+  const delta = Math.abs(left.print.dur - right.print.dur);
+  return (
+    tokens.length === 1 &&
+    large.print.tokens.length >= 3 &&
+    large.print.tokens.length <= 6 &&
+    large.print.tokens.at(-1) === tokens[0] &&
+    tokens[0].length >= 6 &&
+    !/\p{N}/u.test(tokens[0]) &&
+    left.artists.length >= 2 &&
+    right.artists.length >= 2 &&
+    left.artists.some((artist) => right.artists.includes(artist)) &&
+    left.print.dur > 0 &&
+    right.print.dur > 0 &&
+    delta <= Math.min(20, Math.max(left.print.dur, right.print.dur) * 0.18)
+  );
 }
 test('Rust ordered matching agrees with JavaScript for UTF-16, typo, duration and variant edge cases', () => {
   const songs = Array.from({ length: 140 }, (_, i) => printSong(i)),
@@ -210,7 +236,7 @@ test('Actual Rust ABI rejects malformed input and has no imported host capabilit
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const instance = await WebAssembly.instantiate(module),
     e = instance.exports;
-  assert.equal(e.abi_version(), 9);
+  assert.equal(e.abi_version(), 11);
   assert.throws(() => e.memory.grow(1025), RangeError, 'WASM memory is capped at 64 MiB');
   assert.equal(e.reserve(8 * 1024 * 1024 + 1), 0);
   assert.equal(e.calculate(8 * 1024 * 1024 + 1), -1);
@@ -237,6 +263,11 @@ test('Generated Rust artifact matches the current source and build settings', ()
     'src/import_match.rs',
     'src/loudness.rs',
     'src/demux.rs',
+    'src/discovery.rs',
+    'src/recommendations.rs',
+    'src/metadata.rs',
+    'src/daily.rs',
+    'src/wave_pool.rs',
   ])
     hash.update(fs.readFileSync(new URL('../native/compute-core/' + file, import.meta.url)));
   hash.update(fs.readFileSync(new URL('../scripts/native/buildComputeCore.mjs', import.meta.url)));
@@ -252,7 +283,7 @@ test('Generated Rust artifact matches the current source and build settings', ()
   );
   assert.equal(metadata.sourceSha256, hash.digest('hex'));
   assert.equal(metadata.wasmSha256, crypto.createHash('sha256').update(bytes).digest('hex'));
-  assert.equal(metadata.abi, 9);
+  assert.equal(metadata.abi, 11);
   assert.equal(
     metadata.workletSha256,
     crypto

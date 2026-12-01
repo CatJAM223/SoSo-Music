@@ -158,6 +158,7 @@ app.whenReady().then(async () => {
   };
   try {
     await win.loadFile(path.join(output, 'index.html'));
+    assert.equal(await win.webContents.executeJavaScript('window.fixtureComputeReady'), true);
     if (process.argv.includes('--search-only')) {
       win.webContents.debugger.attach('1.3');
       await checkSearch();
@@ -202,6 +203,78 @@ app.whenReady().then(async () => {
       false,
       'Animation checks require the explicitly selected no-preference mode',
     );
+    await win.webContents.executeJavaScript(`(async () => {
+      const ensure = (condition, message) => { if (!condition) throw Error(message); };
+      const wait = async (test) => {
+        for (let i = 0; i < 100; i++) {
+          const value = test();
+          if (value) return value;
+          await new Promise(resolve => setTimeout(resolve, 15));
+        }
+        throw Error('Playlist editor fixture timed out');
+      };
+      document.documentElement.dataset.theme = 'wallpaper';
+      window.showFixture('desktop', 'playlist');
+      const pencil = await wait(() => document.querySelector('.playlist-cover-edit'));
+      const header = document.querySelector('.theme-title-bar');
+      ensure(getComputedStyle(header).backgroundColor === 'rgba(0, 0, 0, 0)', 'Title bar hides the wallpaper');
+      const fill = getComputedStyle(pencil, '::before');
+      ensure(fill.transformOrigin === '0px 0px' && fill.transitionProperty === 'transform' &&
+        new DOMMatrixReadOnly(fill.transform).a === 0, 'Corner fill does not start from the top left');
+      pencil.click();
+      const editor = await wait(() => document.querySelector('.edit-playlist-dialog:modal'));
+      const file = editor.querySelector('input[type=file]');
+      const field = editor.querySelector('input[required]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Edited draft');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      file.dispatchEvent(new Event('cancel', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 30));
+      ensure(editor.open && field.value === 'Edited draft', 'Cancelling the file picker closed or reset the playlist editor');
+      editor.requestClose();
+      await wait(() => !document.querySelector('.edit-playlist-dialog'));
+      window.showFixture('desktop');
+    })()`);
+    console.log('PLAYLIST_EDITOR_AND_TITLE_BAR_OK');
+    for (const [width, selector] of [
+      [1100, '.soso-player-bar'],
+      [620, '.soso-mini-player'],
+    ]) {
+      win.setContentSize(width, 800);
+      const positions = await win.webContents.executeJavaScript(`(async () => {
+        const tick = () => new Promise(resolve => setTimeout(resolve, 30));
+        const visibleTrack = () => document.querySelector(${JSON.stringify(selector)} + ' .soso-track-switch');
+        window.updateFixture({ currentTrack: window.tracks[0], trackChangeDirection: undefined });
+        await tick();
+        const rail = document.querySelector('.soso-player-bar .soso-transport');
+        const samples = [];
+        for (const [index, direction] of [[1, 'next'], [0, 'previous']]) {
+          window.updateFixture({ currentTrack: window.tracks[index], trackChangeDirection: direction });
+          await tick();
+          const track = visibleTrack();
+          if (!track?.getBoundingClientRect().width) throw Error('Track display is not visible');
+          if (track.contains(rail)) throw Error('Transport controls are inside the moving track');
+          const slide = track.getAnimations().find(animation => animation.animationName === 'sosoTrackSlide');
+          if (!slide) throw Error('Directional slide is missing');
+          slide.pause();
+          slide.currentTime = 0;
+          samples.push(new DOMMatrixReadOnly(getComputedStyle(track).transform).m41);
+          slide.finish();
+        }
+        return samples;
+      })()`);
+      assert.deepEqual(positions, [28, -28]);
+    }
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
+    const reducedSlide = await win.webContents.executeJavaScript(
+      'getComputedStyle(document.querySelector(".soso-mini-player .soso-track-switch")).animationName',
+    );
+    assert.equal(reducedSlide, 'none');
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    });
+    console.log('DIRECTIONAL_TRACK_SWITCH_OK');
     await win.webContents.executeJavaScript(
       'document.documentElement.classList.add("dark");document.documentElement.dataset.theme="default";document.documentElement.style.setProperty("--theme-accent","#eab308");document.documentElement.style.setProperty("--theme-accent-rgb","234, 179, 8");',
     );
@@ -358,21 +431,26 @@ app.whenReady().then(async () => {
             const cancel = [
               ...document.querySelectorAll('button[aria-label="Отменить загрузку"]'),
             ].find((el) => el.getBoundingClientRect().height > 0);
-            if (!cancel || cancel.disabled) throw Error('Player loading control is inert');
+            if (!cancel || cancel.disabled || cancel.getAttribute('aria-busy') !== 'true')
+              throw Error('Player loading control is inert');
             const loadingTextVisible = () =>
               [...document.querySelectorAll('[role="status"]')].some(
                 (el) => el.textContent === 'Загружаем…' && el.getBoundingClientRect().height > 0,
               );
-            if (loadingTextVisible()) throw Error('Short waits flash a loading label');
-            await until(loadingTextVisible);
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            if (loadingTextVisible()) throw Error('Loading added unwanted text next to the track');
             cancel.click();
             await tick();
             if (window.actions.at(-1) !== 'toggle') throw Error('Player did not dispatch cancel');
             if (loadingTextVisible()) throw Error('Cancelled start retained its loading label');
             if (layout === 'desktop') {
               const next = document.querySelector('button[aria-label="Следующий трек (N)"]');
-              if (next?.getAttribute('aria-description') !== window.tracks[1].title)
-                throw Error('Next track title is missing from the transport');
+              if (
+                !next ||
+                next.hasAttribute('aria-description') ||
+                next.querySelector('.soso-transport-hint')
+              )
+                throw Error('Next track button has an unwanted track title');
             }
             return {
               layout,
@@ -401,10 +479,11 @@ app.whenReady().then(async () => {
       assert.ok(
         await win.webContents.executeJavaScript(`
         new Promise(resolve=>requestAnimationFrame(()=>resolve(
-          !!document.querySelector('.soso-transport-forward:focus-visible .soso-transport-hint')?.getBoundingClientRect().height
+          !!document.querySelector('.soso-transport-forward:focus-visible') &&
+          !document.querySelector('.soso-transport-forward .soso-transport-hint')
         )))
       `),
-        'Keyboard focus does not reveal the next track title',
+        'Next track should be focusable without revealing a title',
       );
       await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
         enabled: false,
@@ -483,6 +562,24 @@ app.whenReady().then(async () => {
       '(async()=>{for(let i=0;i<20&&!document.querySelector("[data-seek-preview]");i++)await new Promise(r=>setTimeout(r,10));return document.querySelector("[data-seek-preview]")?.textContent ?? JSON.stringify({rect:document.querySelector(".soso-timeline").getBoundingClientRect().toJSON(),active:document.querySelector(".soso-timeline").getAttribute("aria-disabled")});})()',
     );
     assert.match(preview, /1:4[78]/);
+    const previewLayout = await win.webContents.executeJavaScript(`(() => {
+      const label = document.querySelector('[data-seek-preview]');
+      const bounds = label.getBoundingClientRect();
+      const rail = document.querySelector('.soso-timeline-rail').getBoundingClientRect();
+      const style = getComputedStyle(label);
+      return {
+        gap: rail.top - bounds.bottom,
+        center: (bounds.left + bounds.right) / 2,
+        background: style.backgroundColor,
+        color: style.color,
+        opacity: style.opacity,
+      };
+    })()`);
+    assert.ok(previewLayout.gap >= 5 && previewLayout.gap <= 10, JSON.stringify(previewLayout));
+    assert.ok(Math.abs(previewLayout.center - (seekRect.x + seekRect.width * 0.6)) <= 1);
+    assert.equal(previewLayout.background, 'rgb(21, 21, 26)');
+    assert.equal(previewLayout.color, 'rgb(255, 255, 255)');
+    assert.equal(previewLayout.opacity, '1');
     seekInput('mouseDown', 0.6);
     await win.webContents.executeJavaScript(
       '(async()=>{for(let i=0;i<20&&!document.querySelector("[data-seeking]");i++)await new Promise(r=>setTimeout(r,10));})()',
@@ -520,6 +617,43 @@ app.whenReady().then(async () => {
       'UI_SEEK_PREVIEW_OK ' +
         JSON.stringify({ hover: true, dragPreview: true, singleCommit: true, cancel: true }),
     );
+    const dailyRetry = await win.webContents.executeJavaScript(`(async () => {
+      const originalTimeout = window.setTimeout;
+      const originalRecommendations = window.electronAPI.getRecommendedTracks;
+      let requests = 0;
+      let sawFailure = false;
+      window.setTimeout = (callback, delay, ...args) =>
+        originalTimeout(callback, delay === 30000 ? 100 : delay, ...args);
+      window.electronAPI.getRecommendedTracks = async () => {
+        requests++;
+        if (requests === 1) throw Error('Temporary catalog failure');
+        if (requests === 2) return [];
+        return [window.tracks[0]];
+      };
+      try {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.showFixture('desktop', 'wave');
+        for (let i = 0; i < 100; i++) {
+          const section = document.querySelector('[aria-labelledby="daily-recommendations-title"]');
+          sawFailure ||= !!section?.querySelector('button') && requests === 1;
+          if (section?.querySelector('.soso-music-card')) return { requests, sawFailure };
+          await new Promise(resolve => originalTimeout(resolve, 10));
+        }
+        throw Error('Daily picks did not recover on the open home page. Requests: ' + requests);
+      } finally {
+        window.showFixture('desktop');
+        while (document.querySelector('[aria-labelledby="daily-recommendations-title"]')) {
+          await new Promise(resolve => originalTimeout(resolve, 10));
+        }
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.setTimeout = originalTimeout;
+        window.electronAPI.getRecommendedTracks = originalRecommendations;
+      }
+    })()`);
+    assert.deepEqual(dailyRetry, { requests: 3, sawFailure: true });
+    console.log('UI_DAILY_RETRY_OK ' + JSON.stringify(dailyRetry));
     // Leave the upcoming wave disc clear of the real mouse so its independent
     // keyboard-focus checks are not overridden by a hovered slice.
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
@@ -689,24 +823,23 @@ app.whenReady().then(async () => {
           energy.click();
           await wait();
           if (
-            window.actions.join(',') !== 'wave:energy' ||
+            window.actions.join(',') !== 'mood:energy' ||
             gear().getAttribute('aria-expanded') !== 'false'
           )
-            throw Error('Mode selection must start once and close the pizza');
+            throw Error('Mode selection must update the active wave once and close the settings');
           gear().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
           await wait();
-          if (!reset.disabled) throw Error('Loading allows duplicate reset');
-          window.updateFixture({ isWaveStarting: false, isLoadingTrack: false, isPlaying: true });
-          await wait();
+          if (reset.disabled) throw Error('Changing an active wave mood blocked the transport');
           if (document.querySelector('[data-selected="true"]').dataset.waveSlice !== 'energy')
             throw Error('Chosen mode was not highlighted');
           reset.click();
           await wait();
-          if (window.actions.join(',') !== 'wave:energy,wave:energy')
+          if (window.actions.join(',') !== 'mood:energy,wave:energy')
             throw Error('Reset did not rebuild the current mode');
-          window.updateFixture({ isWaveStarting: false, isLoadingTrack: false, isPlaying: true });
-          await wait();
           gear().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+          await wait();
+          if (!reset.disabled) throw Error('Loading allows duplicate reset');
+          window.updateFixture({ isWaveStarting: false, isLoadingTrack: false, isPlaying: true });
           await wait();
           document.activeElement.blur();
           const target = document.querySelector('[data-wave-slice="chill"]'),

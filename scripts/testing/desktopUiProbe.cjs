@@ -156,6 +156,7 @@ app
     });
     try {
       await window.loadFile(path.join(output, 'index.html'));
+      assert.equal(await window.webContents.executeJavaScript('window.fixtureComputeReady'), true);
       // Exercise animation explicitly even when the Windows runner disables motion.
       // Keep this session attached so restoring an emulated feature cannot fall
       // back to the host's preference before later animation assertions.
@@ -188,6 +189,40 @@ app
         await wait(()=>window.fixtureNovelty==='fresh');window.fixtureSetLocale('ru');
       })()`);
       console.log('WAVE_NOVELTY_UI_OK');
+      await window.webContents.executeJavaScript(`(async()=>{
+        const wait=async (fn,label)=>{for(let i=0;i<100;i++){const value=fn();if(value)return value;await new Promise(r=>setTimeout(r,20));}throw Error('Wave track action timed out: '+label+' '+document.body.innerText.slice(0,1000));};
+        const action=label=>[...document.querySelectorAll('[role="group"] button')].find(button=>button.textContent.trim()===label);
+        window.fixtureSetLocale('en');
+        for(const page of ['search','library','player']){
+          window.renderWaveActionsFixture(page);
+          const label=page==='player'?'Current track actions':'Taste settings';
+          const trigger=await wait(()=>document.querySelector('[data-wave-fixture="'+page+'"] button[aria-label="'+label+'"]'),page+' trigger');
+          if(page==='player'){
+            const metadata=document.querySelector('.player-track');
+            const artist=[...metadata.querySelectorAll('span')].find(span=>span.textContent==='Aster, Birch');
+            if(!artist||artist.scrollWidth>artist.clientWidth||metadata.textContent.includes('The Gray Chapter'))throw Error('Album took space from the player artist label');
+          }
+          trigger.click();
+          const mix=await wait(()=>action('Mix from this track'),page+' menu '+trigger.getAttribute('aria-expanded'));
+          mix.click();
+          await wait(()=>trigger.getAttribute('aria-expanded')==='false');
+          if(document.activeElement!==trigger)throw Error('Track menu did not restore focus in '+page);
+          if(window.fixtureTrackClicks.length)throw Error('Opening the track menu also played the row');
+          if(JSON.stringify(window.fixtureWaveActions)!==JSON.stringify([['mix','sc_'+page]]))throw Error('Incorrect mix dispatch in '+page);
+          if(page==='player'){
+            trigger.click();
+            const aster=await wait(()=>action('Hide Aster for this session'));
+            if(!action('Hide Birch for this session'))throw Error('Missing second collaborator');
+            aster.click();
+            await wait(()=>trigger.getAttribute('aria-expanded')==='false');
+            trigger.click();
+            (await wait(()=>action('Recommend Aster again'))).click();
+            if(window.fixtureWaveActions.at(-1).join(':')!=='unhide:aster')throw Error('Undo did not dispatch');
+          }
+        }
+        window.fixtureSetLocale('ru');
+      })()`);
+      console.log('WAVE_TRACK_ACTIONS_UI_OK: search, library, player, collaborator and undo');
       await window.webContents.executeJavaScript(
         'document.documentElement.classList.add("dark");document.documentElement.dataset.theme="wallpaper";document.documentElement.style.setProperty("--theme-accent-rgb","234, 179, 8");',
       );
@@ -999,6 +1034,15 @@ app
         if(document.querySelector('.settings-shortcuts').textContent.includes('Работают, даже когда плеер свёрнут.'))throw Error('Removed subtitle remained');
         [...document.querySelectorAll('[role="tab"]')].find(el=>el.textContent==='Интеграции').click();
         await wait(()=>document.querySelector('.overlay-position-row button')&&!document.querySelector('.overlay-position-row button').disabled);
+        const slider=document.querySelector('.overlay-opacity-control input');
+        if(slider.disabled||slider.value!=='80'||slider.labels[0]?.textContent!=='Непрозрачность оверлея')throw Error('Overlay opacity did not restore or has no accessible label');
+        const setRange=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+        setRange.call(slider,'55');slider.dispatchEvent(new Event('input',{bubbles:true}));
+        await wait(()=>slider.getAttribute('aria-valuetext')==='55%');
+        if(window.fixtureOpacityCalls.length)throw Error('Opacity writes while dragging');
+        slider.dispatchEvent(new Event('change',{bubbles:true}));
+        await wait(()=>window.fixtureOpacity===55);
+        if(window.fixtureOpacityCalls.length!==1)throw Error('Opacity committed more than once');
         document.querySelector('.overlay-position-row button').click();await wait(()=>window.fixtureOverlayEditing);
         [...document.querySelectorAll('[role="tab"]')].find(el=>el.textContent==='Обзор').click();await wait(()=>!document.querySelector('.settings-shortcuts'));
         if(window.fixtureShortcutCapture)throw Error('Global shortcuts left suspended after tab close');

@@ -11,6 +11,7 @@ export interface TasteExclusion {
 export interface TastePolicySnapshot {
   revision: number;
   exclusions: TasteExclusion[];
+  excludedRecordings?: string[];
 }
 export interface TasteExclusionChange extends TasteExclusion {
   excluded: boolean;

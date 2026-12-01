@@ -14,6 +14,7 @@ const scratch = path.join(root, 'scratch');
 fs.mkdirSync(scratch, { recursive: true });
 const output = fs.mkdtempSync(path.join(scratch, 'ui-regression-'));
 const entry = [
+  'import wasm from "./public/compute/soso-core.wasm";import { initializeRustCompute } from "./src/shared/compute/rustCore";window.fixtureComputeReady=initializeRustCompute(wasm);',
   'import packageInfo from "./package.json";window.fixtureAppVersion=packageInfo.version;',
   'import { setLocale } from "./src/shared/i18n/locale";window.fixtureSetLocale=setLocale;',
   'import { WaveControl } from "./src/desktop/ui/components/WaveControl";import { QueueDrawer } from "./src/shared/components/QueueDrawer";',
@@ -21,6 +22,7 @@ const entry = [
   'import { DesktopConnectionDialogs } from "./src/desktop/ui/components/DesktopConnectionDialogs";',
   'import { OnboardingTour } from "./src/desktop/ui/components/OnboardingTour"; import { YouTubeAccessDialog } from "./src/desktop/ui/components/YouTubeAccessDialog"; import { SettingsModal } from "./src/desktop/ui/components/modals/SettingsModal";',
   'import { TrackRow } from "./src/desktop/ui/components/TrackRow"; import { setYouTubePlaybackDisabled, isYouTubePlaybackDisabled } from "./src/shared/services/youtubeAvailability";',
+  'import { SearchView } from "./src/desktop/ui/pages/SearchView"; import { MyMusicView } from "./src/desktop/ui/pages/MyMusicView"; import { PlayerBar } from "./src/desktop/ui/components/PlayerBar";',
   'window.fixtureSetYouTubeDisabled=setYouTubePlaybackDisabled; window.fixtureYouTubeDisabled=isYouTubePlaybackDisabled;',
   'import { LyricsModal as DesktopLyricsModal } from "./src/desktop/ui/components/LyricsModal"; ',
   'const LyricsModal=({layout,...props})=><DesktopLyricsModal {...props}/>;',
@@ -28,6 +30,22 @@ const entry = [
   'import { PlaybackIssueNotice } from "./src/shared/components/PlaybackIssueNotice";',
   'import { DEFAULT_COVER_SVG_DATA_URI } from "./src/shared/utils/placeholder"; window.fixtureDefaultCover=DEFAULT_COVER_SVG_DATA_URI;',
   'const root=createRoot(document.getElementById("root"));',
+  `window.renderWaveActionsFixture=page=>{
+    const track={id:"sc_"+page,title:"Wave action fixture",source:"soundcloud",artist:{name:"Aster feat. Birch"},album:{title:".5: The Gray Chapter (Special Edition)"},duration:180,preview:""};
+    window.fixtureWaveTrack=track;
+    window.fixtureWaveActions=[];
+    window.fixtureTrackClicks=[];
+    Object.assign(window.fixtureAudioState,{currentTrack:track,queue:[track],queueIndex:0,isPlaying:false,isWaveActive:true,volume:0.7,repeatMode:"off"});
+    const rerender=()=>{
+      const add=()=>{};
+      root.render(<div data-wave-fixture={page}>{page==="search"
+        ? <SearchView key={page} onOpenAddToPlaylist={add} initialState={{draft:"wave",query:"wave",results:[track],artists:[],source:"all",completed:true}} />
+        : page==="library" ? <MyMusicView key={page} onOpenAddToPlaylist={add} />
+        : <PlayerBar key={page} onToggleQueue={()=>{}} isQueueOpen={false} />}</div>);
+    };
+    window.fixtureWaveRerender=rerender;
+    rerender();
+  };`,
   'window.renderArtworkFixture=track=>root.render(<React.StrictMode><TrackRow track={track} index={0} onOpenAddToPlaylist={()=>{}}/></React.StrictMode>);',
   'window.renderNetworkFixture=(kind,autoResume)=>{window.fixtureNetworkActions=[];root.render(<React.StrictMode><PlaybackIssueNotice issue={kind?{kind,autoResume}:null} onRetry={()=>window.fixtureNetworkActions.push("retry")} onPause={()=>window.fixtureNetworkActions.push("pause")}/></React.StrictMode>);};',
   'window.renderFixture=layout=>{window.fixtureKaraokeLayout=layout;window.fixtureAudioState.currentTime=0;root.render(<React.StrictMode><LyricsModal key={layout} layout={layout} isOpen={true} onClose={()=>{}}/></React.StrictMode>);};',
@@ -45,7 +63,7 @@ const entry = [
   'window.renderWaveQueueFixture=()=>{const track=(id,title)=>({id,title,source:"soundcloud",artist:{name:"Русский исполнитель"},album:{},duration:100});const tracks=[track("old","Old"),track("current","Моя волна"),track("next","Следующая песня")];window.fixtureNovelty="balanced";Object.assign(window.fixtureAudioState,{currentTrack:tracks[1],queue:tracks,queueIndex:1,isWaveActive:true,isShuffle:false,repeatMode:"all",shuffledUpcomingIndices:[]});root.render(<React.StrictMode><WaveControl mood="mix" source="all" novelty="balanced" onSelectNovelty={(value)=>{window.fixtureNovelty=value;}} isActive={false} isPlaying={false} isLoading={false} isStarting={false} onToggle={()=>{}} onSelectSource={()=>{}} onSelectMood={()=>{}} onReset={()=>{}}/><QueueDrawer isOpen={true} onClose={()=>{}}/></React.StrictMode>);};',
   'import {PlayerOverlay} from "./src/desktop/ui/components/PlayerOverlay";import {DEFAULT_OVERLAY_LAYOUT,DEFAULT_SHORTCUTS} from "./src/shared/utils/desktopControls";',
   'window.renderOverlayFixture=()=>{window.fixtureOverlayCommands=[];window.fixtureOverlayLayout??=structuredClone(DEFAULT_OVERLAY_LAYOUT);window.fixtureOverlayState={track:{id:"overlay-song",title:"Overlay song",artist:{name:"Overlay artist"},album:{},duration:200},isPlaying:true,currentTime:15,duration:200,isLiked:false,volume:1};Object.assign(window.electronAPI,{getOverlayState:async()=>window.fixtureOverlayState,getOverlayLayout:()=>window.fixtureOverlayLayoutRequest?window.fixtureOverlayLayoutRequest():Promise.resolve(structuredClone(window.fixtureOverlayLayout)),saveOverlayLayout:async value=>(window.fixtureOverlayLayout=structuredClone(value)),getOverlayEditing:async()=>!!window.fixtureOverlayEditing,finishOverlayEditing:async()=>{window.fixtureOverlayEditing=false;window.fixtureOverlayModeListener?.(false);return false;},onOverlayEditingChanged:fn=>{window.fixtureOverlayModeListener=fn;return()=>{window.fixtureOverlayModeListener=null;};},togglePlayerOverlay:async()=>{window.fixtureOverlayClosed=true;return false;},onWidgetStateUpdate:fn=>{window.fixtureOverlayListener=fn;return()=>{window.fixtureOverlayListener=null;};},sendWidgetCommand:command=>window.fixtureOverlayCommands.push(command)});root.render(<React.StrictMode><PlayerOverlay key={Date.now()}/></React.StrictMode>);};',
-  'window.fixtureSetupShortcuts=()=>{window.fixtureOverlayEnabled=true;window.fixtureShortcutCalls=[];Object.assign(window.electronAPI,{getDesktopControls:async()=>({shortcuts:{...DEFAULT_SHORTCUTS},unavailable:[],overlayEnabled:window.fixtureOverlayEnabled!==false}),captureDesktopShortcut:async value=>{window.fixtureShortcutCapture=value;return {shortcuts:DEFAULT_SHORTCUTS,unavailable:[],overlayEnabled:window.fixtureOverlayEnabled!==false};},setDesktopShortcut:async(action,key)=>{window.fixtureShortcutCalls.push({action,key});return {shortcuts:{...DEFAULT_SHORTCUTS,[action]:key},unavailable:[],overlayEnabled:window.fixtureOverlayEnabled!==false};},togglePlayerOverlay:async()=>true,editPlayerOverlay:async()=>{window.fixtureOverlayEditing=true;return true;}});};',
+  'window.fixtureSetupShortcuts=()=>{window.fixtureOverlayEnabled=true;window.fixtureShortcutCalls=[];window.fixtureOpacity=80;window.fixtureOpacityCalls=[];Object.assign(window.electronAPI,{getDesktopControls:async()=>({shortcuts:{...DEFAULT_SHORTCUTS},unavailable:[],overlayEnabled:window.fixtureOverlayEnabled!==false,overlayOpacity:window.fixtureOpacity}),setPlayerOverlayOpacity:async value=>{window.fixtureOpacityCalls.push(value);return (window.fixtureOpacity=value);},captureDesktopShortcut:async value=>{window.fixtureShortcutCapture=value;return {shortcuts:DEFAULT_SHORTCUTS,unavailable:[],overlayEnabled:window.fixtureOverlayEnabled!==false};},setDesktopShortcut:async(action,key)=>{window.fixtureShortcutCalls.push({action,key});return {shortcuts:{...DEFAULT_SHORTCUTS,[action]:key},unavailable:[],overlayEnabled:window.fixtureOverlayEnabled!==false};},togglePlayerOverlay:async()=>true,editPlayerOverlay:async()=>{window.fixtureOverlayEditing=true;return true;}});};',
   'import {useAppUpdateNotice} from "./src/desktop/ui/hooks/useAppUpdateNotice";import {AppUpdateNotice} from "./src/desktop/ui/components/AppUpdateNotice";',
   'function UpdateDemo(){const {update,dismiss}=useAppUpdateNotice();return <div className="app-update-anchor" style={{position:"fixed",bottom:0,left:0,right:0}}><div className="fixture-playing-bar" style={{height:92,background:"#111",color:"white",padding:20}}><button type="button">Пауза</button></div>{update&&<AppUpdateNotice key={update.latestVersion} update={update} onDismiss={dismiss}/>}</div>;}',
   'window.renderUpdateFixture=()=>{localStorage.removeItem("soso_update_dismissed_version");window.fixtureUpdateListener=null;Object.assign(window.electronAPI,{getAvailableAppUpdate:async()=>null,onAppUpdateAvailable:fn=>{window.fixtureUpdateListener=fn;return()=>window.fixtureUpdateListener=null;}});root.render(<React.StrictMode><UpdateDemo/></React.StrictMode>);};',
@@ -58,7 +76,7 @@ try {
     bundle: true,
     jsx: 'automatic',
     platform: 'browser',
-    loader: { '.png': 'file', '.svg': 'file', '.webp': 'file' },
+    loader: { '.png': 'file', '.svg': 'file', '.webp': 'file', '.wasm': 'binary' },
     outfile: path.join(output, 'fixture.js'),
     define: { 'process.env.NODE_ENV': '"development"' },
     plugins: [
@@ -77,8 +95,8 @@ try {
               return {
                 contents: [
                   'const track={id:"yt_fixture1234",title:"Fixture song",artist:{name:"Fixture artist"},duration:120,album:{}};',
-                  'const state={currentTrack:track,currentTime:0,duration:120,isPlaying:false,crossfadeDuration:4,likedTrackIds:new Set(),seek(){},togglePlay(){},getPlaybackTime:()=>{window.fixtureKaraokeClockRead=state.currentTime;return state.currentTime;}};',
-                  'window.fixtureAudioState=state; export const useAudio=()=>state; export const useAudioState=()=>state;export const useAudioProgress=()=>({snippetProgress:0});export const useAudioControls=()=>({playTrack:(t,q,wave)=>{window.fixtureTrackClicks?.push(t.id);window.fixtureQueuePlayCalls?.push({id:t.id,wave});},togglePlay(){},previewSnippet(){},stopSnippet(){},toggleLike(){},isOfflineCached:()=>false,cacheTrackForOffline:async()=>false,removeOfflineCachedTrack:async()=>false,refreshLikedTracks:async()=>{},refreshSavedAlbums:async()=>{},refreshFollowedArtists:async()=>{},setCrossfadeDuration(){},toggleVolumeNormalization(){}});',
+                  'const state={currentTrack:track,currentTime:0,duration:120,isPlaying:false,crossfadeDuration:4,likedTrackIds:new Set(),savedAlbumIds:new Set(),followedArtistIds:new Set(),cachedTrackIds:new Set(),waveHiddenArtists:[],seek(){},togglePlay(){},getPlaybackTime:()=>{window.fixtureKaraokeClockRead=state.currentTime;return state.currentTime;}};',
+                  'window.fixtureAudioState=state; export const useAudio=()=>state; export const useAudioState=()=>state;export const useAudioProgress=()=>({snippetProgress:0});export const useAudioControls=()=>({playTrack:(t,q,wave)=>{window.fixtureTrackClicks?.push(t.id);window.fixtureQueuePlayCalls?.push({id:t.id,wave});},togglePlay(){},previewSnippet(){},stopSnippet(){},toggleLike(){},isOfflineCached:()=>false,cacheTrackForOffline:async()=>false,removeOfflineCachedTrack:async()=>false,refreshLikedTracks:async()=>{},refreshSavedAlbums:async()=>{},refreshFollowedArtists:async()=>{},setCrossfadeDuration(){},toggleVolumeNormalization(){},isTrackDisliked:()=>false,startTrackMix:track=>window.fixtureWaveActions.push(["mix",track.id]),hideWaveArtist:name=>{window.fixtureWaveActions.push(["hide",name]);state.waveHiddenArtists=[{key:name.toLowerCase(),name}];window.fixtureWaveRerender();},unhideWaveArtist:key=>{window.fixtureWaveActions.push(["unhide",key]);state.waveHiddenArtists=[];window.fixtureWaveRerender();}});',
                 ].join('\n'),
                 loader: 'js',
               };
@@ -92,7 +110,7 @@ try {
               return { contents: 'export const emitToast=()=>{};', loader: 'js' };
             return {
               contents:
-                'export const platformBridge={getTastePolicy:async()=>({revision:0,exclusions:[]}),onTastePolicyChanged:()=>()=>{},getLyrics:async()=>[{time:12,text:"First lyric"},{time:20,endTime:21.5,text:"Second lyric"},{time:30,text:"Third lyric"}],getChords:async()=>null,getSongsterrTab:async()=>null,getListeningHistory:async()=>[],getStats:async()=>null,getLanSyncStatus:async()=>({active:false,addresses:[]}),onLanSyncImported:()=>()=>{},getOfficialVideoClip:async()=>window.fixtureVideoMode?(window.fixtureClipId||"fixture1234"):null,getVideoStream:async(id,options)=>{window.fixtureVideoRequests.push({id,options});if(window.fixtureStreamResolver)return window.fixtureStreamResolver(id,options);return window.fixtureVideoRequests.length===1?"":window.fixtureVideoUrl;}};',
+                'export const platformBridge={getTastePolicy:async()=>({revision:0,exclusions:[]}),onTastePolicyChanged:()=>()=>{},getLyrics:async()=>[{time:12,text:"First lyric"},{time:20,endTime:21.5,text:"Second lyric"},{time:30,text:"Third lyric"}],getChords:async()=>null,getSongsterrTab:async()=>null,getListeningHistory:async()=>[],getStats:async()=>null,getLanSyncStatus:async()=>({active:false,addresses:[]}),onLanSyncImported:()=>()=>{},getSearchHistory:async()=>[],getLibraryStats:async()=>({tracks:1,playlists:0,artists:0,albums:0,durationSeconds:180}),getLibraryPage:async({kind})=>{const track=window.fixtureWaveTrack;const items=kind==="tracks"&&track?[{deezer_id:track.id,title:track.title,artist:track.artist.name,duration:track.duration,preview_url:""}]:[];return {kind,items,total:items.length,offset:0,nextOffset:null};},getOfficialVideoClip:async()=>window.fixtureVideoMode?(window.fixtureClipId||"fixture1234"):null,getVideoStream:async(id,options)=>{window.fixtureVideoRequests.push({id,options});if(window.fixtureStreamResolver)return window.fixtureStreamResolver(id,options);return window.fixtureVideoRequests.length===1?"":window.fixtureVideoUrl;}};',
               loader: 'js',
             };
           });

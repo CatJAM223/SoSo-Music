@@ -2,6 +2,7 @@ import { requireRustCompute, waveMoodId } from '../compute/rustCore.ts';
 import { waveMusicProfile } from './waveMusicProfile.ts';
 import type { Track, WaveMood } from '../types/index.ts';
 import { getWaveArtistNames, normalizeWaveArtist } from './waveIdentity.ts';
+import { WAVE_ARTIST_FEEDBACK_KEY_LIMIT, WAVE_ARTIST_FEEDBACK_LIMIT } from './waveHistoryLimits.ts';
 
 export type WavePlaybackReason = 'skip' | 'ended' | 'interrupted' | 'error';
 
@@ -36,6 +37,20 @@ export function decayWaveArtistFeedback(feedback: Map<string, number>): void {
     if (Math.abs(decayed) < 0.05) feedback.delete(artist);
     else feedback.set(artist, decayed);
   }
+}
+
+export function rememberWaveArtistFeedback(
+  feedback: Map<string, number>,
+  artists: readonly string[],
+  reaction: number,
+): void {
+  for (const artist of artists) {
+    if (artist.length > WAVE_ARTIST_FEEDBACK_KEY_LIMIT) continue;
+    const score = Math.max(-2, Math.min(2, (feedback.get(artist) || 0) + reaction));
+    feedback.delete(artist);
+    feedback.set(artist, score);
+  }
+  while (feedback.size > WAVE_ARTIST_FEEDBACK_LIMIT) feedback.delete(feedback.keys().next().value!);
 }
 
 /** Preserve several sides of the listener's taste instead of one artist's catalog. */

@@ -5,23 +5,34 @@ import type { Track } from '../types/index.ts';
 import { platformBridge } from '../bridge/platformBridge.ts';
 import { isPlayableDirectAudioUrl } from '../utils/audioUrlValidator.ts';
 import { resolvePlayerStream } from './playerStreamResolution.ts';
+import { recordingKey } from '../types/musicDomain.ts';
+
+type PreparedEntry = {
+  id: string;
+  audio: HTMLAudioElement;
+  hls: Hls | null;
+  url: string;
+  at: number;
+  detach: () => void;
+};
+
+const resolvePreparedStream = (track: Track, signal: AbortSignal) =>
+  resolvePlayerStream(track, {}, signal, (item, options, operationSignal) =>
+    platformBridge.getFullStreamUrl(item, options, operationSignal),
+  );
 
 /** One silent, bounded lookahead. Ownership transfers to playback on take(). */
 export class PreparedAudio {
-  private entry?: {
-    id: string;
-    audio: HTMLAudioElement;
-    hls: Hls | null;
-    url: string;
-    at: number;
-    detach: () => void;
-  };
+  private entry?: PreparedEntry;
   private controller?: AbortController;
   private target = '';
   private lastAttempt = { id: '', at: 0 };
 
-  prepare(track: Track): void {
-    const id = String(track.id);
+  prepare(
+    track: Track,
+    resolve = resolvePreparedStream,
+  ): Promise<PreparedEntry | undefined> | undefined {
+    const id = recordingKey(track);
     if (this.target === id) return;
     this.clear();
     if (this.lastAttempt.id === id && Date.now() - this.lastAttempt.at < 15000) return;
@@ -29,9 +40,7 @@ export class PreparedAudio {
     this.target = id;
     const controller = new AbortController();
     this.controller = controller;
-    void resolvePlayerStream(track, {}, controller.signal, (item, options, signal) =>
-      platformBridge.getFullStreamUrl(item, options, signal),
-    )
+    return resolve(track, controller.signal)
       .then((url) => {
         if (controller.signal.aborted) return;
         if (!url || !isPlayableDirectAudioUrl(url)) {
@@ -73,17 +82,49 @@ export class PreparedAudio {
           audio.src = url;
           audio.load();
         }
+        return this.entry;
       })
       .catch(() => {
         if (!controller.signal.aborted) this.clear();
+        return undefined;
       });
   }
 
-  take(id: string | number) {
+  async prepareReady(track: Track, signal: AbortSignal, resolve = resolvePreparedStream) {
+    if (signal.aborted) return false;
+    const cancel = () => this.clear();
+    signal.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(cancel, 30_000);
+    try {
+      this.lastAttempt = { id: '', at: 0 };
+      const load = this.prepare(track, resolve);
+      const controller = this.controller;
+      const entry = await load;
+      if (!entry || !controller || controller.signal.aborted) return false;
+      const { audio } = entry;
+      if (audio.readyState >= 3 && !audio.error) return true;
+      return await new Promise<boolean>((done) => {
+        const finish = (ready: boolean) => {
+          audio.removeEventListener('canplay', readyToPlay);
+          controller.signal.removeEventListener('abort', abandoned);
+          done(ready);
+        };
+        const readyToPlay = () => finish(true);
+        const abandoned = () => finish(false);
+        audio.addEventListener('canplay', readyToPlay, { once: true });
+        controller.signal.addEventListener('abort', abandoned, { once: true });
+      });
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+
+  take(track: Track) {
     const entry = this.entry;
     if (
       !entry ||
-      entry.id !== String(id) ||
+      entry.id !== recordingKey(track) ||
       entry.audio.readyState < 3 ||
       entry.audio.error !== null ||
       entry.audio.ended ||

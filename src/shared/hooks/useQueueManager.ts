@@ -92,13 +92,17 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
     [setQueue, setQueueIndex],
   );
   const addToQueue = useCallback(
-    (track: Track) => setQueue((previous) => [...previous, createQueueEntry(track)]),
+    (track: Track) =>
+      setQueue((previous) => [
+        ...previous,
+        createQueueEntry({ ...track, queueEntryRole: 'manual' }),
+      ]),
     [setQueue],
   );
 
   const insertIntoQueue = useCallback(
     (track: Track, atIndex?: number) => {
-      const entry = createQueueEntry(track);
+      const entry = createQueueEntry({ ...track, queueEntryRole: 'manual' } satisfies Track);
       const copy = [...queueRef.current];
       const target =
         typeof atIndex === 'number' &&
@@ -126,7 +130,7 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
   const playNext = useCallback(
     (track: Track) =>
       editWithUndo(() => {
-        const entry = createQueueEntry(track);
+        const entry = createQueueEntry({ ...track, queueEntryRole: 'manual' } satisfies Track);
         if (isShuffleRef.current) shuffleCycleRef.current.prioritize(queueEntryKey(entry)!);
         const copy = [...queueRef.current];
         const insertAt = queueIndexRef.current + 1;

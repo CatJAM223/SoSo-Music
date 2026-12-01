@@ -46,6 +46,8 @@ export const initialNavigationHistory: NavigationHistory = {
 type Action =
   | { type: 'navigate'; entry: Omit<HistoryEntry, 'id'> }
   | { type: 'back' | 'forward' }
+  | { type: 'playlist-updated'; playlist: Playlist }
+  | { type: 'playlist-deleted'; playlistId: string }
   | { type: 'snapshot'; id: number; page: Partial<PageState> };
 
 /** Keep each visit's state distinct, even when the same view appears more than once. */
@@ -56,6 +58,29 @@ export function navigationHistoryReducer(
   if (action.type === 'back') return { ...state, index: Math.max(0, state.index - 1) };
   if (action.type === 'forward')
     return { ...state, index: Math.min(state.entries.length - 1, state.index + 1) };
+  if (action.type === 'playlist-updated') {
+    return {
+      ...state,
+      entries: state.entries.map((entry) =>
+        entry.view === `playlist_${action.playlist.id}`
+          ? { ...entry, playlist: action.playlist }
+          : entry,
+      ),
+    };
+  }
+  if (action.type === 'playlist-deleted') {
+    const view = `playlist_${action.playlistId}`;
+    const entries = state.entries.filter((entry) => entry.view !== view);
+    const index = state.entries.slice(0, state.index).filter((entry) => entry.view !== view).length;
+    if (state.entries[state.index].view !== view) return { ...state, entries, index };
+    return navigationHistoryReducer(
+      { ...state, entries, index: index - 1 },
+      {
+        type: 'navigate',
+        entry: { view: 'discover' },
+      },
+    );
+  }
   if (action.type === 'snapshot') {
     if (!state.entries.some((entry) => entry.id === action.id)) return state;
     return {

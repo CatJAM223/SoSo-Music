@@ -135,7 +135,9 @@ test('closing an album cancels its pending view and source changes reload artist
 test('player shortcuts respect focused controls, browser modifiers, composition and held keys', () => {
   const window = new EventTarget();
   let toggles = 0,
-    next = 0;
+    next = 0,
+    previous = 0;
+  const seekPositions = [];
   const h = hookRuntime(
     new URL('../src/shared/hooks/useAudioKeyboardShortcuts.ts', import.meta.url),
     {},
@@ -144,11 +146,11 @@ test('player shortcuts respect focused controls, browser modifiers, composition 
   h.render({
     togglePlay: () => toggles++,
     nextTrack: () => next++,
-    prevTrack() {},
-    seek() {},
+    prevTrack: () => previous++,
+    seek: (time) => seekPositions.push(time),
     setVolume() {},
     volume: 0.5,
-    audioRef: { current: null },
+    audioRef: { current: { currentTime: 30 } },
   });
   const send = (code, options = {}, interactive = false) => {
     const event = new Event('keydown', { cancelable: true });
@@ -170,6 +172,16 @@ test('player shortcuts respect focused controls, browser modifiers, composition 
   send('KeyN');
   assert.equal(toggles, 1);
   assert.equal(next, 1);
+  assert.equal(send('ArrowLeft', {}, true).defaultPrevented, false);
+  assert.equal(send('ArrowRight', { altKey: true }).defaultPrevented, false);
+  send('ArrowLeft');
+  send('ArrowRight');
+  send('ArrowRight', { repeat: true });
+  assert.equal(previous, 1);
+  assert.equal(next, 2);
+  send('ArrowLeft', { shiftKey: true, repeat: true });
+  send('ArrowRight', { shiftKey: true });
+  assert.deepEqual(seekPositions, [25, 35]);
   h.unmount();
   send('Space');
   assert.equal(toggles, 1);

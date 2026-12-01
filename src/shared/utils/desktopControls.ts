@@ -23,7 +23,22 @@ export type DesktopControlsStatus = {
   shortcuts: PlaybackShortcuts;
   unavailable: ShortcutAction[];
   overlayEnabled: boolean;
+  overlayOpacity: number;
 };
+export const MIN_OVERLAY_OPACITY = 20;
+export const DEFAULT_OVERLAY_OPACITY = 100;
+
+export function normalizeOverlayOpacity(value: unknown): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < MIN_OVERLAY_OPACITY ||
+    value > DEFAULT_OVERLAY_OPACITY
+  )
+    throw Error('INVALID_OVERLAY_OPACITY');
+  return value;
+}
+
 export const DEFAULT_SHORTCUTS: PlaybackShortcuts = {
   overlay: 'Control+Shift+Space',
   next: 'Control+Alt+Right',

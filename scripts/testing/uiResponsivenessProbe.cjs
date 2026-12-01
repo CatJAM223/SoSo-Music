@@ -62,6 +62,7 @@ app
       });
       window.webContents.debugger.attach('1.3');
       await window.loadFile(path.join(output, 'index.html'));
+      assert.equal(await window.webContents.executeJavaScript('window.fixtureComputeReady'), true);
       return window;
     };
     win = await openFixture();

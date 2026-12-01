@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import type { Track } from '../types';
 import { platformBridge } from '../bridge/platformBridge';
 import { detectTrackSource } from '../utils/formatters';
-import { offlineCacheService } from '../services/offlineCacheService';
+import { offlineCacheService, offlineTrackKey } from '../services/offlineCacheService';
 import {
   getOfflineDownloadProgress,
   setOfflineDownloadProgress,
@@ -376,14 +376,15 @@ export function useLibraryManager({
   const cacheTrackForOffline = useCallback(
     async (track: Track): Promise<boolean> => {
       if (isYouTubeItemDisabled(track)) return false;
-      if (getOfflineDownloadProgress(track.id) !== null) return false;
-      const operation = offlineCacheService.beginDownload(track.id);
-      setOfflineDownloadProgress(track.id, 0.03);
+      const source = detectTrackSource(track);
+      const key = offlineTrackKey(track.id, source);
+      if (getOfflineDownloadProgress(key) !== null) return false;
+      const operation = offlineCacheService.beginDownload(track.id, source);
+      setOfflineDownloadProgress(key, 0.03);
       try {
         emitToast(`Загрузка трека для офлайн доступа: ${track.title}`, 'info', 3000);
         const artistName =
           typeof track.artist === 'object' ? track.artist?.name || '' : String(track.artist || '');
-        const source = detectTrackSource(track);
         const downloadTrack = {
           ...track,
           title: track.title,
@@ -406,19 +407,19 @@ export function useLibraryManager({
           return false;
         }
 
-        setOfflineDownloadProgress(track.id, 0.12);
+        setOfflineDownloadProgress(key, 0.12);
         let success = await offlineCacheService.cacheTrack(
-          track,
+          downloadTrack,
           streamUrl,
           (progress) => {
-            setOfflineDownloadProgress(track.id, progress);
+            setOfflineDownloadProgress(key, progress);
           },
           operation.signal,
         );
         operation.signal.throwIfAborted();
         if (!success && source === 'youtube') {
           const rejectedItag = Number(new URL(streamUrl).searchParams.get('itag')) || undefined;
-          setOfflineDownloadProgress(track.id, 0.08);
+          setOfflineDownloadProgress(key, 0.08);
           const alternateUrl = await platformBridge.getFullStreamUrl(
             downloadTrack,
             {
@@ -431,10 +432,10 @@ export function useLibraryManager({
           operation.signal.throwIfAborted();
           if (alternateUrl && alternateUrl !== streamUrl) {
             success = await offlineCacheService.cacheTrack(
-              track,
+              downloadTrack,
               alternateUrl,
               (progress) => {
-                setOfflineDownloadProgress(track.id, progress);
+                setOfflineDownloadProgress(key, progress);
               },
               operation.signal,
             );
@@ -456,19 +457,21 @@ export function useLibraryManager({
         return false;
       } finally {
         operation.finish();
-        setOfflineDownloadProgress(track.id, null);
+        setOfflineDownloadProgress(key, null);
       }
     },
     [refreshCachedTracks],
   );
 
   const removeOfflineCachedTrack = useCallback(
-    async (trackId: string | number): Promise<boolean> => {
+    async (trackId: string | number, source?: Track['source']): Promise<boolean> => {
       try {
-        const res = await offlineCacheService.removeCachedTrack(trackId);
+        const res = await offlineCacheService.removeCachedTrack(trackId, source);
         if (res) {
           await refreshCachedTracks();
           emitToast('Трек удалён из офлайн кэша', 'info', 2500);
+        } else {
+          emitToast('Не удалось удалить скачанные треки. Попробуйте ещё раз.', 'error', 3500);
         }
         return res;
       } catch (e) {
@@ -480,17 +483,8 @@ export function useLibraryManager({
   );
 
   const isOfflineCached = useCallback(
-    (trackId: string | number): boolean => {
-      const idStr = String(trackId);
-      const cleanId = idStr.replace(/^(dz_|sc_|yt_|ym_|ya_)/i, '');
-      return (
-        cachedTrackIds.has(idStr) ||
-        cachedTrackIds.has(cleanId) ||
-        cachedTrackIds.has(`dz_${cleanId}`) ||
-        cachedTrackIds.has(`sc_${cleanId}`) ||
-        cachedTrackIds.has(`yt_${cleanId}`)
-      );
-    },
+    (trackId: string | number, source?: Track['source']): boolean =>
+      cachedTrackIds.has(offlineTrackKey(trackId, source)),
     [cachedTrackIds],
   );
 

@@ -11,7 +11,7 @@ test('Theme System: Weather Preset is registered with clear and rain modes', () 
   const weatherOption = THEME_OPTIONS.find((t) => t.id === 'weather');
   assert.ok(weatherOption, 'Weather option should exist in THEME_OPTIONS');
   assert.strictEqual(weatherOption.name, 'Погода');
-  assert.strictEqual(weatherOption.accentColor, '#10b981');
+  assert.strictEqual(weatherOption.accentColor, '#158460');
   assert.ok(weatherOption.badge.includes('Weather'), 'Badge should indicate live weather');
 });
 

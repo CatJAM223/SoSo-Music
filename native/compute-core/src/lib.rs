@@ -2,13 +2,17 @@
 //! UTF-16 units intentionally preserve the reference JavaScript typo semantics.
 use std::cell::RefCell;
 mod app_release;
+mod daily;
 mod demux;
+mod discovery;
 mod import_match;
 mod loudness;
+mod metadata;
 mod ranking;
 mod recommendations;
 mod search;
 mod sequence;
+mod wave_pool;
 const MAX_INPUT: usize = 8 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 4096;
 const MAX_SONGS: usize = 8192;
@@ -33,6 +37,15 @@ struct Job {
     offered: Vec<Song>,
     tokens: Vec<Token>,
 }
+impl Job {
+    fn prepare(&mut self) -> bool {
+        self.candidates
+            .iter_mut()
+            .chain(&mut self.recent)
+            .chain(&mut self.offered)
+            .all(|song| prepare(song, &self.tokens))
+    }
+}
 fn contains<T: PartialEq>(values: &[T], value: &T) -> bool {
     values.contains(value)
 }
@@ -51,20 +64,18 @@ fn prepare(song: &mut Song, tokens: &[Token]) -> bool {
         .enumerate()
         .filter(|(i, value)| !song.tokens[..*i].contains(value))
         .count();
-    song.distinctive = distinct >= 3
-        && song
-            .tokens
-            .iter()
-            .map(|&i| tokens[i].units.len())
-            .sum::<usize>()
-            >= 16
-        && song
-            .tokens
-            .iter()
-            .filter(|&&i| tokens[i].units.len() >= 4)
-            .count()
-            >= 2;
+    song.distinctive =
+        distinctive_title(distinct, song.tokens.iter().map(|&i| tokens[i].units.len()));
     true
+}
+fn distinctive_title(distinct: usize, lengths: impl Iterator<Item = usize>) -> bool {
+    if distinct < 3 {
+        return false;
+    }
+    let (total, long) = lengths.fold((0, 0), |(total, long), size| {
+        (total + size, long + usize::from(size >= 4))
+    });
+    total >= 16 && long >= 2
 }
 fn one_character_apart(a: &Token, b: &Token) -> bool {
     let a_units = &a.units;
@@ -130,9 +141,15 @@ fn tokens_match(a: &Token, b: &Token) -> bool {
     previous[b.units.len()] <= maximum
 }
 fn duplicate_recording(a: &Song, b: &Song, tokens: &[Token]) -> bool {
+    if a.duration > 0.0 && b.duration > 0.0 && (a.duration - b.duration).abs() > 8.0 {
+        return false;
+    }
+    matching_recording_titles(a, b, tokens)
+}
+
+fn matching_recording_titles(a: &Song, b: &Song, tokens: &[Token]) -> bool {
     if a.tokens.is_empty()
         || b.tokens.is_empty()
-        || (a.duration > 0.0 && b.duration > 0.0 && (a.duration - b.duration).abs() > 8.0)
         || a.variants.len() != b.variants.len()
         || a.variants.iter().any(|v| !contains(&b.variants, v))
     {
@@ -162,6 +179,11 @@ fn duplicate_recording(a: &Song, b: &Song, tokens: &[Token]) -> bool {
     coefficient >= 0.99 || (coefficient >= 0.75 && small.tokens.len() >= 3)
 }
 fn same_song(a: &Song, b: &Song, tokens: &[Token]) -> bool {
+    let (small, large) = if a.tokens.len() <= b.tokens.len() {
+        (a, b)
+    } else {
+        (b, a)
+    };
     if !a.artists.iter().any(|artist| contains(&b.artists, artist)) {
         if a.tokens.len() != b.tokens.len() || !a.distinctive || !b.distinctive {
             return false;
@@ -175,14 +197,23 @@ fn same_song(a: &Song, b: &Song, tokens: &[Token]) -> bool {
             differences <= 1 && one_character_apart(&tokens[left], &tokens[right])
         });
     }
-    if duplicate_recording(a, b, tokens) {
+    if small.tokens.len() != large.tokens.len() {
+        // A distinctive single-word name can be a shorthand for a lyric title on
+        // collaborative re-uploads. Require matching credits and usable runtimes.
+        return small.tokens.len() == 1
+            && (3..=6).contains(&large.tokens.len())
+            && large.tokens.last() == small.tokens.first()
+            && tokens[small.tokens[0]].units.len() >= 6
+            && !tokens[small.tokens[0]].numeric
+            && small.artists.len() >= 2
+            && large.artists.len() >= 2
+            && a.duration > 0.0
+            && b.duration > 0.0
+            && (a.duration - b.duration).abs() <= 20.0_f64.min(a.duration.max(b.duration) * 0.18);
+    }
+    if matching_recording_titles(a, b, tokens) {
         return true;
     }
-    let (small, large) = if a.tokens.len() <= b.tokens.len() {
-        (a, b)
-    } else {
-        (b, a)
-    };
     small.tokens.len() >= 2
         && small
             .tokens
@@ -201,7 +232,15 @@ struct Cursor<'a> {
     bytes: &'a [u8],
     offset: usize,
 }
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    fn finished(&self) -> bool {
+        self.offset == self.bytes.len()
+    }
+    fn float(&mut self) -> Option<f64> {
+        let low = self.word()? as u64;
+        let high = self.word()? as u64;
+        Some(f64::from_bits(low | (high << 32)))
+    }
     fn word(&mut self) -> Option<u32> {
         let end = self.offset.checked_add(4)?;
         let value = u32::from_le_bytes(self.bytes.get(self.offset..end)?.try_into().ok()?);
@@ -211,6 +250,13 @@ impl Cursor<'_> {
     fn indices(&mut self, count: usize) -> Option<Vec<u32>> {
         (0..count).map(|_| self.word()).collect()
     }
+    fn text(&mut self) -> Option<&'a str> {
+        let length = self.word()? as usize;
+        let end = self.offset.checked_add(length)?;
+        let value = std::str::from_utf8(self.bytes.get(self.offset..end)?).ok()?;
+        self.offset = end;
+        Some(value)
+    }
     fn song(&mut self) -> Option<Song> {
         let token_count = self.word()? as usize;
         let artist_count = self.word()? as usize;
@@ -218,9 +264,7 @@ impl Cursor<'_> {
         if token_count > 128 || artist_count > 64 || variant_count > 64 {
             return None;
         }
-        let low = self.word()? as u64;
-        let high = self.word()? as u64;
-        let duration = f64::from_bits(low | (high << 32));
+        let duration = self.float()?;
         if !duration.is_finite() {
             return None;
         }
@@ -237,6 +281,14 @@ impl Cursor<'_> {
             distinctive: false,
         })
     }
+}
+fn read_decision(bytes: &[u8]) -> Option<(Job, Cursor<'_>)> {
+    let mut cursor = Cursor { bytes, offset: 0 };
+    let size = cursor.word()? as usize;
+    let end = 4usize.checked_add(size)?;
+    let job = read_job(bytes.get(4..end)?)?;
+    cursor.offset = end;
+    Some((job, cursor))
 }
 fn read_job(bytes: &[u8]) -> Option<Job> {
     let mut cursor = Cursor { bytes, offset: 0 };
@@ -333,7 +385,23 @@ fn calculate_job(mut job: Job) -> Option<Vec<u8>> {
 }
 #[no_mangle]
 pub extern "C" fn abi_version() -> u32 {
-    9
+    11
+}
+fn dispatch_packet(length: usize, run: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> i32 {
+    OUTPUT.with(|output| output.borrow_mut().clear());
+    INPUT.with(|input| {
+        let input = input.borrow();
+        let Some(result) = input
+            .get(..length)
+            .filter(|_| length <= MAX_INPUT)
+            .and_then(run)
+        else {
+            return -1;
+        };
+        let size = result.len() as i32;
+        OUTPUT.with(|output| *output.borrow_mut() = result);
+        size
+    })
 }
 #[no_mangle]
 pub extern "C" fn reserve(length: usize) -> usize {

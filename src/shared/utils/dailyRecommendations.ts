@@ -164,15 +164,18 @@ export function createDailyRecommendationLoader(
   ) => Promise<Track[]>,
   now: () => Date = () => new Date(),
   tasteRevision: () => number = () => 0,
+  playlistRevision?: () => number,
 ) {
   const pending = new Map<string, Promise<DailySnapshot>>();
+  const checkedPlaylists = new Map<MusicSource, string>();
   let memory: DailyRecommendations | null = null;
   let latestKey = '';
   return (dislikeKey = '', source: MusicSource = 'all', options?: WaveSearchOptions) => {
     const date = now(),
       day = localRecommendationDay(date),
       revision = tasteRevision(),
-      key = JSON.stringify([day, revision, dislikeKey, source]);
+      playlistVersion = playlistRevision?.(),
+      key = JSON.stringify([day, revision, dislikeKey, source, playlistVersion]);
     latestKey = key;
     const fresh = (value: DailySnapshot) =>
       value.tracks.length > 0 &&
@@ -197,7 +200,8 @@ export function createDailyRecommendationLoader(
         )
       : [];
     const current = currentSnapshots.find((snapshot) => (snapshot.source || 'all') === source);
-    if (current && fresh(current)) {
+    const validated = !playlistRevision || checkedPlaylists.get(source) === key;
+    if (current && validated && fresh(current)) {
       memory = saved;
       return Promise.resolve(snapshotOnly(current));
     }
@@ -221,7 +225,7 @@ export function createDailyRecommendationLoader(
         ),
       )
       .catch((error) => {
-        if (retained.length) return retained;
+        if (retained.length && validated) return retained;
         throw error;
       })
       .then((tracks) => {
@@ -255,8 +259,10 @@ export function createDailyRecommendationLoader(
         if (
           latestKey === key &&
           localRecommendationDay(now()) === day &&
-          tasteRevision() === revision
+          tasteRevision() === revision &&
+          playlistRevision?.() === playlistVersion
         ) {
+          checkedPlaylists.set(source, key);
           memory = {
             ...result,
             shows: [

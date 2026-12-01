@@ -77,13 +77,20 @@ export async function loadYouTubeCharts(
   if (!isChartRegion(region)) throw new Error('Unknown chart region');
   const entries = await loadRanking(region);
   const recordings = new Map<string, Track>();
+  let hydrationError: unknown;
   const hydrate = async (ids: string[]) => {
     const unique = [...new Set(ids)];
     for (let offset = 0; offset < unique.length; offset += 50) {
       const batch = unique.slice(offset, offset + 50);
-      const response = await loadQueue(batch);
-      if (!Array.isArray(response?.queueDatas))
-        throw new Error('YouTube Music chart metadata is unavailable');
+      let response;
+      try {
+        response = await loadQueue(batch);
+        if (!Array.isArray(response?.queueDatas))
+          throw new Error('YouTube Music chart metadata is unavailable');
+      } catch (error) {
+        hydrationError ??= error;
+        continue;
+      }
       const expected = new Set(batch);
       for (const item of response.queueDatas) {
         const renderer = item?.content?.playlistPanelVideoRenderer;
@@ -105,5 +112,6 @@ export async function loadYouTubeCharts(
       (entry.alternateId ? recordings.get(entry.alternateId) : undefined);
     if (track) ranked.push({ ...track, chartRank: entry.rank });
   }
+  if (!ranked.length && hydrationError) throw hydrationError;
   return { data: cleanDiscoveryTracks(ranked, limit), total: entries.length };
 }

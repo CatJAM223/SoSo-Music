@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from '../context/ThemeContext';
-import { useAnimationsPaused } from '../hooks/useAnimationsPaused';
+import { useBackgroundAnimationsPaused } from '../hooks/useBackgroundAnimationsPaused';
 
 import { toMediaFileUrl } from '../utils/formatters';
 
@@ -15,7 +15,7 @@ const isImageFile = (p: string): boolean => {
 
 export const WallpaperBackground: React.FC = () => {
   const { themePreset, wallpaperPath, wallpaperDim, wallpaperBlur } = useTheme();
-  const isPaused = useAnimationsPaused();
+  const isPaused = useBackgroundAnimationsPaused();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hasError, setHasError] = useState<boolean>(false);
 

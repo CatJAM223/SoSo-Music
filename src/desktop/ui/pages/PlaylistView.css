@@ -1,0 +1,48 @@
+.playlist-cover-edit {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: max(44px, 45%);
+  height: max(44px, 45%);
+  display: grid;
+  place-items: start;
+  padding: clamp(5px, 6%, 12px);
+  border-bottom-right-radius: 50%;
+  cursor: pointer;
+}
+
+.playlist-cover-edit::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--theme-accent);
+  pointer-events: none;
+  transform: scale(0);
+  transform-origin: top left;
+}
+
+.playlist-cover-edit:is(:hover, :focus-visible)::before {
+  transform: scale(1);
+}
+
+.playlist-cover-edit:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+  color: #18181b;
+}
+
+.playlist-cover-edit-icon {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  padding: 0.45rem;
+  border-radius: 50%;
+  background-color: rgb(0 0 0 / 70%);
+  color: white;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .playlist-cover-edit::before {
+    transition: transform 200ms ease-out;
+  }
+}

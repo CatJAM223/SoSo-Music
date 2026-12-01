@@ -216,7 +216,6 @@ html.dark[data-theme='default'] {
   line-height: 1.4;
 }
 
-.soso-transport-play:is(:hover, :focus-visible) .soso-transport-hint,
-.soso-transport-forward:is(:hover, :focus-visible) .soso-transport-hint {
+.soso-transport-play:is(:hover, :focus-visible) .soso-transport-hint {
   display: block;
 }

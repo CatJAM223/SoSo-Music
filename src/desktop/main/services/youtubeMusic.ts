@@ -2787,27 +2787,37 @@ export class YouTubeMusicService {
   public static async getCharts(
     limit = 50,
     region: ChartRegion = 'GLOBAL',
-  ): Promise<{ data: Track[]; total: number }> {
-    // Keep the established official global song playlist; regional rankings come from Charts.
+  ): Promise<{ data: Track[]; total: number; ranking?: 'music-videos' }> {
     if (region === 'GLOBAL') {
-      const response = await this.postInnertube('/youtubei/v1/browse', {
-        context: this.getClientContext(),
-        browseId: 'VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i',
-      });
-      if (!response?.contents) throw new Error('YouTube Music chart is unavailable');
-      const tracks = readYouTubeCatalogPage(response)
-        .items.map((row, index): Track | null => {
-          const track = parseInnerTubeShelfItem(row, undefined, { requireDuration: true });
-          return track ? { ...track, chartRank: index + 1 } : null;
-        })
-        .filter((track): track is Track => !!track);
-      return { data: cleanDiscoveryTracks(tracks, limit), total: tracks.length };
+      return this.getChartPlaylist(limit, 'VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i');
     }
-    return loadYouTubeCharts(region, limit, (videoIds) =>
-      this.postInnertube('/youtubei/v1/music/get_queue', {
-        context: this.getClientContext(),
-        videoIds,
-      }),
-    );
+    try {
+      const songs = await loadYouTubeCharts(region, limit, (videoIds) =>
+        this.postInnertube('/youtubei/v1/music/get_queue', {
+          context: this.getClientContext(),
+          videoIds,
+        }),
+      );
+      if (region !== 'RU' || songs.data.length) return songs;
+    } catch (error) {
+      if (region !== 'RU') throw error;
+    }
+    const videos = await this.getChartPlaylist(limit, 'VLPL4fGSI1pDJn6cLcPmcc9b_l8oM0aJtsqL');
+    return { ...videos, ranking: 'music-videos' };
+  }
+
+  private static async getChartPlaylist(limit: number, browseId: string) {
+    const response = await this.postInnertube('/youtubei/v1/browse', {
+      context: this.getClientContext(),
+      browseId,
+    });
+    if (!response?.contents) throw new Error('YouTube Music chart is unavailable');
+    const tracks = readYouTubeCatalogPage(response)
+      .items.map((row, index): Track | null => {
+        const track = parseInnerTubeShelfItem(row, undefined, { requireDuration: true });
+        return track ? { ...track, chartRank: index + 1 } : null;
+      })
+      .filter((track): track is Track => !!track);
+    return { data: cleanDiscoveryTracks(tracks, limit), total: tracks.length };
   }
 }

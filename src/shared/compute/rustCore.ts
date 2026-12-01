@@ -1,6 +1,11 @@
 import { logger } from '../utils/logger.ts';
 export const MAX_COMPUTE_INPUT = 8 * 1024 * 1024;
+export const COMPUTE_ABI = 11;
 interface ComputeExports {
+  song_metadata: (size: number) => number;
+  wave_pool: (size: number) => number;
+  wave_offers: (size: number) => number;
+  select_discovery: (size: number) => number;
   app_release: (size: number) => number;
   wave_session_affinity: (matches: number) => number;
   wave_search_limit: (base: number, exposed: number, attempt: number) => number;
@@ -14,14 +19,14 @@ interface ComputeExports {
     wantedVersion: number,
     actualVersion: number,
   ) => number;
-  daily_accepts: (size: number) => number;
+  daily_blocked: (size: number) => number;
   daily_cache_fresh: (count: number, ageMs: number) => number;
   daily_artist_feedback: (count: number) => number;
   wave_duration_allowed: (duration: number) => number;
   wave_memory_ttl: (seconds: number, duration: number) => number;
   daily_refill: (count: number, attempt: number, added: number) => number;
   daily_select: (size: number) => number;
-  daily_rejections: (size: number) => number;
+  daily_artist_update: (size: number) => number;
   wave_feedback: (played: number, duration: number, reason: number, mood: number) => number;
   rank_search: (size: number) => number;
   recording_match: (size: number) => number;
@@ -61,7 +66,7 @@ export function initializeRustCompute(bytes: BufferSource): Promise<boolean> {
       const result = await WebAssembly.instantiate(copy, {});
       const exports = result.instance.exports as unknown as ComputeExports;
       if (
-        exports.abi_version?.() !== 9 ||
+        exports.abi_version?.() !== COMPUTE_ABI ||
         !(exports.memory instanceof WebAssembly.Memory) ||
         [
           'app_release',
@@ -71,14 +76,18 @@ export function initializeRustCompute(bytes: BufferSource): Promise<boolean> {
           'taste_age_weight',
           'taste_history_score',
           'album_match_score',
-          'daily_accepts',
+          'song_metadata',
+          'wave_pool',
+          'wave_offers',
+          'select_discovery',
+          'daily_blocked',
           'daily_cache_fresh',
           'daily_artist_feedback',
           'wave_duration_allowed',
           'wave_memory_ttl',
           'daily_refill',
           'daily_select',
-          'daily_rejections',
+          'daily_artist_update',
           'rank_search',
           'wave_feedback',
           'recording_match',
@@ -108,7 +117,7 @@ export function initializeRustCompute(bytes: BufferSource): Promise<boolean> {
         throw Error('Unsupported Rust compute ABI');
       core = exports;
       localBytes = copy;
-      logger.info('[Compute:Rust] Required local compute core ready (ABI 9)');
+      logger.info('[Compute:Rust] Required local compute core ready (ABI ' + COMPUTE_ABI + ')');
       return true;
     } catch (error) {
       core = null;
@@ -134,11 +143,15 @@ export function rustComputeBytes(): Uint8Array<ArrayBuffer> {
 export function runRustCompute(
   operation:
     | 'app_release'
-    | 'daily_accepts'
+    | 'daily_blocked'
     | 'daily_select'
-    | 'daily_rejections'
+    | 'daily_artist_update'
+    | 'wave_pool'
+    | 'wave_offers'
+    | 'select_discovery'
     | 'rank_search'
     | 'recording_match'
+    | 'song_metadata'
     | 'calculate'
     | 'compare_songs'
     | 'sequence_wave'

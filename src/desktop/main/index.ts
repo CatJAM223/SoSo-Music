@@ -48,6 +48,8 @@ import { registerLibraryTasteHandlers } from './ipc/libraryTasteHandlers';
 import { registerTastePolicyHandlers } from './ipc/tastePolicyHandlers';
 import { createDailyDislikePolicy } from '../../shared/utils/dailyDislikes';
 import { DAILY_HISTORY_LIMIT, orderDailyRepeats } from '../../shared/utils/dailyRecommendations';
+import { createTasteTrackExclusionMatcher } from '../../shared/utils/tastePolicy';
+import { recordingKey } from '../../shared/types/musicDomain';
 import { waveMemoryTrack } from '../../shared/services/waveMemory';
 import { MusicAggregatorService } from './services/musicAggregator';
 import { StreamRequestRegistry } from './services/streamRequestRegistry.ts';
@@ -771,7 +773,9 @@ function registerIpcHandlers() {
             };
       if (adaptive) validateWaveContext(adaptive);
       const novelty = readWaveNovelty(adaptive?.novelty);
-      const revision = novelty ? dbManager.getTastePolicy().revision : undefined;
+      const tastePolicy = dbManager.getTastePolicy();
+      const revision = novelty ? tastePolicy.revision : undefined;
+      const tasteExcluded = createTasteTrackExclusionMatcher(tastePolicy);
       const dislikedTracks = dbManager.getDislikedWaveTracks();
       const dailyPolicy = createDailyDislikePolicy(dislikedTracks);
       const dislikedIds = dbManager.getDislikedTrackIds();
@@ -810,6 +814,13 @@ function registerIpcHandlers() {
       const recent = normalize(
         dbManager.getListeningHistory(40, true).map((row) => ({ ...row, id: row.track_id })),
       );
+      const playlistTracks = dbManager
+        .getPlaylistRecommendationTracks()
+        .map(normalizeWaveSeed)
+        .filter((track): track is Track => track !== null);
+      const playlistRecordings = new Set(playlistTracks.map(recordingKey));
+      const candidateAllowed = (track: Track) =>
+        !tasteExcluded(track) && !playlistRecordings.has(recordingKey(track));
       const previous = Array.isArray(previousIds)
         ? previousIds
             .slice(-DAILY_HISTORY_LIMIT)
@@ -823,6 +834,8 @@ function registerIpcHandlers() {
         ...dislikedIds,
         ...allLikes.map((track) => track.id),
         ...recent.map((track) => track.id),
+        ...playlistTracks.map((track) => track.id),
+        ...tastePolicy.exclusions.filter((rule) => rule.scope === 'track').map((rule) => rule.id),
       ];
       const previousSongs = Array.isArray(previousTracks)
         ? previousTracks
@@ -830,7 +843,7 @@ function registerIpcHandlers() {
             .map(waveMemoryTrack)
             .filter((track): track is Track => track !== null)
         : [];
-      const selectionExclusions = [...allLikes, ...recent];
+      const selectionExclusions = [...allLikes, ...recent, ...playlistTracks];
       const previousSet = new Set(
         [...previous, ...previousSongs.map((track) => track.id)].map(String),
       );
@@ -852,6 +865,7 @@ function registerIpcHandlers() {
           ? requestOptions.retainedTracks.slice(0, 5)
           : [],
       )
+        .filter(candidateAllowed)
         .filter((track) => source === 'all' || track.source === source)
         .map((track) => ({
           ...track,
@@ -861,7 +875,7 @@ function registerIpcHandlers() {
         }));
       const select = (candidates: Track[], known: Track[], preserve: number) =>
         dailyPolicy.selectAsync(
-          candidates,
+          candidates.filter(candidateAllowed),
           known,
           preserve,
           () => new Promise<void>((resolve) => setImmediate(resolve)),

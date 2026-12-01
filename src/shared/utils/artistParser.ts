@@ -1,118 +1,26 @@
-/**
- * Utility to parse and split collaborating/featured artists from a raw track artist string and track title.
- */
+import { readSongMetadata, songMetadataMode } from '../compute/songMetadata.ts';
+
 export function parseMultiArtists(rawName: string): string[] {
-  if (!rawName || typeof rawName !== 'string') return [];
-  const clean = rawName.trim();
-  if (!clean) return [];
-
-  // Protect known single-band names with special characters
-  const protectedNames = [
-    'ac/dc',
-    'earth, wind & fire',
-    'crosby, stills, nash & young',
-    'simon & garfunkel',
-    'hall & oates',
-    'blood, sweat & tears',
-    'kool & the gang',
-    'emerson, lake & palmer',
-  ];
-  if (protectedNames.includes(clean.toLowerCase())) {
-    return [clean];
-  }
-
-  // Replace featuring indicators and separators with uniform delimiter
-  const normalized = clean
-    .replace(/\s*(?:при\s+уч(?:\.|астии)?|уч\.)\s*/gi, ' § ')
-    .replace(/(?:^|\s)(?:featuring|feat\.?|ft\.?|with|vs\.?)(?=\s|$)\s*/gi, ' § ')
-    .replace(/\s*&\s*/g, ' § ')
-    .replace(/\s*\/\s*/g, ' § ')
-    .replace(/\s+x\s+/gi, ' § ')
-    .replace(/\s*,\s*/g, ' § ');
-
-  const parts = normalized
-    .split('§')
-    .map((p) => p.replace(/^[\(\[\{\)\]\}]+|[\(\[\{\)\]\}]+$/g, '').trim())
-    .filter((p) => p.length > 0);
-
-  // Deduplicate case-insensitively while preserving original casing
-  const unique: string[] = [];
-  const seen = new Set<string>();
-  for (const p of parts) {
-    const lower = p.toLowerCase();
-    if (!seen.has(lower)) {
-      seen.add(lower);
-      unique.push(p);
-    }
-  }
-
-  return unique.length > 0 ? unique : [clean];
+  if (typeof rawName !== 'string' || !rawName) return [];
+  return readSongMetadata(songMetadataMode.splitArtists, [{ artist: rawName }])[0].names;
 }
 
-/**
- * Extracts all artists from track artist and any embedded featuring credits in the track title.
- */
 export function extractAllArtists(trackOrArtist: any, titleStr?: string): string[] {
-  let rawArtist = '';
-  let rawTitle = '';
-
+  let artist = '';
+  let title = '';
   if (typeof trackOrArtist === 'string') {
-    rawArtist = trackOrArtist;
-    rawTitle = titleStr || '';
+    artist = trackOrArtist;
+    title = titleStr || '';
   } else if (trackOrArtist && typeof trackOrArtist === 'object') {
-    rawArtist =
+    artist =
       typeof trackOrArtist.artist === 'object'
         ? trackOrArtist.artist?.name || ''
         : typeof trackOrArtist.artist === 'string'
           ? trackOrArtist.artist
           : trackOrArtist.name || '';
-    rawTitle = trackOrArtist.title || titleStr || '';
+    title = trackOrArtist.title || titleStr || '';
   }
-
-  const artists: string[] = [];
-  const seen = new Set<string>();
-
-  const addArtist = (name: string) => {
-    const trimmed = name.replace(/^[\(\[\{\)\]\}]+|[\(\[\{\)\]\}]+$/g, '').trim();
-    if (!trimmed) return;
-    const lower = trimmed.toLowerCase();
-    if (!seen.has(lower)) {
-      seen.add(lower);
-      artists.push(trimmed);
-    }
-  };
-
-  // 1. Parse main artist field
-  if (rawArtist) {
-    const parsedMain = parseMultiArtists(rawArtist);
-    parsedMain.forEach(addArtist);
-  }
-
-  // 2. Check track title for embedded (feat. / ft. / featuring / при уч. / уч. / vs. / with) credits
-  if (rawTitle) {
-    // A. Parenthesized / Bracketed featuring (e.g. "Song (feat. Artist)", "Song [ft. Artist]")
-    const featMatches = [
-      ...rawTitle.matchAll(
-        /\((?:feat\.?|ft\.?|featuring|with|vs\.?|при\s+уч(?:\.|астии)?|уч\.)\s+([^)]+)\)/gi,
-      ),
-      ...rawTitle.matchAll(
-        /\[(?:feat\.?|ft\.?|featuring|with|vs\.?|при\s+уч(?:\.|астии)?|уч\.)\s+([^\]]+)\]/gi,
-      ),
-      ...rawTitle.matchAll(
-        /(?:^|\s+)(?:feat\.?|ft\.?|featuring|with|vs\.?|при\s+уч(?:\.|астии)?|уч\.)\s+([^(\[\-\/]+)(?:$|\s+[\(\[-])/gi,
-      ),
-      ...rawTitle.matchAll(/(?:^|[\s(\[])w\/\s*([^)\](\[\-\/]+)/gi),
-    ];
-
-    for (const match of featMatches) {
-      if (match[1]) {
-        const featArtists = parseMultiArtists(match[1]);
-        featArtists.forEach(addArtist);
-      }
-    }
-  }
-
-  return artists.length > 0 ? artists : [rawArtist || 'Unknown Artist'];
+  return readSongMetadata(songMetadataMode.artistNames, [{ artist, title }])[0].names;
 }
 
 export function parseArtists(rawName: string | any, titleStr?: string): { name: string }[] {

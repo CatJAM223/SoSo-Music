@@ -1,8 +1,9 @@
 import { useLocale } from '../../../shared/i18n/useLocale';
+import { TasteContextMenu } from '../../../shared/components/TasteContextMenu';
 import { t } from '../../../shared/i18n/locale';
 import { useYouTubeAvailability } from '../../../shared/hooks/useYouTubeAvailability';
 import { youtubeDisabledProps } from '../../../shared/services/youtubeAvailability';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Play,
   Pause,
@@ -42,21 +43,8 @@ import { AnimatedLikeButton } from '../../../shared/components/BrokenHeartEffect
 import appLogo from '../../../renderer/assets/icon.png';
 
 import { isPlayButtonDisabled } from '../../../shared/utils/playerGuards';
-import { prefetchQueueIndices } from '../../../shared/utils/playbackQueueOrder';
+import { queueEntryKey } from '../../../shared/utils/queueEntry';
 export { isPlayButtonDisabled };
-
-function TrackLoadingLabel() {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setVisible(true), 500);
-    return () => clearTimeout(timer);
-  }, []);
-  return (
-    <span role="status" className="shrink-0 text-[10px] text-slate-600 dark:text-zinc-400">
-      {visible ? t('Загружаем…') : ''}
-    </span>
-  );
-}
 
 interface PlayerBarProps {
   onToggleQueue: () => void;
@@ -282,6 +270,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   const youtubeDisabled = useYouTubeAvailability();
   const {
     currentTrack,
+    trackChangeDirection,
     isPlaying,
     isWaveActive,
     isLoadingTrack,
@@ -290,8 +279,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     repeatMode,
     isShuffle,
     queue,
-    queueIndex,
-    shuffledUpcomingIndices,
     snippetTrack,
     isSnippetPlaying,
     likedTrackIds,
@@ -322,15 +309,9 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   const volumeBarRef = useRef<HTMLDivElement>(null);
 
   const activeTrack = isSnippetPlaying ? snippetTrack : currentTrack;
+  const activeTrackKey = queueEntryKey(activeTrack ?? undefined);
+  const slideDirection = isSnippetPlaying ? undefined : trackChangeDirection;
   const canCancelLoading = isLoadingTrack && !isSnippetPlaying;
-  const [nextIndex] = prefetchQueueIndices(
-    queue.length,
-    queueIndex,
-    isShuffle && !isWaveActive ? shuffledUpcomingIndices : undefined,
-    repeatMode === 'all' && !isWaveActive,
-    (index) => !youtubeDisabledProps(queue[index], youtubeDisabled)['aria-disabled'],
-  );
-  const nextTitle = queue[nextIndex]?.title;
   const isLiked = activeTrack ? likedTrackIds.has(String(activeTrack.id)) : false;
   const isDisliked = activeTrack ? isTrackDisliked(activeTrack.id) : false;
 
@@ -385,7 +366,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
       {/* Desktop Player Bar (Visible only on md+) */}
       <footer
         data-tour="player-bar"
-        className="soso-player-bar hidden md:flex h-24 bg-white/90 dark:bg-[#0a0a0d]/90 backdrop-blur-2xl border-t border-slate-200/70 dark:border-white/[0.05] px-6 items-center justify-between z-30 select-none transition-colors duration-200 shadow-2xl animate-slide-up"
+        className="soso-player-bar hidden md:flex h-24 backdrop-blur-2xl border-t px-6 items-center justify-between z-30 select-none transition-colors duration-200 shadow-2xl animate-slide-up"
       >
         {/* Left Column: Track Details (Expanded to prevent early truncation) */}
         <div
@@ -394,57 +375,52 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
         >
           {activeTrack ? (
             <>
-              <div className="relative w-14 h-14 rounded-md overflow-hidden shrink-0 bg-linear-to-br from-zinc-700 to-zinc-900 shadow-md flex items-center justify-center">
-                {coverUrl ? (
-                  <img
-                    key={String(activeTrack.id) + ':' + coverUrl}
-                    src={coverUrl}
-                    alt={activeTrack.title}
-                    onError={(event) => advanceTrackArtwork(event.currentTarget, activeTrack)}
-                    className="w-full h-full object-cover soso-art-enter"
-                  />
-                ) : null}
-                <Disc className="w-7 h-7 text-zinc-400 absolute -z-10" />
-                {isSnippetPlaying && (
-                  <div className="absolute inset-0 bg-purple-900/70 flex items-center justify-center">
-                    <Headphones className="w-6 h-6 text-purple-200 animate-pulse" />
-                  </div>
-                )}
-              </div>
-
-              <div key={String(activeTrack.id)} className="min-w-0 flex-1 soso-track-enter">
-                <div className="flex items-center gap-2">
-                  <p
-                    className="text-sm font-bold text-slate-900 dark:text-white truncate"
-                    title={activeTrack.title}
-                  >
-                    {activeTrack.title}
-                  </p>
-                  {canCancelLoading && <TrackLoadingLabel />}
+              <div
+                key={`track:${activeTrackKey}`}
+                data-track-direction={slideDirection}
+                className="soso-track-switch flex min-w-0 flex-1 items-center gap-4"
+              >
+                <div className="relative w-14 h-14 rounded-md overflow-hidden shrink-0 bg-linear-to-br from-zinc-700 to-zinc-900 shadow-md flex items-center justify-center">
+                  {coverUrl ? (
+                    <img
+                      key={String(activeTrack.id) + ':' + coverUrl}
+                      src={coverUrl}
+                      alt={activeTrack.title}
+                      onError={(event) => advanceTrackArtwork(event.currentTarget, activeTrack)}
+                      className="w-full h-full object-cover soso-art-enter"
+                    />
+                  ) : null}
+                  <Disc className="w-7 h-7 text-zinc-400 absolute -z-10" />
                   {isSnippetPlaying && (
-                    <span className="bg-purple-600/90 text-[10px] text-white font-bold px-2 py-0.5 rounded-full tracking-wider shrink-0 shadow-xs">
-                      {t('СНИППЕТ')}
-                    </span>
+                    <div className="absolute inset-0 bg-purple-900/70 flex items-center justify-center">
+                      <Headphones className="w-6 h-6 text-purple-200 animate-pulse" />
+                    </div>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                  <SourceBadge source={detectTrackSource(activeTrack)} size="sm" />
-                  <div className="text-xs font-medium text-slate-600 dark:text-zinc-400 truncate flex items-center gap-1">
-                    <TrackArtistButton
-                      track={activeTrack}
-                      onNavigateToArtist={onNavigateToArtist}
-                      className="hover:text-slate-900 dark:hover:text-white"
-                    />
-                    {activeTrack.album?.title &&
-                      activeTrack.album.title !== 'Single' &&
-                      activeTrack.album.title !== activeTrack.title && (
-                        <span
-                          className="hidden lg:inline text-slate-400/80 dark:text-zinc-500 truncate font-normal"
-                          title={activeTrack.album.title}
-                        >
-                          · {activeTrack.album.title}
-                        </span>
-                      )}
+
+                <div key={String(activeTrack.id)} className="min-w-0 flex-1 soso-track-enter">
+                  <div className="flex items-center gap-2">
+                    <p
+                      className="text-sm font-bold text-slate-900 dark:text-white truncate"
+                      title={activeTrack.title}
+                    >
+                      {activeTrack.title}
+                    </p>
+                    {isSnippetPlaying && (
+                      <span className="bg-purple-600/90 text-[10px] text-white font-bold px-2 py-0.5 rounded-full tracking-wider shrink-0 shadow-xs">
+                        {t('СНИППЕТ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                    <SourceBadge source={detectTrackSource(activeTrack)} size="sm" />
+                    <div className="min-w-0 text-xs font-medium text-slate-600 dark:text-zinc-400">
+                      <TrackArtistButton
+                        track={activeTrack}
+                        onNavigateToArtist={onNavigateToArtist}
+                        className="hover:text-slate-900 dark:hover:text-white"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -493,6 +469,15 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                     <Plus className="w-5 h-5" />
                   </button>
                 )}
+                {currentTrack && !isSnippetPlaying && (
+                  <TasteContextMenu
+                    scope="track"
+                    id={currentTrack.id}
+                    label={currentTrack.title + ' — ' + currentTrack.artist?.name}
+                    track={currentTrack}
+                    player
+                  />
+                )}
               </div>
             </>
           ) : (
@@ -530,6 +515,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               onClick={prevTrack}
               disabled={queue.length === 0}
               aria-label={t('Предыдущий трек (P)')}
+              aria-keyshortcuts="ArrowLeft P"
               className="soso-transport-skip soso-transport-back text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <SkipBack className="w-5 h-5 fill-current" />
@@ -583,15 +569,10 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               onClick={nextTrack}
               disabled={queue.length === 0}
               aria-label={t('Следующий трек (N)')}
-              aria-description={nextTitle}
-              className="soso-transport-skip soso-transport-forward relative text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
+              aria-keyshortcuts="ArrowRight N"
+              className="soso-transport-skip soso-transport-forward text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <SkipForward className="w-5 h-5 fill-current" />
-              {nextTitle && (
-                <span aria-hidden="true" className="soso-transport-hint">
-                  {nextTitle}
-                </span>
-              )}
             </button>
             {!isWaveActive && (
               <button
@@ -766,7 +747,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
       {activeTrack && (
         <div
           onClick={onOpenMobilePlayer}
-          className="md:hidden fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-30 flex items-center justify-between p-2 rounded-2xl bg-white/95 dark:bg-[#141418]/95 backdrop-blur-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl transition-all select-none active:scale-[0.99] cursor-pointer animate-slide-up"
+          className="soso-mini-player md:hidden fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-30 flex items-center justify-between p-2 rounded-2xl backdrop-blur-2xl border shadow-2xl transition-all select-none active:scale-[0.99] cursor-pointer animate-slide-up"
         >
           {/* Top Mini Progress Bar */}
           <PlayerMiniProgressBar
@@ -777,7 +758,11 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           />
 
           {/* Left: Artwork + Track Details */}
-          <div className="flex items-center gap-3 min-w-0 flex-1 pr-2 pt-0.5">
+          <div
+            key={`track:${activeTrackKey}`}
+            data-track-direction={slideDirection}
+            className="soso-track-switch flex items-center gap-3 min-w-0 flex-1 pr-2 pt-0.5"
+          >
             <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-linear-to-br from-zinc-700 to-zinc-900 shadow ring-1 ring-black/5 dark:ring-white/10 flex items-center justify-center">
               {coverUrl ? (
                 <img
@@ -801,7 +786,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
                   {activeTrack.title}
                 </p>
-                {canCancelLoading && <TrackLoadingLabel />}
                 {isSnippetPlaying && (
                   <span className="bg-purple-600/90 text-[9px] text-white font-bold px-1.5 py-0.5 rounded-full tracking-wide shrink-0">
                     {t('СНИППЕТ')}

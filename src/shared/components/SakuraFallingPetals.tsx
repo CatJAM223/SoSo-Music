@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useTheme } from '../context/ThemeContext';
-import { useAnimationsPaused } from '../hooks/useAnimationsPaused';
+import { useBackgroundAnimationsPaused } from '../hooks/useBackgroundAnimationsPaused';
 import { decorativeCanvasScale } from '../utils/decorativeCanvas';
 
 interface Petal {
@@ -27,7 +27,7 @@ interface Petal {
 
 export const SakuraFallingPetals: React.FC = () => {
   const { themePreset } = useTheme();
-  const isPaused = useAnimationsPaused();
+  const isPaused = useBackgroundAnimationsPaused();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {

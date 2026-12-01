@@ -71,6 +71,11 @@ for (const file of [
   'src/import_match.rs',
   'src/loudness.rs',
   'src/demux.rs',
+  'src/discovery.rs',
+  'src/recommendations.rs',
+  'src/metadata.rs',
+  'src/daily.rs',
+  'src/wave_pool.rs',
 ])
   sourceHash.update(fs.readFileSync(path.join(root, 'native/compute-core', file)));
 sourceHash.update(fs.readFileSync(fileURLToPath(import.meta.url)));
@@ -85,7 +90,7 @@ fs.writeFileSync(
   path.join(output, 'soso-core.json'),
   JSON.stringify(
     {
-      abi: 9,
+      abi: 11,
       workletSha256: crypto
         .createHash('sha256')
         .update(fs.readFileSync(path.join(output, 'soso-normalization.js')))

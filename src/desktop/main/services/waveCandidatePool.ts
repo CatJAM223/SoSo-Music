@@ -1,21 +1,25 @@
+import { rankWavePool } from '../../../shared/compute/wavePool.ts';
 import { requireRustCompute } from '../../../shared/compute/rustCore.ts';
+import { readSongMetadata, songMetadataMode } from '../../../shared/compute/songMetadata.ts';
 import { matchesWaveSource } from '../../../shared/services/waveSource.ts';
 import { isSoundCloudPreviewUrl } from '../../../shared/utils/soundcloudPlayback.ts';
 import { resolveTrackCover } from '../../../shared/utils/formatters.ts';
 import type { MusicSource, Track, WaveMood } from '../../../shared/types/index.ts';
+import { recordingKey } from '../../../shared/types/musicDomain.ts';
 import {
   mergeWaveProvenance,
   readWaveProvenance,
   type WaveMethod,
   type WaveProvenance,
 } from '../../../shared/types/wavePolicy.ts';
-import { buildTrackPrintFromTrack } from '../../../shared/utils/trackFingerprint.ts';
+import { waveExclusionKey } from '../../../shared/utils/waveHistoryLimits.ts';
 import {
-  areSameWaveSong,
   createWaveSongIdentifier,
-  createWaveShowMatcher,
+  getWaveArtistNamesBatch,
   isWaveNonMusic,
-  matchesWaveArtist,
+  readWaveArtistKeys,
+  getWaveArtistNames,
+  normalizeWaveArtist,
   type WaveSongIdentity,
 } from '../../../shared/utils/waveIdentity.ts';
 import {
@@ -27,6 +31,7 @@ import {
 } from '../../../shared/utils/waveQueue.ts';
 
 interface CandidateOptions {
+  hiddenArtistKeys?: readonly string[];
   source?: MusicSource;
   mood: WaveMood;
   excluded: readonly (string | number)[];
@@ -52,19 +57,28 @@ export class WaveCandidatePool {
   private trackGroups = new Map<string, number>();
   private excluded: Set<string>;
   private playedSongs: WaveSongIdentity[];
-  private lastShow: ReturnType<typeof createWaveShowMatcher>;
-  private options: CandidateOptions;
+  private offeredSongs: WaveSongIdentity[];
+  private offeredPositions: Map<string, number>;
   private identify: ReturnType<typeof createWaveSongIdentifier>;
+  private options: CandidateOptions;
+
   constructor(options: CandidateOptions) {
     this.options = options;
-    this.excluded = new Set(options.excluded.map(String));
+    this.excluded = new Set(options.excluded.map(waveExclusionKey));
     this.identify = createWaveSongIdentifier(options.familiarArtists);
-    this.playedSongs = options.heard.map(this.identify);
-    this.lastShow = createWaveShowMatcher(options.offered || [], options.familiarArtists);
+    this.playedSongs = this.identify.batch(options.heard);
+    const offered = options.offered ?? [];
+    this.offeredSongs = createWaveSongIdentifier([
+      ...options.familiarArtists,
+      ...getWaveArtistNamesBatch(offered).flat(),
+    ]).batch(offered);
+    this.offeredPositions = new Map(offered.map((track, index) => [recordingKey(track), index]));
   }
+
   get size(): number {
     return this.uniqueSongs.length;
   }
+
   count(predicate: (track: Track) => boolean): number {
     return new Set(
       [...this.tracks]
@@ -72,6 +86,7 @@ export class WaveCandidatePool {
         .map(([id]) => this.trackGroups.get(id)),
     ).size;
   }
+
   values(): Track[] {
     return [...this.tracks.values()].map((track) => {
       const paths = this.uniqueSongs[this.trackGroups.get(String(track.id))!].paths;
@@ -80,67 +95,14 @@ export class WaveCandidatePool {
   }
 
   add(track: Track, method?: WaveMethod, anchor?: string, identity?: WaveSongIdentity): boolean {
-    const song = this.acceptedIdentity(track, identity);
-    return song ? this.addAccepted(track, song, method, anchor) : false;
+    return (
+      this.apply(this.eligible([track]), 1, false, method, anchor, undefined, identity).inserted > 0
+    );
   }
 
-  private addAccepted(
-    track: Track,
-    song: WaveSongIdentity,
-    method?: WaveMethod,
-    anchor?: string,
-  ): boolean {
-    const path =
-      method &&
-      readWaveProvenance({ method, provider: track?.source, anchor: anchor?.slice(0, 128) });
-    const id = String(track?.id);
-    const existing = this.trackGroups.get(id);
-    if (existing !== undefined) {
-      if (path) {
-        const group = this.uniqueSongs[existing];
-        group.paths = mergeWaveProvenance(group.paths, [path]);
-      }
-      return false;
-    }
-    let index =
-      this.recordingGroups.get(track.recordingId || '') ??
-      this.uniqueSongs.findIndex((previous) => areSameWaveSong(previous.identity, song));
-    if (index < 0) {
-      index = this.uniqueSongs.length;
-      this.uniqueSongs.push({ identity: song, paths: [] });
-    }
-    if (path) {
-      const group = this.uniqueSongs[index];
-      group.paths = mergeWaveProvenance(group.paths, [path]);
-    }
-    if (track.recordingId) this.recordingGroups.set(track.recordingId, index);
-    this.trackGroups.set(id, index);
-    this.tracks.set(id, withFallbackArtwork(track));
-    return true;
-  }
-
-  private acceptedIdentity(
-    track: Track,
-    identity?: WaveSongIdentity,
-  ): WaveSongIdentity | undefined {
-    if (
-      !track ||
-      !track.id ||
-      track.playbackUnavailable ||
-      isWaveMoodMismatch(track, this.options.mood)
-    )
-      return;
-    if (!matchesWaveSource(track, this.options.source) || isSoundCloudPreviewUrl(track.preview))
-      return;
-    if (this.excluded.has(String(track.id))) return;
-    if (this.options.disliked.some((disliked) => matchesDislikedWaveTrack(track, disliked))) return;
-    if (!buildTrackPrintFromTrack(track).tokens.length) return;
-    const song = identity ?? this.identify(track);
-    if (this.playedSongs.some((played) => areSameWaveSong(played, song))) return;
-    const duration = Number(track.duration) || 0;
-    if (!requireRustCompute().wave_duration_allowed(duration)) return;
-    if (!isWaveMixOrPodcast(track) && !isWaveGarbageRemix(track) && !isWaveNonMusic(track))
-      return song;
+  addAll(tracks: readonly Track[]): void {
+    const eligible = this.eligible(tracks);
+    this.apply(eligible, eligible.length, false);
   }
 
   addRanked(
@@ -150,30 +112,99 @@ export class WaveCandidatePool {
     method?: WaveMethod,
     priority?: (track: Track) => number,
   ): number {
-    const accepted: WaveSongIdentity[] = [];
-    const sourceRanks = new Map<string, number>();
-    const ranked = tracks
-      .filter((track) => !expectedArtist || matchesWaveArtist(track, expectedArtist))
-      .flatMap((track) => {
-        const song = this.acceptedIdentity(track);
-        if (!song) return [];
-        const last = this.lastShow(track, song, !this.options.oldestOffersFirst);
-        const exposure = this.options.oldestOffersFirst ? last : Number(last >= 0);
-        const score = priority?.(track) ?? 0;
-        const group = JSON.stringify([score, exposure, track.source]);
-        const rank = sourceRanks.get(group) ?? 0;
-        sourceRanks.set(group, rank + 1);
-        return [{ track, song, exposure, score, rank }];
-      })
-      .sort(
-        (a, b) => b.score - a.score || a.exposure - b.exposure || (priority ? a.rank - b.rank : 0),
-      );
-    for (const { track, song } of ranked) {
-      const alreadyAccepted = accepted.some((previous) => areSameWaveSong(previous, song));
-      if (!alreadyAccepted && accepted.length >= limit) continue;
-      if (this.addAccepted(track, song, method, expectedArtist) && !alreadyAccepted)
-        accepted.push(song);
+    return this.apply(
+      this.eligible(tracks, expectedArtist),
+      limit,
+      true,
+      method,
+      expectedArtist,
+      priority,
+    ).ranked;
+  }
+
+  private eligible(tracks: readonly Track[], expectedArtist?: string): Track[] {
+    let rows = tracks.filter(
+      (track) =>
+        track?.id &&
+        !track.playbackUnavailable &&
+        matchesWaveSource(track, this.options.source) &&
+        !isSoundCloudPreviewUrl(track.preview) &&
+        !this.excluded.has(waveExclusionKey(track.id)) &&
+        !isWaveMoodMismatch(track, this.options.mood) &&
+        requireRustCompute().wave_duration_allowed(Number(track.duration) || 0) &&
+        !isWaveMixOrPodcast(track) &&
+        !isWaveGarbageRemix(track) &&
+        !isWaveNonMusic(track),
+    );
+    const hidden = this.options.hiddenArtistKeys ?? [];
+    if (hidden.length) {
+      const keys = new Set(hidden);
+      const credits = readWaveArtistKeys(rows, hidden);
+      rows = rows.filter((_, index) => !credits[index].some((key) => keys.has(key)));
     }
-    return ranked.length;
+    if (expectedArtist) {
+      const keys = new Set(getWaveArtistNames(expectedArtist).map(normalizeWaveArtist));
+      const credits = readWaveArtistKeys(rows, [expectedArtist]);
+      rows = rows.filter((_, index) => credits[index].some((key) => keys.has(key)));
+    }
+    rows = rows.filter(
+      (track) =>
+        !this.options.disliked.some((disliked) => matchesDislikedWaveTrack(track, disliked)),
+    );
+    const prints = readSongMetadata(songMetadataMode.print, rows);
+    return rows.filter((_, index) => prints[index].tokens.length);
+  }
+
+  private apply(
+    tracks: readonly Track[],
+    limit: number,
+    ranked: boolean,
+    method?: WaveMethod,
+    anchor?: string,
+    priority?: (track: Track) => number,
+    identity?: WaveSongIdentity,
+  ) {
+    if (!tracks.length) return { ranked: 0, inserted: 0 };
+    const songs = identity ? [identity] : this.identify.batch(tracks);
+    const rows = tracks.map((track, index) => ({
+      song: songs[index],
+      id: String(track.id),
+      recording: track.recordingId || '',
+      group: this.trackGroups.get(String(track.id)),
+      recordingGroup: this.recordingGroups.get(track.recordingId || ''),
+      source: track.source ?? '',
+      exactOffer: ranked ? this.offeredPositions.get(recordingKey(track)) : undefined,
+      score: priority?.(track) ?? 0,
+    }));
+    const result = rankWavePool(
+      rows,
+      this.uniqueSongs.map(({ identity }) => identity),
+      this.playedSongs,
+      ranked ? this.offeredSongs : [],
+      limit,
+      ranked && !!this.options.oldestOffersFirst,
+      !!priority,
+    );
+    let inserted = 0;
+    for (const update of result.updates) {
+      const track = tracks[update.row];
+      const { id, recording, song } = rows[update.row];
+      if (update.group === this.uniqueSongs.length)
+        this.uniqueSongs.push({ identity: song, paths: [] });
+      const path =
+        method &&
+        readWaveProvenance({ method, provider: track.source, anchor: anchor?.slice(0, 128) });
+      if (path) {
+        const group = this.uniqueSongs[update.group];
+        group.paths = mergeWaveProvenance(group.paths, [path]);
+      }
+      if (update.insert) {
+        if (recording) this.recordingGroups.set(recording, update.group);
+        this.trackGroups.set(id, update.group);
+        this.tracks.set(id, withFallbackArtwork(track));
+        inserted++;
+      }
+    }
+    return { ranked: result.ranked, inserted };
   }
 }

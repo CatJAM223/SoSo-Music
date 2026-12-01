@@ -9,7 +9,8 @@ import type { NavigateToArtist } from '../../../shared/types/artistNavigation';
 import { TrackArtistButton } from '../../../shared/components/TrackArtistButton';
 import { useAudioState, useAudioControls } from '../../../shared/context/AudioContext';
 import { CatLoader } from '../components/CatLoader';
-import { detectTrackSource } from '../../../shared/utils/formatters';
+import { detectTrackSource, resolveTrackCover } from '../../../shared/utils/formatters';
+import { advanceTrackArtwork } from '../../../shared/utils/trackArtwork';
 import { DEFAULT_COVER_SVG_DATA_URI } from '../../../shared/utils/placeholder';
 import { useDailyRecommendations } from '../hooks/useDailyRecommendations';
 import { WaveControl } from '../components/WaveControl';
@@ -61,6 +62,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     togglePlay,
     stopWave,
     startWave,
+    changeWaveMood,
     setWaveSource,
     setWaveNovelty,
     toggleLike,
@@ -121,7 +123,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   const handleMoodSelect = (mood: WaveMood) => {
     setSelectedMood(mood);
-    startWave(mood);
+    void changeWaveMood(mood);
   };
 
   const handleWaveToggle = () => {
@@ -194,7 +196,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     <div className="discover-view space-y-4 md:space-y-8 animate-fade-in pb-12 select-none">
       <div className="wave-hero relative z-20 py-4 text-slate-900 dark:text-white sm:py-5">
         <WaveControl
-          mood={isWaveActive ? waveMood : selectedMood}
+          mood={isWaveActive || isWaveStarting ? waveMood : selectedMood}
           source={waveSource}
           onSelectSource={setWaveSource}
           novelty={waveNovelty}
@@ -244,11 +246,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           <div className="discover-recommendations grid grid-cols-[repeat(5,minmax(140px,1fr))] gap-4 overflow-x-auto pb-2">
             {recommendedTracks.map((track) => {
               const active = String(currentTrack?.id) === String(track.id);
-              const cover =
-                track.album?.cover_medium ||
-                track.album?.cover ||
-                track.album?.cover_big ||
-                DEFAULT_COVER_SVG_DATA_URI;
               return (
                 <article
                   {...youtubeDisabledProps(track, youtubeDisabled)}
@@ -265,14 +262,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     className="group relative mb-3 block aspect-square w-full overflow-hidden rounded-lg"
                   >
                     <img
-                      src={cover}
+                      src={resolveTrackCover(track)}
                       alt=""
                       loading="lazy"
                       className="h-full w-full object-cover"
-                      onError={(event) => {
-                        event.currentTarget.onerror = null;
-                        event.currentTarget.src = DEFAULT_COVER_SVG_DATA_URI;
-                      }}
+                      onError={(event) => advanceTrackArtwork(event.currentTarget, track)}
                     />
                     <span className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-soso-brand text-black shadow-lg transition-transform group-hover:scale-110">
                       {active && isLoadingTrack ? (
@@ -337,11 +331,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               {trendingTracks.map((track) => {
                 const isCurrent = currentTrack && String(currentTrack.id) === String(track.id);
                 const isTrackPlaying = isCurrent && isPlaying;
-                const coverSrc =
-                  track.album?.cover_big ||
-                  track.album?.cover_medium ||
-                  track.album?.cover ||
-                  DEFAULT_COVER_SVG_DATA_URI;
 
                 return (
                   <div
@@ -355,13 +344,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     }`}
                   >
                     <img
-                      src={coverSrc}
+                      src={resolveTrackCover(track)}
                       alt={track.title}
                       className="w-full h-full object-cover"
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = DEFAULT_COVER_SVG_DATA_URI;
-                      }}
+                      onError={(event) => advanceTrackArtwork(event.currentTarget, track)}
                     />
                     {/* Gradient overlay */}
                     <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/20 to-transparent" />
@@ -459,13 +445,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
                         <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-lg overflow-hidden bg-slate-200 dark:bg-zinc-800 shrink-0">
                           <img
-                            src={track.cover_url || DEFAULT_COVER_SVG_DATA_URI}
+                            src={resolveTrackCover(track, undefined, 'thumbnail')}
                             alt={track.title}
                             className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = DEFAULT_COVER_SVG_DATA_URI;
-                            }}
+                            onError={(event) =>
+                              advanceTrackArtwork(event.currentTarget, track, 'thumbnail')
+                            }
                           />
                           <div
                             className={`absolute inset-0 bg-black/40 flex items-center justify-center transition-opacity ${

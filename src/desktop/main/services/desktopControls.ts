@@ -4,9 +4,11 @@ import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_SHORTCUTS,
   DEFAULT_OVERLAY_LAYOUT,
+  DEFAULT_OVERLAY_OPACITY,
   SHORTCUT_ACTIONS,
   normalizeShortcut,
   normalizeOverlayLayout,
+  normalizeOverlayOpacity,
   type ShortcutAction,
   type PlaybackShortcuts,
   type OverlayLayout,
@@ -26,6 +28,7 @@ export class DesktopControls {
   private unavailable: ShortcutAction[] = [];
   private capturing = false;
   private overlayEnabled = true;
+  private overlayOpacity = DEFAULT_OVERLAY_OPACITY;
   constructor(directory: string, registry: Registry, dispatch: (action: ShortcutAction) => void) {
     this.filename = path.join(directory, 'desktop-controls.json');
     this.registry = registry;
@@ -34,6 +37,11 @@ export class DesktopControls {
       const data = JSON.parse(fs.readFileSync(this.filename, 'utf8'));
       // Recover independent preferences independently: a broken position must not enable an opted-out overlay.
       this.overlayEnabled = data.overlayEnabled !== false;
+      try {
+        this.overlayOpacity = normalizeOverlayOpacity(data.overlayOpacity);
+      } catch {
+        /* Older profiles and invalid values use full opacity. */
+      }
       try {
         const shortcuts = {} as PlaybackShortcuts;
         for (const action of SHORTCUT_ACTIONS)
@@ -91,6 +99,7 @@ export class DesktopControls {
       shortcuts: { ...this.shortcuts },
       unavailable: [...this.unavailable],
       overlayEnabled: this.overlayEnabled,
+      overlayOpacity: this.overlayOpacity,
     };
   }
   getLayout() {
@@ -99,14 +108,19 @@ export class DesktopControls {
   private persist(
     shortcuts: PlaybackShortcuts,
     layout: OverlayLayout,
-    overlayEnabled = this.overlayEnabled,
+    overrides: { overlayEnabled?: boolean; overlayOpacity?: number } = {},
   ) {
     fs.mkdirSync(path.dirname(this.filename), { recursive: true });
     const tmp = this.filename + '.' + randomUUID() + '.tmp';
     try {
-      fs.writeFileSync(tmp, JSON.stringify({ shortcuts, layout, overlayEnabled }) + '\n', {
-        flag: 'wx',
-      });
+      const settings = {
+        shortcuts,
+        layout,
+        overlayEnabled: this.overlayEnabled,
+        overlayOpacity: this.overlayOpacity,
+        ...overrides,
+      };
+      fs.writeFileSync(tmp, JSON.stringify(settings) + '\n', { flag: 'wx' });
       fs.renameSync(tmp, this.filename);
     } finally {
       fs.rmSync(tmp, { force: true });
@@ -136,10 +150,18 @@ export class DesktopControls {
   setOverlayEnabled(value: unknown) {
     if (typeof value !== 'boolean') throw Error('INVALID_OVERLAY_ENABLED');
     if (value === this.overlayEnabled) return this.status();
-    this.persist(this.shortcuts, this.layout, value);
+    this.persist(this.shortcuts, this.layout, { overlayEnabled: value });
     this.overlayEnabled = value;
     this.register(this.shortcuts);
     return this.status();
+  }
+  setOverlayOpacity(value: unknown): number {
+    const opacity = normalizeOverlayOpacity(value);
+    if (opacity !== this.overlayOpacity) {
+      this.persist(this.shortcuts, this.layout, { overlayOpacity: opacity });
+      this.overlayOpacity = opacity;
+    }
+    return this.overlayOpacity;
   }
   saveLayout(value: unknown) {
     const next = normalizeOverlayLayout(value);

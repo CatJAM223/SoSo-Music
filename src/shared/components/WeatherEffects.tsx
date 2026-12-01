@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useTheme } from '../context/ThemeContext';
-import { useAnimationsPaused } from '../hooks/useAnimationsPaused';
+import { useBackgroundAnimationsPaused } from '../hooks/useBackgroundAnimationsPaused';
 import { decorativeCanvasScale } from '../utils/decorativeCanvas';
 
 interface Leaf {
@@ -43,7 +43,7 @@ interface SplashRipple {
 
 export const WeatherEffects: React.FC = () => {
   const { themePreset, weatherMode } = useTheme();
-  const isPaused = useAnimationsPaused();
+  const isPaused = useBackgroundAnimationsPaused();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {

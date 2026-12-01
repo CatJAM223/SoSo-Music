@@ -5,6 +5,15 @@ import {
   extractAllArtists,
   parseArtists,
 } from '../src/shared/utils/artistParser.ts';
+import { getWaveArtistNames, hasHiddenWaveArtist } from '../src/shared/utils/waveIdentity.ts';
+
+test('Wave artist hiding matches the selected collaborator by its normalized credit', () => {
+  const duet = { title: 'Evening Light (feat. Birch)', artist: { name: 'АСТЕР' } };
+  assert.deepEqual(getWaveArtistNames(duet), ['АСТЕР', 'Birch']);
+  assert.equal(hasHiddenWaveArtist(duet, ['астер']), true);
+  assert.equal(hasHiddenWaveArtist({ title: 'Evening Light', artist: 'Birch' }, ['астер']), false);
+  assert.equal(hasHiddenWaveArtist({ title: 'Астер', artist: 'Астероид' }, ['астер']), false);
+});
 
 test('Multi-Artist Parser: Splits collaboration strings with &', () => {
   const result = parseMultiArtists('interworld & zxcursed & sadfriendd');

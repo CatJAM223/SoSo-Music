@@ -16,6 +16,8 @@ let mutations = 0;
 const entry = `
 import React,{createContext,useContext,useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import wasm from './public/compute/soso-core.wasm';
+import {initializeRustCompute} from './src/shared/compute/rustCore';
 import {TrackRow as DesktopRow} from './src/desktop/ui/components/TrackRow';
 import {PlayerBar as DesktopBar} from './src/desktop/ui/components/PlayerBar';
 import {Sidebar} from './src/desktop/ui/components/Sidebar';
@@ -23,6 +25,8 @@ import {SearchBar} from './src/desktop/ui/components/SearchBar';
 import {QueueDrawer} from './src/shared/components/QueueDrawer';
 import {SearchAlbumResults} from './src/shared/components/SearchAlbumResults';
 import {DiscoverView as DesktopDiscover} from './src/desktop/ui/pages/DiscoverView';
+import {PlaylistView} from './src/desktop/ui/pages/PlaylistView';
+import {TitleBar} from './src/desktop/ui/components/TitleBar';
 import {FixtureAudioState} from './src/shared/context/AudioContext';
 const art=color=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="'+color+'"/></svg>');
 window.tracks=['First','Second'].map((title,i)=>({id:'sc_'+(i+1),title,source:'soundcloud',artist:{name:'Fixture Artist'},duration:180,album:{title:'Fixture',cover:art(i?'#7b57ce':'#dfb52b')}}));
@@ -32,28 +36,37 @@ window.actions=[];
 const sleepListeners=new Set();
 window.setAnimationSleep=value=>sleepListeners.forEach(listener=>listener(value));
 const bridge=new Proxy({getAnimationsPaused:async()=>false,onAnimationsPaused:listener=>{sleepListeners.add(listener);return()=>sleepListeners.delete(listener);},listeningRoomRequest:async request=>{if(request.op==='command')window.roomCommands=(window.roomCommands||[]).concat(request.payload);return {status:"idle"};},onListeningRoomSession:listener=>{window.setRoomSession=listener;return()=>{};},getCharts:async()=>({tracks:{data:[]}}),getLyrics:async()=>[],getChords:async()=>null},{get:(target,key)=>target[key]??(async()=>[])});
+bridge.getWindowVisible=async()=>true;
+bridge.onWindowVisible=()=>()=>{};
 window.electronAPI=bridge;
+const waveSearchOptions=()=>({});
 function Fixture(){
  const [state,setState]=useState(initial),[layout,setLayout]=useState('desktop'),[mode,setMode]=useState('rows'),[view,setView]=useState('discover'),[queueOpen,setQueueOpen]=useState(false);
  window.setQueueOpen=setQueueOpen;
  window.updateFixture=patch=>setState(previous=>({...previous,...patch}));
  window.showFixture=(nextLayout,nextMode='rows')=>{window.actions=[];setState({...initial});setLayout(nextLayout);setMode(nextMode);};
+ const startWave=mood=>{window.actions.push('wave:'+mood);setState(previous=>({...previous,isWaveStarting:true,isWaveActive:true,isLoadingTrack:true,waveMood:mood}));};
  window.fixtureControls={
   getPlaybackTime:()=>window.fixturePosition,
   seek:seconds=>{window.actions.push('seek:'+seconds);window.fixturePosition=seconds;setState(previous=>({...previous,currentTime:seconds}));},
   playTrack:track=>{window.actions.push('play:'+track.id);setState(previous=>({...previous,currentTrack:track,isPlaying:false,isLoadingTrack:true}));},
   togglePlay:()=>{window.actions.push('toggle');setState(previous=>({...previous,isPlaying:previous.isLoadingTrack?false:!previous.isPlaying,isLoadingTrack:false}));},
-  startWave:mood=>{window.actions.push('wave:'+mood);setState(previous=>({...previous,isWaveStarting:true,isWaveActive:true,isLoadingTrack:true,waveMood:mood}));},
+  startWave,waveSearchOptions,
+  changeWaveMood:mood=>{if(!state.isWaveActive)return startWave(mood);window.actions.push('mood:'+mood);setState(previous=>({...previous,waveMood:mood}));},
   setWaveSource:source=>{window.actions.push('source:'+source);setState(previous=>({...previous,waveSource:source}));},
   stopWave:()=>{window.actions.push('stop-wave');setState(previous=>({...previous,isWaveStarting:false,isWaveActive:false,isLoadingTrack:false}));},
   isOfflineCached:()=>false,toggleLike:()=>window.actions.push('like'),isTrackDisliked:()=>false,
  };
  const Row=DesktopRow,Bar=DesktopBar,Discover=DesktopDiscover;
  const noop=()=>{};
+ if(mode==='playlist') return <FixtureAudioState.Provider value={state}>
+   <TitleBar currentPageLabel="Fixture playlist"/>
+   <PlaylistView playlist={{id:'fixture-playlist',name:'Fixture playlist',cover_url:art('#7b57ce')}} onOpenAddToPlaylist={noop} onPlaylistUpdated={noop} onPlaylistDeleted={noop}/>
+ </FixtureAudioState.Provider>;
  return <FixtureAudioState.Provider value={state}><div className="p-5"><button id="press-target" className="rounded-lg px-4 py-2 bg-soso-brand text-black">Control</button><button id="disabled-target" disabled className="ml-4 rounded-lg px-4 py-2">Disabled</button></div><main key={layout+mode} className="soso-view-enter px-4 pb-32">{mode==='motion'?<div className="flex gap-6 h-96"><Sidebar currentView={view} onNavigate={setView} onOpenCreatePlaylist={noop} onOpenSettings={noop} refreshPlaylistsTrigger={0}/><div className="flex-1 pt-4"><SearchAlbumResults albums={[{id:'album_1',title:'Measured album',artist:{name:'Fixture'},cover:art('#7b57ce')}]} onOpenAlbum={()=>window.actions.push('album')}/></div></div>:mode==='wave'?<Discover onNavigate={noop} onNavigateToArtist={noop} onOpenAddToPlaylist={noop}/>:window.tracks.map((track,index)=><Row key={track.id} track={track} index={index} playlistContext={window.tracks} onOpenAddToPlaylist={noop}/>)}</main><Bar onToggleQueue={()=>setQueueOpen(value=>!value)} isQueueOpen={queueOpen} onToggleLyrics={noop} onOpenMobilePlayer={noop} onOpenAddToPlaylist={noop}/><QueueDrawer isOpen={queueOpen} onClose={()=>setQueueOpen(false)}/></FixtureAudioState.Provider>;
 }
 const root=createRoot(document.getElementById('root'));
-root.render(<Fixture/>);
+window.fixtureComputeReady=initializeRustCompute(wasm).then(ready=>{if(ready)root.render(<Fixture/>);return ready;});
 window.showSearchFixture=(initialQuery,queueAction=false)=>{
   window.searchActions=[];
   bridge.getSearchHistory=async()=>[{id:1,query:'Previous search'}];
@@ -79,7 +92,7 @@ try {
     bundle: true,
     jsx: 'automatic',
     platform: 'browser',
-    loader: { '.png': 'file', '.webp': 'file' },
+    loader: { '.png': 'file', '.webp': 'file', '.wasm': 'binary' },
     define: { 'process.env.NODE_ENV': '"development"' },
     plugins: [
       {
@@ -104,8 +117,7 @@ try {
         setup(builder) {
           builder.onResolve(
             {
-              filter:
-                /(?:context\/(?:AudioContext|ToastContext)|bridge\/platformBridge|hooks\/useDailyRecommendations)$/,
+              filter: /(?:context\/(?:AudioContext|ToastContext)|bridge\/platformBridge)(?:\.ts)?$/,
             },
             (args) => ({ path: args.path.split('/').at(-1), namespace: 'fixture' }),
           );
@@ -119,15 +131,10 @@ try {
               };
             if (args.path.endsWith('ToastContext'))
               return { loader: 'js', contents: 'export const emitToast=()=>{};' };
-            if (args.path.endsWith('useDailyRecommendations'))
-              return {
-                loader: 'js',
-                contents: 'export const useDailyRecommendations=()=>({tracks:[]});',
-              };
             return {
               loader: 'js',
               contents:
-                'export const platformBridge=new Proxy({getCharts:async()=>({tracks:{data:[]}}),getLyrics:async()=>[],getChords:async()=>null,getLibraryPage:(...args)=>window.electronAPI.getLibraryPage(...args),getListeningHistory:(...args)=>window.electronAPI.getListeningHistory(...args)},{get:(target,key)=>target[key]??(async()=>[])});',
+                'export const platformBridge=new Proxy({getTastePolicy:async()=>({revision:0,exclusions:[]}),getCharts:async()=>({tracks:{data:[]}}),getLyrics:async()=>[],getChords:async()=>null,getLibraryPage:(...args)=>window.electronAPI.getLibraryPage(...args),getListeningHistory:(...args)=>window.electronAPI.getListeningHistory(...args)},{get:(target,key)=>target[key]??(async()=>[])});',
             };
           });
         },

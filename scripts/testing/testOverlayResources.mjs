@@ -45,6 +45,8 @@ const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('electronAPI',{
 getOverlayLayout:async()=>({track:{x:.25,y:.75},controls:{x:0,y:0}}),getOverlayEditing:async()=>false,
 getOverlayLanguage:()=>ipcRenderer.invoke('fixture:overlayLanguage'),
+getOverlayOpacity:async()=>65,
+onOverlayOpacityChanged:fn=>{const h=(_,s)=>fn(s);ipcRenderer.on('overlay:opacityChanged',h);return()=>ipcRenderer.removeListener('overlay:opacityChanged',h);},
 onOverlayLanguageChanged:fn=>{const h=(_,s)=>fn(s);ipcRenderer.on('overlay:languageChanged',h);return()=>ipcRenderer.removeListener('overlay:languageChanged',h);},
 getOverlayState:async()=>({track:{id:1,title:'Memory fixture',artist:{name:'Singer'},album:{}}}),
 onWidgetStateUpdate:fn=>{const h=(_,s)=>fn(s);ipcRenderer.on('widget:stateUpdate',h);return()=>ipcRenderer.removeListener('widget:stateUpdate',h);},
@@ -70,6 +72,11 @@ await Promise.all([new Promise(r=>win.webContents.once('did-finish-load',r)),new
 for(let i=0;i<100;i++){if(await win.webContents.executeJavaScript("document.querySelector('strong')?.textContent==='Memory fixture'"))break;await delay(20);}
 assert.equal(await win.webContents.executeJavaScript("document.querySelector('strong')?.textContent"),'Memory fixture');
 if(!baseline){
+const readOpacity=()=>win.webContents.executeJavaScript("getComputedStyle(document.querySelector('.overlay-track-content')).opacity");
+assert.equal(await readOpacity(),'0.65');
+overlay.sendOpacity(30);
+for(let i=0;i<50 && (await readOpacity())!=='0.3';i++)await delay(20);
+assert.equal(await readOpacity(),'0.3');
 assert.equal(await win.webContents.executeJavaScript('document.documentElement.lang'),'en');
 overlay.setLanguage('ru');await delay(30);
 assert.equal(await win.webContents.executeJavaScript('document.documentElement.lang'),'ru');

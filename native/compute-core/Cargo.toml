@@ -14,3 +14,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[dependencies]
+regex = "1.13.2"
+unicode-normalization = "0.1.26"

@@ -36,16 +36,19 @@ await build({
     {
       name: 'preview-context',
       setup(b) {
-        b.onResolve({ filter: /(?:ThemeContext|AudioContext|useAnimationsPaused)$/ }, (a) => ({
-          path: a.path,
-          namespace: 'preview',
-        }));
+        b.onResolve(
+          { filter: /(?:ThemeContext|AudioContext|useBackgroundAnimationsPaused)$/ },
+          (a) => ({
+            path: a.path,
+            namespace: 'preview',
+          }),
+        );
         b.onLoad({ filter: /.*/, namespace: 'preview' }, (a) => ({
           contents: a.path.endsWith('ThemeContext')
             ? 'export const useTheme=()=>window.previewTheme;'
             : a.path.endsWith('AudioContext')
               ? 'export const useAudioState=()=>({isPlaying:true});'
-              : 'export const useAnimationsPaused=()=>false;',
+              : 'export const useBackgroundAnimationsPaused=()=>false;',
           loader: 'js',
         }));
       },
@@ -56,10 +59,12 @@ const css = await postcss([tailwind({ base: root })]).process(
   fs.readFileSync(path.join(root, 'src/renderer/index.css'), 'utf8'),
   { from: path.join(root, 'src/renderer/index.css') },
 );
-fs.appendFileSync(path.join(output, 'scene.css'), css.css);
+const sceneCss = path.join(output, 'scene.css');
+const componentCss = fs.existsSync(sceneCss) ? fs.readFileSync(sceneCss, 'utf8') : '';
+fs.writeFileSync(sceneCss, css.css + '\n' + componentCss);
 fs.writeFileSync(
   path.join(output, 'index.html'),
-  '<meta charset="utf-8"><link rel="stylesheet" href="scene.css"><style>body{min-height:100vh}</style><div id="root"></div><script src="scene.js"></script>',
+  '<meta charset="utf-8"><link rel="stylesheet" href="scene.css"><style>body{min-height:100vh;transition:none}</style><div id="root"></div><script src="scene.js"></script>',
 );
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;

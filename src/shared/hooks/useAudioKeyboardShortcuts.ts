@@ -62,17 +62,17 @@ export function useAudioKeyboardShortcuts({
           actions.togglePlay();
           break;
         case 'ArrowLeft':
+        case 'ArrowRight': {
           e.preventDefault();
-          if (audioRef.current) {
-            actions.seek(audioRef.current.currentTime - 5);
+          const previous = e.code === 'ArrowLeft';
+          if (e.shiftKey) {
+            if (audioRef.current) actions.seek(audioRef.current.currentTime + (previous ? -5 : 5));
+          } else if (!e.repeat) {
+            if (previous) actions.prevTrack();
+            else actions.nextTrack();
           }
           break;
-        case 'ArrowRight':
-          e.preventDefault();
-          if (audioRef.current) {
-            actions.seek(audioRef.current.currentTime + 5);
-          }
-          break;
+        }
         case 'ArrowUp':
           e.preventDefault();
           actions.setVolume(actions.volume + 0.05);

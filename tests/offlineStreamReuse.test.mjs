@@ -1,4 +1,5 @@
 import { isYouTubeItemDisabled } from '../src/shared/services/youtubeAvailability.ts';
+import { offlineTrackKey } from '../src/shared/services/offlineCacheService.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -17,6 +18,7 @@ function downloadHarness(results, cancelOnStore = false) {
   const progress = [];
   const context = vm.createContext({
     isYouTubeItemDisabled,
+    offlineTrackKey,
     URL,
     console: { error() {} },
     useCallback: (fn) => fn,

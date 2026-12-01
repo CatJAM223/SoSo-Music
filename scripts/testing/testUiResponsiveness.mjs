@@ -28,6 +28,8 @@ const report = path.join(
 const entry = `
 import React, {Profiler} from 'react';
 import {createRoot} from 'react-dom/client';
+import wasm from './public/compute/soso-core.wasm';
+import {initializeRustCompute} from './src/shared/compute/rustCore';
 import {AudioProvider,useAudioState,useAudioProgress,useAudioControls,AudioStateContext,AudioControlsContext} from './src/shared/context/AudioContext';
 import {TrackTable} from './src/desktop/ui/components/TrackTable';
 import {QueueDrawer} from './src/shared/components/QueueDrawer';
@@ -36,6 +38,7 @@ import {useArtistViewModel} from './src/shared/hooks/useArtistViewModel';
 import {PlaybackSessionWriter} from './src/shared/services/playbackSession';
 const saveSession=PlaybackSessionWriter.prototype.save;PlaybackSessionWriter.prototype.save=function(...args){const started=performance.now();try{return saveSession.apply(this,args);}finally{window.uiProbe.persistence.push({duration:performance.now()-started,force:!!args[1],queueLength:args[0]?.queue?.length});}};
 const w=window;
+w.fixtureComputeReady=initializeRustCompute(wasm);
 localStorage.setItem('soso_crossfade_duration','0');localStorage.setItem('soso_volume_normalization','false');localStorage.setItem('soso_scrobbling','false');localStorage.setItem('soso_discord_rpc','false');
 const noop=()=>{};const root=createRoot(document.getElementById('root'));
 const song=(i,artwork)=>({id:'sc_'+(100000+i),title:'Measured song '+i,artist:{name:'Fixture artist '+i%30,...(artwork?{picture:artwork,picture_medium:artwork}:{})},album:{title:'Fixture album '+i%20,...(artwork?{cover:artwork,cover_small:artwork,cover_medium:artwork,cover_big:artwork,cover_xl:artwork}:{})},...(artwork?{cover_url:artwork}:{}),duration:240,preview:'',source:'soundcloud'});
@@ -83,6 +86,7 @@ try {
     platform: 'browser',
     jsx: 'automatic',
     keepNames: true,
+    loader: { '.wasm': 'binary' },
     outfile: path.join(output, 'fixture.js'),
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [
@@ -178,7 +182,7 @@ try {
                 'export class AudioCacheService{static isHlsUrl(){return false;}};export const audioCacheService=new Proxy({getCachedBlobUrl:()=>null,prefetchTrack:async()=>null,getOrFetchBlobUrl:async()=>null},{get:(o,k)=>o[k]||(()=>{})});';
             else if (args.path.endsWith('offlineCacheService'))
               contents =
-                'export const subscribeOfflineCacheChanges=()=>()=>{};export const offlineCacheService=new Proxy({getAllCachedTracks:async()=>[],getCachedTrackUrl:async()=>null,getCachedCoverUrl:async()=>null,ownsBlobUrl:()=>false},{get:(o,k)=>o[k]||(()=>{})});';
+                'export const offlineTrackKey=id=>String(id);export const subscribeOfflineCacheChanges=()=>()=>{};export const offlineCacheService=new Proxy({getAllCachedTracks:async()=>[],getCachedTrackUrl:async()=>null,getCachedCoverUrl:async()=>null,ownsBlobUrl:()=>false},{get:(o,k)=>o[k]||(()=>{})});';
             else
               contents =
                 'export const platformBridge=new Proxy({getLibraryStats:async()=>{if(!window.uiLibraryStatsLoaded)await new Promise(resolve=>setTimeout(resolve,500));window.uiLibraryStatsLoaded=true;return {tracks:0,playlists:0,albums:0,artists:0,durationSeconds:1};},getLibraryPage:async request=>({kind:request.kind,offset:request.offset,items:[],total:0,nextOffset:null}),getArtistMembership:async()=>[],getTastePolicy:async()=>({revision:0,exclusions:[]}),onTastePolicyChanged:()=>()=>{},getFullStreamUrl:async()=>"https://fixture.invalid/audio.mp3",getLikedTrackIds:async()=>[],getDislikedTrackIds:async()=>[],getLikedTracks:async()=>[],getSavedAlbums:async()=>[],getFollowedArtists:async()=>[],getTopScrobbledArtists:async()=>[],getWaveBatch:async()=>[]},{get:(o,k)=>o[k]||(async()=>null)});';

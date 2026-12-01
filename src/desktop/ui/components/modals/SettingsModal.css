@@ -3,3 +3,7 @@
 .settings-qr-dialog[open] {
   display: flex;
 }
+
+.overlay-opacity-control input {
+  min-block-size: 24px;
+}

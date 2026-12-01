@@ -33,7 +33,10 @@ window.ready=true;`;
         name: 'background-fixture',
         setup(builder) {
           builder.onResolve(
-            { filter: /(?:context\/(?:ThemeContext|AudioContext)|hooks\/useAnimationsPaused)$/ },
+            {
+              filter:
+                /(?:context\/(?:ThemeContext|AudioContext)|hooks\/useBackgroundAnimationsPaused)$/,
+            },
             (args) => ({ path: args.path.split('/').at(-1), namespace: 'fixture' }),
           );
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, (args) => ({
@@ -45,7 +48,7 @@ window.ready=true;`;
                 ? 'export const useTheme=state;'
                 : args.path === 'AudioContext'
                   ? 'export const useAudioState=()=>({isPlaying:false});'
-                  : 'export const useAnimationsPaused=()=>state().paused;'),
+                  : 'export const useBackgroundAnimationsPaused=()=>state().paused;'),
           }));
         },
       },

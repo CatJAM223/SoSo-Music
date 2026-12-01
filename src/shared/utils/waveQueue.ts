@@ -129,6 +129,7 @@ export function matchesDislikedWaveTrack(track: Track, disliked: DislikedWaveTra
 }
 
 export interface WaveQueueOptions {
+  protectQueueEntries?: boolean;
   novelty?: WaveNovelty;
   tasteTracks?: readonly Track[];
   libraryGenres?: readonly LibraryTasteGenre[];
@@ -145,6 +146,24 @@ export interface WaveQueueOptions {
   recentTracks?: readonly Track[];
   /** Proposed songs lose priority without becoming forbidden recordings. */
   offeredTracks?: readonly Track[];
+}
+
+/** Substitute automatic slots while keeping hand-added occurrences in their original order. */
+export function mergeWaveUpcoming(
+  upcoming: readonly Track[],
+  replacements: readonly Track[],
+  preserveUnknown = true,
+): Track[] {
+  const result: Track[] = [];
+  let offset = 0;
+  for (const track of upcoming) {
+    if (track.queueEntryRole === 'manual' || (preserveUnknown && !track.queueEntryRole)) {
+      result.push(track);
+    } else if (offset < replacements.length) {
+      result.push(replacements[offset++]);
+    }
+  }
+  return result.concat(replacements.slice(offset));
 }
 
 /** Rotate artist searches across batches rather than just shuffling the same pool. */
@@ -203,12 +222,16 @@ export function resequenceWaveQueue(
     | 'learnedTracks'
     | 'discoveryAdjustment'
     | 'novelty'
+    | 'protectQueueEntries'
   > = {},
 ): Track[] {
   const played = queue.slice(0, currentIndex + 1);
   const pending = queue.slice(currentIndex + 1);
+  const candidates = musicOptions.protectQueueEntries
+    ? pending.filter((track) => track.queueEntryRole === 'wave')
+    : pending;
   const playedIds = new Set(played.map((track) => String(track.id)));
-  const sequenced = sequenceWaveTracks(pending, mood, familiarArtists, pending.length, {
+  const sequenced = sequenceWaveTracks(candidates, mood, familiarArtists, candidates.length, {
     ...musicOptions,
     sequenceOffset: currentIndex + 1,
     artistFeedback,
@@ -217,5 +240,7 @@ export function resequenceWaveQueue(
       -WAVE_HISTORY_LIMIT,
     ),
   });
-  return [...played, ...sequenced];
+  return played.concat(
+    musicOptions.protectQueueEntries ? mergeWaveUpcoming(pending, sequenced) : sequenced,
+  );
 }

@@ -32,6 +32,7 @@ import type {
   LikedTrack,
   LyricsLine,
   Playlist,
+  PlaylistChanges,
   PlaylistTrack,
   SavedAlbum,
   SearchHistoryItem,
@@ -76,7 +77,18 @@ export class DatabaseManager {
     () => this.save(true),
   );
   public getTastePolicy() {
-    return this.tastePolicy.snapshot();
+    const policy = this.tastePolicy.snapshot();
+    const tracks = policy.exclusions.filter((rule) => rule.scope === 'track');
+    if (tracks.length) {
+      const recordings = new Set<string>();
+      this.recordings.withIds(
+        tracks.length,
+        (index) => tracks[index],
+        (_, id) => recordings.add(id),
+      );
+      policy.excludedRecordings = [...recordings];
+    }
+    return policy;
   }
   private tastePolicyListeners = new Set<
     (policy: import('../../../shared/types/tastePolicy.ts').TastePolicySnapshot) => void
@@ -97,6 +109,9 @@ export class DatabaseManager {
         listener({
           revision: policy.revision,
           exclusions: policy.exclusions.map((row) => ({ ...row })),
+          ...(policy.excludedRecordings
+            ? { excludedRecordings: [...policy.excludedRecordings] }
+            : {}),
         });
       } catch (error) {
         console.warn('[TastePolicy] Observer failed after committed change:', error);
@@ -108,7 +123,7 @@ export class DatabaseManager {
     const policy = this.tastePolicy.set(value);
     if (policy.revision !== previousRevision) this.publishLibraryTasteChange();
     this.publishTastePolicy(previousRevision);
-    return policy;
+    return this.getTastePolicy();
   }
   public getTasteLikedTracks(likes = this.getLikedTracks()) {
     const policy = this.getTastePolicy();
@@ -364,8 +379,7 @@ export class DatabaseManager {
     };
   }
 
-  private isSavingAsync = false;
-  private pendingSaveAfterCurrent = false;
+  private activeSave: { revision: number; promise: Promise<void> } | null = null;
   private persistenceGeneration = 0;
   private persistedRevision = -1;
 
@@ -402,13 +416,25 @@ export class DatabaseManager {
 
   private async persistAsync(): Promise<void> {
     if (!this.db || this.dbFilePath === ':memory:') return;
-    if (this.persistedRevision === this.changeRevision) return;
-    if (this.isSavingAsync) {
-      this.pendingSaveAfterCurrent = true;
-      return;
+    const target = this.changeRevision;
+    while (this.persistedRevision < target) {
+      if (!this.activeSave) {
+        const revision = this.changeRevision;
+        const promise = this.writeSnapshot(revision).finally(() => {
+          this.activeSave = null;
+        });
+        this.activeSave = { revision, promise };
+      }
+      const { revision, promise } = this.activeSave;
+      try {
+        await promise;
+      } catch (error) {
+        if (revision >= target && this.persistedRevision < target) throw error;
+      }
     }
-    this.isSavingAsync = true;
-    const revision = this.changeRevision;
+  }
+
+  private async writeSnapshot(revision: number): Promise<void> {
     const generation = ++this.persistenceGeneration;
     const tempPath = this.dbFilePath + '.tmp.' + process.pid + '.' + Date.now() + '.' + generation;
     const backupTempPath = tempPath + '.backup';
@@ -440,11 +466,6 @@ export class DatabaseManager {
           /* Already renamed, or not created. */
         }
       }
-      this.isSavingAsync = false;
-      if (this.pendingSaveAfterCurrent) {
-        this.pendingSaveAfterCurrent = false;
-        void this.persistAsync().catch(() => {});
-      }
     }
   }
 
@@ -455,7 +476,6 @@ export class DatabaseManager {
     this.saveDebounceTimer = null;
     if (this.persistedRevision === this.changeRevision) return;
     const generation = ++this.persistenceGeneration;
-    this.pendingSaveAfterCurrent = false;
     const tempPath = this.dbFilePath + '.tmp.' + process.pid + '.' + Date.now() + '.' + generation;
     const backupTempPath = tempPath + '.backup';
     try {
@@ -794,17 +814,18 @@ export class DatabaseManager {
 
   // ================= PLAYLISTS =================
 
-  public getPlaylists(): Playlist[] {
+  public getPlaylists(playlistId?: string): Playlist[] {
     if (!this.db) return [];
     const query = `
       SELECT p.id, p.name, p.description, p.cover_url, p.created_at,
              COUNT(pt.track_deezer_id) as track_count
       FROM playlists p
       LEFT JOIN playlist_tracks pt ON p.id = pt.playlist_id
+      ${playlistId === undefined ? '' : 'WHERE p.id = ?'}
       GROUP BY p.id, p.name, p.description, p.cover_url, p.created_at
       ORDER BY p.created_at DESC
     `;
-    const stmt = this.db.prepare(query);
+    const stmt = this.db.prepare(query, playlistId === undefined ? [] : [playlistId]);
     const results: Playlist[] = [];
     try {
       while (stmt.step()) {
@@ -843,6 +864,22 @@ export class DatabaseManager {
       updated_at: createdAt,
       track_count: 0,
     };
+  }
+
+  public updatePlaylist(playlistId: string, changes: PlaylistChanges): Playlist | null {
+    if (!this.db) return null;
+    const name = changes.name?.trim();
+    if (name !== undefined && !fixMojibake(decodeHtmlEntities(name)).trim()) return null;
+    this.db.run(
+      `UPDATE playlists
+       SET name = COALESCE(?, name), description = COALESCE(?, description),
+           cover_url = COALESCE(?, cover_url)
+       WHERE id = ?`,
+      [name ?? null, changes.description?.trim() ?? null, changes.cover_url ?? null, playlistId],
+    );
+    if (!this.db.getRowsModified()) return null;
+    this.save();
+    return this.getPlaylists(playlistId)[0] ?? null;
   }
 
   public setPlaylistCover(playlistId: string, coverUrl: string): boolean {
@@ -912,6 +949,31 @@ export class DatabaseManager {
       stmt.free();
     }
     return this.withRecordingIds(results, (row) => row.track_deezer_id);
+  }
+
+  public getPlaylistRecommendationTracks(): Pick<
+    PlaylistTrack,
+    'track_deezer_id' | 'title' | 'artist' | 'duration'
+  >[] {
+    const stmt = this.db?.prepare(
+      'SELECT DISTINCT track_deezer_id, title, artist, duration FROM playlist_tracks',
+    );
+    if (!stmt) return [];
+    const tracks = [];
+    try {
+      while (stmt.step()) {
+        const row = stmt.getAsObject();
+        tracks.push({
+          track_deezer_id: String(row.track_deezer_id),
+          title: fixMojibake(decodeHtmlEntities(String(row.title ?? ''))),
+          artist: fixMojibake(decodeHtmlEntities(String(row.artist ?? ''))),
+          duration: Number(row.duration) || 0,
+        });
+      }
+    } finally {
+      stmt.free();
+    }
+    return this.withRecordingIds(tracks, (track) => track.track_deezer_id);
   }
 
   public addTrackToPlaylist(

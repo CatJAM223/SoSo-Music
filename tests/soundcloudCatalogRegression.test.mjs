@@ -116,7 +116,12 @@ test('Small artwork requests use small provider images and retain the same fallb
   };
   assert.ok(trackArtworkCandidates(track)[0].endsWith('-t500x500.jpg'));
   const candidates = trackArtworkCandidates(track, 'thumbnail');
-  assert.ok(candidates[0].endsWith('-large.jpg'));
+  assert.deepEqual(candidates.slice(0, 3), [
+    'https://i1.sndcdn.com/artworks-fixture-large.jpg',
+    'https://i1.sndcdn.com/artworks-fixture-t500x500.jpg',
+    'https://i1.sndcdn.com/avatars-fixture-large.jpg',
+  ]);
+  assert.deepEqual(trackArtworkCandidates(track).slice(0, 2), candidates.slice(0, 2).reverse());
   const image = {
     src: candidates[0],
     getAttribute() {
@@ -125,4 +130,24 @@ test('Small artwork requests use small provider images and retain the same fallb
   };
   advanceTrackArtwork(image, track, 'thumbnail');
   assert.equal(image.src, candidates[1]);
+});
+
+test('SoundCloud keeps the exact provider artwork URL after preferring an HD rendition', () => {
+  const original = 'https://i1.sndcdn.com/artworks-exact-t300x300.jpg?ref=file-large.jpg';
+  const track = transformSCTrack({
+    id: 123,
+    title: 'Song',
+    artwork_url: original,
+    duration: 180000,
+  });
+  assert.equal(track.album.cover_small, original);
+  assert.deepEqual(trackArtworkCandidates(track), [
+    'https://i1.sndcdn.com/artworks-exact-t500x500.jpg?ref=file-large.jpg',
+    'https://i1.sndcdn.com/artworks-exact-large.jpg?ref=file-large.jpg',
+    original,
+  ]);
+  assert.deepEqual(
+    trackArtworkCandidates({ cover_url: 'https://i1.sndcdn.com/default_avatar-large.jpg' }),
+    [],
+  );
 });

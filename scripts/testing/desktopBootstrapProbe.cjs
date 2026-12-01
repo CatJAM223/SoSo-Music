@@ -230,6 +230,7 @@ app
       const log = fs.readFileSync(path.join(profile, 'logs/playback.log'), 'utf8');
       assert.ok(log.includes('Renderer process gone') && log.includes('Recovering main renderer'));
     }
+    main.webContents.send('ui:windowVisible', true);
     main.webContents.send('ui:animationsPaused', false);
     if (phase === 'initial') {
       await main.webContents.executeJavaScript(
@@ -330,6 +331,33 @@ app
     );
     main.webContents.send('ui:animationsPaused', false);
     await checkVideo(main, 'restored');
+    const setBackgroundPause = () =>
+      main.webContents.executeJavaScript(
+        'document.querySelector("[data-probe=background-pause]").click()',
+      );
+    await setBackgroundPause();
+    await until(
+      () =>
+        main.webContents.executeJavaScript(
+          "localStorage.getItem('soso_pause_background_on_blur') === 'false'",
+        ),
+      'background pause opt-out saved',
+    );
+    main.webContents.send('ui:animationsPaused', true);
+    await checkVideo(main, 'visible without focus');
+    main.webContents.send('ui:windowVisible', false);
+    await until(
+      () => main.webContents.executeJavaScript("!document.querySelector('video')"),
+      'wallpaper released while the window is hidden even with pause-on-blur disabled',
+    );
+    main.webContents.send('ui:windowVisible', true);
+    await checkVideo(main, 'visible again without focus');
+    await setBackgroundPause();
+    await until(
+      () => main.webContents.executeJavaScript("!document.querySelector('video')"),
+      'turning pause back on stopped the already unfocused wallpaper',
+    );
+    main.webContents.send('ui:animationsPaused', false);
     const foreign = new BrowserWindow({
       show: false,
       webPreferences: {

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prefetchQueueIndices } from '../src/shared/utils/playbackQueueOrder.ts';
+import { createQueueEntry } from '../src/shared/utils/queueEntry.ts';
+import { mergeWaveUpcoming } from '../src/shared/utils/waveQueue.ts';
 
 test('Production prefetch wraps only after reaching the end and excludes the current song', () => {
   assert.deepEqual(
@@ -19,6 +21,21 @@ test('Production prefetch wraps only after reaching the end and excludes the cur
     prefetchQueueIndices(0, -1, undefined, false, () => true),
     [],
   );
+});
+
+test('Changing Wave continuation preserves distinct manual occurrences of the same recording', () => {
+  const first = createQueueEntry({ id: 'one', queueEntryRole: 'manual' });
+  const automatic = createQueueEntry({ id: 'one', queueEntryRole: 'wave' });
+  const second = createQueueEntry({ id: 'one', queueEntryRole: 'manual' });
+  const legacy = createQueueEntry({ id: 'unknown' });
+  const newTrack = createQueueEntry({ id: 'two', queueEntryRole: 'wave' });
+  assert.deepEqual(mergeWaveUpcoming([first, automatic, second, legacy], [newTrack]), [
+    first,
+    newTrack,
+    second,
+    legacy,
+  ]);
+  assert.notEqual(first.queueEntryId, second.queueEntryId);
 });
 
 test('Prefetch follows prepared shuffle, skips disabled entries and stops after two candidates', () => {

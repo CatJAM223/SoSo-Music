@@ -27,6 +27,13 @@ const api: ElectronAPI = {
   captureDesktopShortcut: (enabled) => ipcRenderer.invoke('desktopControls:capture', enabled),
   togglePlayerOverlay: () => ipcRenderer.invoke('overlay:toggle'),
   setPlayerOverlayEnabled: (enabled) => ipcRenderer.invoke('overlay:setEnabled', enabled),
+  setPlayerOverlayOpacity: (opacity) => ipcRenderer.invoke('overlay:setOpacity', opacity),
+  getOverlayOpacity: () => ipcRenderer.invoke('overlay:getOpacity'),
+  onOverlayOpacityChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, opacity: number) => callback(opacity);
+    ipcRenderer.on('overlay:opacityChanged', handler);
+    return () => ipcRenderer.removeListener('overlay:opacityChanged', handler);
+  },
   getOverlayState: () => ipcRenderer.invoke('overlay:getState'),
   getOverlayLayout: () => ipcRenderer.invoke('overlay:getLayout'),
   saveOverlayLayout: (layout) => ipcRenderer.invoke('overlay:saveLayout', layout),
@@ -259,6 +266,8 @@ const api: ElectronAPI = {
     ipcRenderer.invoke('db:getTrackPlaylistIds', trackId),
   createPlaylist: (name: string, description?: string) =>
     ipcRenderer.invoke('db:createPlaylist', name, description),
+  updatePlaylist: (playlistId, changes) =>
+    ipcRenderer.invoke('db:updatePlaylist', playlistId, changes),
   setPlaylistCover: (playlistId: string, coverUrl: string) =>
     ipcRenderer.invoke('db:setPlaylistCover', playlistId, coverUrl),
   deletePlaylist: (playlistId: string) => ipcRenderer.invoke('db:deletePlaylist', playlistId),

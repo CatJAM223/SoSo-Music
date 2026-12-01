@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { initializeRustCompute } from '../../src/shared/compute/rustCore.ts';
+import { COMPUTE_ABI, initializeRustCompute } from '../../src/shared/compute/rustCore.ts';
 import { rankSearchTracks as rust } from '../../src/shared/utils/searchRanking.ts';
 import { rankSearchTracks as before } from '../../tests/fixtures/searchRankingBeforeRust.mjs';
 import { searchTracks } from '../../tests/helpers/searchRankingCases.mjs';
@@ -66,7 +66,7 @@ for (const [count, query, distinct] of [
 }
 const report = {
   node: process.version,
-  abi: 9,
+  abi: COMPUTE_ABI,
   method:
     '31 alternating paired warm samples with five calls per sample. Frozen TypeScript baseline vs current Rust ranking, including serialization and copies. Synthetic inputs exclude provider latency and WASM startup.',
   rows,

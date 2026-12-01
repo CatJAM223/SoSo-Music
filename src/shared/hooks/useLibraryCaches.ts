@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { platformBridge } from '../bridge/platformBridge';
-import { offlineCacheService, subscribeOfflineCacheChanges } from '../services/offlineCacheService';
+import {
+  offlineCacheService,
+  offlineTrackKey,
+  subscribeOfflineCacheChanges,
+} from '../services/offlineCacheService';
 
 interface LibraryCachesState {
   likedTrackIds: Set<string>;
@@ -90,9 +94,7 @@ const followed = membershipCache('followedArtistIds', async () => {
 const cached = membershipCache('cachedTrackIds', async () => {
   const ids = new Set<string>();
   for (const item of (await offlineCacheService.getAllCachedTracks()) || []) {
-    const raw = String(item.trackId),
-      clean = raw.replace(/^(dz_|sc_|yt_|ym_|ya_)/i, '');
-    [raw, clean, 'dz_' + clean, 'sc_' + clean, 'yt_' + clean].forEach((id) => ids.add(id));
+    ids.add(offlineTrackKey(item.trackId, item.source));
   }
   return ids;
 });

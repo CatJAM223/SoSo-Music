@@ -25,13 +25,23 @@ function harness() {
   const db = {
     transaction() {
       return {
-        objectStore() {
+        objectStore(name) {
           return {
-            get(key) {
-              gets++;
+            getAllKeys() {
               const request = {};
               queueMicrotask(() => {
-                request.result = records.get(key);
+                request.result = [];
+                request.onsuccess?.();
+              });
+              return request;
+            },
+            get(key) {
+              if (name === 'cached_tracks') gets++;
+              const request = {};
+              queueMicrotask(() => {
+                const id = key.replace(/^sc_/, '');
+                request.result =
+                  name === 'cached_track_index' ? { audioKeys: [id] } : records.get(key);
                 request.onsuccess?.();
               });
               return request;

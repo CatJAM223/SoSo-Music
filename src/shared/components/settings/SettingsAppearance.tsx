@@ -44,6 +44,8 @@ export function SettingsAppearance({
     setWeatherMode,
     accentColor,
     setAccentColor,
+    pauseBackgroundOnBlur,
+    setPauseBackgroundOnBlur,
     cursorGlow,
     toggleCursorGlow,
     wallpaperPath,
@@ -213,52 +215,71 @@ export function SettingsAppearance({
         </section>
       )}
 
-      {showMode && (
-        <section className="settings-section">
-          <h4>{t('Отображение')}</h4>
-          <div className="settings-row">
-            <div className="settings-row-copy">
-              <strong>{t('Режим')}</strong>
-            </div>
-            <div className="settings-segmented" role="group" aria-label={t('Режим оформления')}>
-              <button
-                type="button"
-                className={themeMode === 'light' ? 'selected' : ''}
-                onClick={() => setThemeMode('light')}
-              >
-                {t('Светлый')}
-              </button>
-              <button
-                type="button"
-                className={themeMode === 'dark' ? 'selected' : ''}
-                onClick={() => setThemeMode('dark')}
-              >
-                {t('Тёмный')}
-              </button>
-            </div>
-          </div>
-          <div className="settings-row">
-            <div className="settings-row-copy">
-              <strong>{t('Цветовой акцент')}</strong>
-            </div>
-            <div className="settings-color-options" role="group" aria-label={t('Цветовой акцент')}>
-              {ACCENT_COLOR_OPTIONS.map((option) => (
+      <section className="settings-section">
+        <h4>{t('Отображение')}</h4>
+        {showMode && (
+          <>
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <strong>{t('Режим')}</strong>
+              </div>
+              <div className="settings-segmented" role="group" aria-label={t('Режим оформления')}>
                 <button
-                  key={option.id}
                   type="button"
-                  className={accentColor === option.id ? 'selected' : ''}
-                  style={{ backgroundColor: option.color }}
-                  onClick={() => setAccentColor(option.id)}
-                  aria-label={t(option.name)}
-                  aria-pressed={accentColor === option.id}
+                  className={themeMode === 'light' ? 'selected' : ''}
+                  onClick={() => setThemeMode('light')}
                 >
-                  {accentColor === option.id && <Check size={14} />}
+                  {t('Светлый')}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className={themeMode === 'dark' ? 'selected' : ''}
+                  onClick={() => setThemeMode('dark')}
+                >
+                  {t('Тёмный')}
+                </button>
+              </div>
             </div>
-          </div>
-        </section>
-      )}
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <strong>{t('Цветовой акцент')}</strong>
+              </div>
+              <div
+                className="settings-color-options"
+                role="group"
+                aria-label={t('Цветовой акцент')}
+              >
+                {ACCENT_COLOR_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={accentColor === option.id ? 'selected' : ''}
+                    style={{ backgroundColor: option.color }}
+                    onClick={() => setAccentColor(option.id)}
+                    aria-label={t(option.name)}
+                    aria-pressed={accentColor === option.id}
+                  >
+                    {accentColor === option.id && <Check size={14} />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+        <label className="settings-row">
+          <span className="settings-row-copy">
+            <strong>{t('Приостанавливать фон в неактивном окне')}</strong>
+          </span>
+          <input
+            type="checkbox"
+            {...{ switch: '' }}
+            role="switch"
+            className="settings-switch"
+            checked={pauseBackgroundOnBlur}
+            onChange={(event) => setPauseBackgroundOnBlur(event.currentTarget.checked)}
+          />
+        </label>
+      </section>
 
       {themePreset === 'weather' && (
         <section className="settings-section">

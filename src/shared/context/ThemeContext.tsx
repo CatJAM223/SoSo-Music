@@ -34,6 +34,8 @@ interface ThemeContextType {
   themeMode: ThemeMode;
   weatherMode: WeatherMode;
   accentColor: AccentColor;
+  pauseBackgroundOnBlur: boolean;
+  setPauseBackgroundOnBlur: (enabled: boolean) => void;
   cursorGlow: boolean;
   wallpaperPath: string | null;
   wallpaperDim: number;
@@ -135,6 +137,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return false;
   });
 
+  const [pauseBackgroundOnBlur, setPauseBackgroundOnBlur] = useState(() => {
+    try {
+      return localStorage.getItem('soso_pause_background_on_blur') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('soso_pause_background_on_blur', String(pauseBackgroundOnBlur));
+    } catch {}
+  }, [pauseBackgroundOnBlur]);
+
   const [wallpaperPath, setWallpaperPathState] = useState<string | null>(() => {
     try {
       const saved = localStorage.getItem('soso_wallpaper_path');
@@ -201,8 +216,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         root.style.setProperty('--theme-accent', '#38bdf8');
         root.style.setProperty('--theme-accent-rgb', '56, 189, 248');
       } else {
-        root.style.setProperty('--theme-accent', '#10b981');
-        root.style.setProperty('--theme-accent-rgb', '16, 185, 129');
+        root.style.setProperty('--theme-accent', '#158460');
+        root.style.setProperty('--theme-accent-rgb', '21, 132, 96');
       }
     } else if (themePreset === 'nighttrain') {
       root.style.setProperty('--theme-accent', '#7dd3fc');
@@ -361,6 +376,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         themeMode,
         weatherMode,
         accentColor,
+        pauseBackgroundOnBlur,
+        setPauseBackgroundOnBlur,
         cursorGlow,
         wallpaperPath,
         wallpaperDim,

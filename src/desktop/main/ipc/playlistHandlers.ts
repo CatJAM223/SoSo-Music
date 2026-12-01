@@ -1,6 +1,14 @@
 import type { IpcMain } from 'electron';
 import type { DatabaseManager } from '../db/index.ts';
 
+function isPlaylistCover(coverUrl: unknown): coverUrl is string {
+  return (
+    typeof coverUrl === 'string' &&
+    (coverUrl === '' ||
+      (coverUrl.length <= 750000 && /^data:image\/(?:jpeg|png|webp);base64,/.test(coverUrl)))
+  );
+}
+
 export function registerPlaylistHandlers(
   ipcMain: IpcMain,
   dbManager: DatabaseManager,
@@ -27,15 +35,22 @@ export function registerPlaylistHandlers(
     );
   });
 
-  ipcMain.handle('db:setPlaylistCover', (_event: any, playlistId: string, coverUrl: string) => {
+  ipcMain.handle('db:updatePlaylist', (_event, playlistId: unknown, changes: unknown) => {
+    if (typeof playlistId !== 'string' || !playlistId || !changes || typeof changes !== 'object')
+      return null;
+    const { name, description, cover_url } = changes as Record<string, unknown>;
     if (
-      typeof playlistId !== 'string' ||
-      !playlistId ||
-      typeof coverUrl !== 'string' ||
-      (coverUrl &&
-        (!/^data:image\/(?:jpeg|png|webp);base64,/.test(coverUrl) || coverUrl.length > 750000))
+      (name !== undefined && (typeof name !== 'string' || !name.trim())) ||
+      (description !== undefined && typeof description !== 'string') ||
+      (cover_url !== undefined && !isPlaylistCover(cover_url)) ||
+      (name === undefined && description === undefined && cover_url === undefined)
     )
-      return false;
+      return null;
+    return dbManager.updatePlaylist(playlistId, { name, description, cover_url });
+  });
+
+  ipcMain.handle('db:setPlaylistCover', (_event, playlistId: unknown, coverUrl: unknown) => {
+    if (typeof playlistId !== 'string' || !playlistId || !isPlaylistCover(coverUrl)) return false;
     return dbManager.setPlaylistCover(playlistId, coverUrl);
   });
 

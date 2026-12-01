@@ -1,4 +1,10 @@
-import { WAVE_HISTORY_LIMIT } from '../../../shared/utils/waveHistoryLimits.ts';
+import {
+  WAVE_ARTIST_FEEDBACK_KEY_LIMIT,
+  WAVE_ARTIST_FEEDBACK_LIMIT,
+  WAVE_ARTIST_KEY_LIMIT,
+  WAVE_HIDDEN_ARTIST_LIMIT,
+  WAVE_HISTORY_LIMIT,
+} from '../../../shared/utils/waveHistoryLimits.ts';
 import {
   WAVE_METHODS,
   readWaveMethodScores,
@@ -11,6 +17,22 @@ export function validateWaveContext(value: unknown): void {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new TypeError('Invalid wave context');
   const context = value as Record<string, unknown>;
+  const mixSeed = context.mixSeedId;
+  if (
+    mixSeed !== undefined &&
+    (typeof mixSeed !== 'string' || !mixSeed.length || mixSeed.length > 128)
+  )
+    throw new TypeError('Invalid wave mix seed');
+  const hidden = context.hiddenArtistKeys;
+  if (
+    hidden !== undefined &&
+    (!Array.isArray(hidden) ||
+      hidden.length > WAVE_HIDDEN_ARTIST_LIMIT ||
+      hidden.some(
+        (key) => typeof key !== 'string' || !key.length || key.length > WAVE_ARTIST_KEY_LIMIT,
+      ))
+  )
+    throw new TypeError('Invalid hidden wave artists');
   if (context.novelty !== undefined && !readWaveNovelty(context.novelty))
     throw new TypeError('Invalid wave novelty');
   if (context.methodScores !== undefined) {
@@ -42,8 +64,8 @@ export function validateWaveContext(value: unknown): void {
     for (const key in feedback) {
       if (!Object.prototype.hasOwnProperty.call(feedback, key)) continue;
       if (
-        ++count > 100 ||
-        key.length > 500 ||
+        ++count > WAVE_ARTIST_FEEDBACK_LIMIT ||
+        key.length > WAVE_ARTIST_FEEDBACK_KEY_LIMIT ||
         !Number.isFinite((feedback as Record<string, unknown>)[key])
       )
         throw new TypeError('Invalid wave feedback');

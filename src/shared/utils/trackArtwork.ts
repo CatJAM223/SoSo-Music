@@ -1,11 +1,23 @@
 import { DEFAULT_COVER_SVG_DATA_URI } from './placeholder.ts';
 
 const MAX_ARTWORK_CANDIDATES = 10;
+const SOUNDCLOUD_ARTWORK = /^https?:\/\/(?:[a-z\d-]+\.)*sndcdn\.com(?::\d+)?\//i;
+const SOUNDCLOUD_SIZE = /-(?:t\d+x\d+|large|crop|small|badge)\.(?=[a-z\d]+$)/i;
+
+export function resizeSoundCloudArtwork(url: string, size: 'large' | 't500x500'): string {
+  if (!SOUNDCLOUD_ARTWORK.test(url)) return url;
+  const end = url.search(/[?#]|$/);
+  return url.slice(0, end).replace(SOUNDCLOUD_SIZE, `-${size}.`) + url.slice(end);
+}
 
 function artworkUrl(value: unknown): string {
   if (typeof value !== 'string') return '';
   const url = value.trim().replace(/^\/\//, 'https://');
   if (/unsplash\.com/i.test(url)) return '';
+  if (SOUNDCLOUD_ARTWORK.test(url)) {
+    if (/\/default_avatar(?:[-.]|$)/i.test(url)) return '';
+    return url.replace(/^http:/i, 'https:');
+  }
   return /^(?:https?:\/\/|data:image\/|blob:|media:\/\/|file:\/\/|\/(?!\/))/.test(url) ? url : '';
 }
 
@@ -29,12 +41,7 @@ export function trackArtworkCandidates(
   ]
     .map(artworkUrl)
     .filter(Boolean);
-  const urls: string[] = [];
-  for (const url of recording) {
-    if (url.includes('sndcdn.com') && url.includes('-large.'))
-      urls.push(url.replace('-large.', '-t500x500.'));
-    urls.push(url);
-  }
+  const urls = [...recording];
   const video = String(track.id || track.deezer_id || track.track_deezer_id || '').match(
     /^yt_([\w-]{11})$/,
   )?.[1];
@@ -48,23 +55,20 @@ export function trackArtworkCandidates(
       .map(artworkUrl)
       .filter(Boolean),
   );
-  const sized =
-    size === 'thumbnail'
-      ? urls.map((url) => {
-          try {
-            const host = new URL(url).hostname;
-            if (host.endsWith('.sndcdn.com'))
-              return url.replace(/-(?:t\d+x\d+|large|crop|small|badge)\./, '-large.');
-            if (host.endsWith('.googleusercontent.com'))
-              return url.replace(/=w\d+-h\d+[^?&]*/, '=w120-h120-l90-rj');
-            if (host === 'i.ytimg.com')
-              return url.replace(/\/(?:hqdefault|mqdefault|maxresdefault)\.jpg/, '/default.jpg');
-          } catch {
-            /* Local artwork and placeholders keep their original URL. */
-          }
-          return url;
-        })
-      : urls;
+  const sized = [...new Set(urls)].flatMap((url) => {
+    if (SOUNDCLOUD_ARTWORK.test(url)) {
+      const standard = resizeSoundCloudArtwork(url, 'large');
+      const large = resizeSoundCloudArtwork(url, 't500x500');
+      return size === 'thumbnail' ? [standard, url, large] : [large, url, standard];
+    }
+    if (size === 'thumbnail') {
+      if (/^https?:\/\/[^/]+\.googleusercontent\.com\//i.test(url))
+        return [url.replace(/=w\d+-h\d+[^?&]*/, '=w120-h120-l90-rj')];
+      if (/^https?:\/\/i\.ytimg\.com\//i.test(url))
+        return [url.replace(/\/(?:hqdefault|mqdefault|maxresdefault)\.jpg/, '/default.jpg')];
+    }
+    return [url];
+  });
   return [...new Set(sized)].slice(0, MAX_ARTWORK_CANDIDATES);
 }
 

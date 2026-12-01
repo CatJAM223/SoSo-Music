@@ -85,6 +85,9 @@ function cleanTrack(value: unknown, artworkCache: ArtworkCache): Track | null {
     queueOrigin: normalizePlaybackOrigin(item.queueOrigin),
     ...(recommendation ? { waveRecommendation: recommendation } : {}),
     ...(queueEntryId ? { queueEntryId } : {}),
+    ...(item.queueEntryRole === 'wave' || item.queueEntryRole === 'manual'
+      ? { queueEntryRole: item.queueEntryRole }
+      : {}),
     title,
     source,
     duration:

@@ -6,6 +6,7 @@ import { initializeLibrarySchema } from '../src/desktop/main/db/schema.ts';
 import { LibraryTasteStore } from '../src/desktop/main/services/libraryTasteStore.ts';
 import { tasteHistoryScoreSql } from '../src/desktop/main/services/tastePolicyStore.ts';
 import {
+  createTasteTrackExclusionMatcher,
   isTasteEligible,
   tasteTrackId,
   withPlaybackOrigin,
@@ -106,6 +107,17 @@ test('playlist exclusion happens before metadata dedup and does not globally exc
   );
   change(m, 'playlist', 'ignored', false);
   assert.equal(store.tracks().length, 3);
+});
+test('An excluded recording stays out of recommendations under its verified provider aliases', (t) => {
+  const m = fixture(t);
+  const original = { ...song('yt_testtrack01', 'Slipknot'), title: 'Custer' };
+  const alias = { ...original, id: 'sc_123', source: 'soundcloud' };
+  assert.equal(m.recordings.link(original, alias), true);
+  const excluded = createTasteTrackExclusionMatcher(change(m, 'track', alias.id));
+  assert.equal(excluded({ id: 123 }), true);
+  assert.equal(excluded(m.recordings.identify([original])[0]), true);
+  assert.equal(excluded(song('yt_unrelated')), false);
+  assert.equal(createTasteTrackExclusionMatcher(change(m, 'track', alias.id, false))(alias), false);
 });
 test('ignored rows cannot consume per-artist ROW_NUMBER slots or global SQL limits', (t) => {
   const m = fixture(t);

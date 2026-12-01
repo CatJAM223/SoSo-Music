@@ -2,7 +2,7 @@
   "name": "soso-music",
   "productName": "SoSo Music",
   "desktopName": "com.sosomusic.app.desktop",
-  "version": "4.2.6",
+  "version": "4.3.1",
   "description": "Desktop Music Player with SoundCloud, YouTube Music and SQLite",
   "main": "dist-electron/main.js",
   "scripts": {

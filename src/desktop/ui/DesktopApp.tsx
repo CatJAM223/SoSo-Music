@@ -335,13 +335,7 @@ export const DesktopApp: React.FC = () => {
   };
 
   return (
-    <div
-      className={`flex flex-col h-screen w-screen ${
-        ['wallpaper', 'blackhole', 'nighttrain', 'cassette'].includes(themePreset)
-          ? 'bg-transparent'
-          : 'bg-[#f8fafc] dark:bg-[#121212]'
-      } text-slate-900 dark:text-slate-100 select-none overflow-hidden font-sans`}
-    >
+    <div className="flex flex-col h-screen w-screen text-slate-900 dark:text-slate-100 select-none overflow-hidden font-sans">
       {/* Interactive Cursor Spotlight Glow */}
       <ErrorBoundary mode="silent" name="CursorGlow">
         <CursorGlow />
@@ -370,7 +364,7 @@ export const DesktopApp: React.FC = () => {
           refreshPlaylistsTrigger={refreshPlaylistsTrigger}
         />
 
-        <div className="flex-1 flex flex-col min-w-0 bg-[#ffffff] dark:bg-[#18181b] overflow-hidden">
+        <div className="theme-workspace flex-1 flex flex-col min-w-0 overflow-hidden">
           {/* Frameless Desktop Window Title Bar (Header of main workspace) */}
           <TitleBar
             canGoBack={historyIndex > 0}
@@ -490,10 +484,12 @@ export const DesktopApp: React.FC = () => {
                       onNavigateToArtist={handleNavigateToArtist}
                       onNavigateToAlbum={handleNavigateToAlbum}
                       onNavigateToSearch={(q) => handleNavigate('search', q || '')}
-                      onPlaylistDeleted={() => {
-                        setRefreshPlaylistsTrigger((prev) => prev + 1);
-                        handleNavigate('discover');
-                      }}
+                      onPlaylistUpdated={(playlist) =>
+                        dispatchNavigation({ type: 'playlist-updated', playlist })
+                      }
+                      onPlaylistDeleted={(playlistId) =>
+                        dispatchNavigation({ type: 'playlist-deleted', playlistId })
+                      }
                     />
                   )}
                 </Suspense>

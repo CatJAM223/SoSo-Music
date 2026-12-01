@@ -62,7 +62,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   return (
     <header
-      className="h-11 w-full flex items-center justify-between px-6 md:px-8 select-none z-30 transition-colors duration-200 border-b border-slate-200/70 dark:border-white/[0.05] bg-transparent shrink-0"
+      className="theme-title-bar h-11 w-full flex items-center justify-between px-6 md:px-8 select-none z-30 transition-colors duration-200 border-b shrink-0"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Left Navigation Arrows (Aligned with main content left margin) */}
@@ -91,7 +91,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       {/* Center: Current Page Label */}
       <div className="flex-1 h-full flex items-center justify-center pointer-events-none select-none">
         {(currentPageLabel || (currentView && PAGE_LABELS[currentView])) && (
-          <span className="text-[12px] font-semibold text-slate-500 dark:text-zinc-400 tracking-tight">
+          <span className="theme-page-label text-[12px] font-semibold tracking-tight">
             {currentPageLabel || t(PAGE_LABELS[currentView!])}
           </span>
         )}

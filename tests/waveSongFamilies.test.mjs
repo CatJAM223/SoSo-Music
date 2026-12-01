@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { sequenceWaveTracks, resequenceWaveQueue } from '../src/shared/utils/waveQueue.ts';
 import { getWaveArtistKeys } from '../src/shared/utils/waveIdentity.ts';
 import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
+import { WaveCandidatePool } from '../src/desktop/main/services/waveCandidatePool.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 
@@ -79,6 +80,33 @@ test('Unrelated homonyms and partial or different long titles remain separate co
     track('chapter2', 'After The Storm Chapter2', 'H'),
   ];
   assert.deepEqual(ids(sequenceWaveTracks(distinct, 'default', [])), ids(distinct));
+});
+
+test('An extra title word identifies a separate song in history and sequence, even without a duration', () => {
+  const lantern = track('lantern', 'Paper Lantern', 'Aster', 118);
+  const parade = track('yt_parade', 'Paper Lantern Parade', 'Aster', 286, 'youtube');
+  const unknown = { ...parade, duration: 0 };
+  for (const pair of [
+    [lantern, parade],
+    [parade, lantern],
+    [lantern, unknown],
+    [unknown, lantern],
+  ]) {
+    const [heard, candidate] = pair;
+    const pool = (history) =>
+      new WaveCandidatePool({
+        mood: 'default',
+        excluded: [],
+        disliked: [],
+        familiarArtists: ['Aster'],
+        heard: history,
+      });
+    assert.equal(pool([]).add(candidate), true);
+    assert.equal(pool([heard]).add(candidate), true);
+    assert.deepEqual(ids(sequenceWaveTracks(pair, 'default', ['Aster'])), ids(pair));
+  }
+  const live = track('yt_live', 'Paper Lantern (Live at Home)', 'Aster', 190, 'youtube');
+  assert.deepEqual(ids(sequenceWaveTracks([live, lantern], 'default', ['Aster'])), ['lantern']);
 });
 
 test('Energy excludes explicitly slowed and acoustic versions without banning their ordinary songs', () => {

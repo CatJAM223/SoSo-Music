@@ -16,6 +16,8 @@ import {
   orderDailyRepeats,
 } from '../src/shared/utils/dailyRecommendations.ts';
 import { waveMemoryTrack } from '../src/shared/services/waveMemory.ts';
+import { createTasteTrackExclusionMatcher } from '../src/shared/utils/tastePolicy.ts';
+import { recordingKey } from '../src/shared/types/musicDomain.ts';
 import { normalizeWaveSeed } from '../src/shared/utils/waveRecommendations.ts';
 import { hookRuntime } from './helpers/hookRuntime.mjs';
 const song = (id, artist = 'Rejected Artist', title = 'First constellation') => ({
@@ -110,6 +112,24 @@ test('two disliked songs reduce artist priority without banning other songs or c
   );
 });
 
+test('daily selection keeps one canonical recording across providers despite unrelated metadata', () => {
+  const first = {
+    ...song('sc_123', 'First Artist', 'First title'),
+    recordingId: 'rec:soundcloud:123',
+  };
+  const alias = {
+    ...song('yt_456', 'Second Artist', 'Other title'),
+    recordingId: first.recordingId,
+  };
+  const other = song('yt_789', 'Third Artist', 'Different recording');
+  assert.deepEqual(createDailyDislikePolicy([]).select([first, alias, other], []), [first, other]);
+  const disliked = [first, { ...alias, artist: first.artist }].map((track) => ({
+    ...track,
+    artist: track.artist.name,
+  }));
+  assert.equal(createDailyDislikePolicy(disliked).artistFeedback['first artist'], -0.75);
+});
+
 test('copies, edits and ID aliases of one rejected song do not count as two artist rejections', () => {
   for (const rows of [
     [dislike('a'), dislike('dz_a', 'Second horizon')],
@@ -196,7 +216,13 @@ function dailyHandler(db, fetch) {
   assert.ok(handlerSource);
   vm.runInNewContext(stripTypeScriptTypes(handlerSource), {
     ipcMain: { handle: (_, fn) => (handler = fn) },
-    dbManager: db,
+    dbManager: {
+      getTastePolicy: () => ({ revision: 0, exclusions: [] }),
+      getPlaylistRecommendationTracks: () => [],
+      ...db,
+    },
+    createTasteTrackExclusionMatcher,
+    recordingKey,
     WaveEngine: { getWaveBatch: fetch },
     normalizeWaveSeed,
     selectDailyRecommendations,
@@ -280,6 +306,55 @@ test('daily IPC refills filtered batches and rejects yesterday reuploads across 
   assert.equal(calls, 2);
   assert.equal(result.length, 5);
   assert.ok(!result.some((t) => t.id === 'other-upload'));
+});
+
+test('daily IPC drops playlist tracks from cached and freshly generated recommendations', async () => {
+  const known = { ...song('yt_owned', 'Slipknot', 'Custer'), recordingId: 'rec:youtube:owned' };
+  const knownAlias = { ...known, id: 'sc_554', title: 'Different upload title' };
+  const fresh = song('fresh', 'New artist', 'New song');
+  const db = {
+    getDislikedWaveTracks: () => [],
+    getDislikedTrackIds: () => [],
+    getLikedTracks: () => [song('liked')],
+    getTasteLikedTracks: () => [song('liked')],
+    getWaveTasteTracks: () => [],
+    getFollowedArtists: () => [],
+    getScrobbledTopArtists: () => [],
+    getListeningHistory: () => [],
+    getPlaylistRecommendationTracks: () => [known],
+  };
+  const handler = dailyHandler(db, async (_mood, _seeds, exclusions) => {
+    assert.ok(exclusions.includes(known.id));
+    return [known, knownAlias, fresh];
+  });
+  assert.deepEqual(
+    Array.from(await handler(null, [], [], { retainedTracks: [known] }), (track) => track.id),
+    [fresh.id],
+  );
+});
+
+test('daily cache revalidates saved tracks on launch and when playlist membership changes', async () => {
+  const saved = storage();
+  let revision = 0;
+  const start = () =>
+    createDailyRecommendationLoader(
+      saved,
+      async (_ids, _previous, options) => {
+        validations.push(options.retainedTracks.map((track) => track.id));
+        return revision === 0 ? [song('existing')] : [song('replacement')];
+      },
+      () => new Date(2026, 10, 30),
+      () => 0,
+      () => revision,
+    );
+  const validations = [];
+  await start()();
+  const load = start();
+  await load();
+  await load();
+  revision++;
+  assert.equal((await load()).tracks[0].id, 'replacement');
+  assert.deepEqual(validations, [[], ['existing'], ['existing']]);
 });
 
 test('partial daily snapshots retry after five minutes and carry previous song metadata', async () => {

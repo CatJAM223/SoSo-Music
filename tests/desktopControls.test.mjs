@@ -95,6 +95,8 @@ test('IPC enforces separate permissions for player settings and overlay interact
     overlayContents = { mainFrame: {} };
   let calls = 0;
   let editing = false;
+  let opacity = 100;
+  const updates = [];
   const main = { isDestroyed: () => false, webContents: contents },
     event = { sender: contents, senderFrame: contents.mainFrame },
     overlayEvent = { sender: overlayContents, senderFrame: overlayContents.mainFrame };
@@ -104,7 +106,7 @@ test('IPC enforces separate permissions for player settings and overlay interact
     {
       status: () => {
         calls++;
-        return {};
+        return { overlayOpacity: opacity };
       },
       update: () => {
         calls++;
@@ -114,6 +116,7 @@ test('IPC enforces separate permissions for player settings and overlay interact
         if (typeof value !== 'boolean') throw Error('INVALID_OVERLAY_ENABLED');
         return { overlayEnabled: value };
       },
+      setOverlayOpacity: (value) => (opacity = value),
       getLayout: () => ({}),
       saveLayout: () => {
         calls++;
@@ -123,6 +126,7 @@ test('IPC enforces separate permissions for player settings and overlay interact
       owns: (e) => e.sender === overlayContents && e.senderFrame === overlayContents.mainFrame,
       toggle: () => true,
       setEnabled: () => {},
+      sendOpacity: (value) => updates.push(value),
       edit: () => (editing = true),
       isEditing: () => editing,
       getLanguage: () => 'en',
@@ -156,6 +160,26 @@ test('IPC enforces separate permissions for player settings and overlay interact
   assert.equal(handlers.get('overlay:toggle')(overlayEvent), true);
   handlers.get('desktopControls:get')(event);
   assert.equal(calls, 2);
+  assert.throws(() => handlers.get('overlay:setOpacity')(overlayEvent, 20));
+  assert.throws(() => handlers.get('overlay:getOpacity')(event));
+  assert.equal(handlers.get('overlay:setOpacity')(event, 55), 55);
+  assert.deepEqual(updates, [55]);
+  assert.equal(handlers.get('overlay:getOpacity')(overlayEvent), 55);
+});
+
+test('Overlay opacity validates input and survives other settings writes and restart', (t) => {
+  const { controls, dir, registry } = setup(t);
+  assert.equal(controls.status().overlayOpacity, 100);
+  for (const value of ['50', 19, 101, 20.5, NaN, null]) {
+    assert.throws(() => controls.setOverlayOpacity(value), /INVALID_OVERLAY_OPACITY/);
+  }
+  assert.equal(controls.status().overlayOpacity, 100);
+  assert.equal(controls.setOverlayOpacity(20), 20);
+  controls.setOverlayEnabled(false);
+  controls.saveLayout(controls.getLayout());
+  const saved = new DesktopControls(dir, registry, () => {});
+  assert.equal(saved.status().overlayOpacity, 20);
+  assert.equal(saved.status().overlayEnabled, false);
 });
 
 test('Single keys, modifier/key pairs and numpad keys can be recorded and survive restart', (t) => {

@@ -19,6 +19,8 @@ import { validateWaveContext } from '../src/desktop/main/ipc/waveInput.ts';
 import { readWaveMethodScores, readWaveNovelty } from '../src/shared/types/wavePolicy.ts';
 import { attributeWaveBatch, readWaveRecommendation } from '../src/shared/services/waveQuality.ts';
 import { waveMemoryTrack } from '../src/shared/services/waveMemory.ts';
+import { createTasteTrackExclusionMatcher } from '../src/shared/utils/tastePolicy.ts';
+import { recordingKey } from '../src/shared/types/musicDomain.ts';
 const track = (id, artist = 'Singer ' + id, title = 'Melody ' + id) => ({
   id,
   title,
@@ -205,6 +207,8 @@ test('Daily IPC uses taste and dislikes, excludes recent/previous songs, and lea
       },
     },
     normalizeWaveSeed,
+    createTasteTrackExclusionMatcher,
+    recordingKey,
     selectDailyRecommendations,
     DAILY_HISTORY_LIMIT,
     orderDailyRepeats,
@@ -219,7 +223,8 @@ test('Daily IPC uses taste and dislikes, excludes recent/previous songs, and lea
     PlaybackLogger: { info() {} },
     dbManager: {
       getDislikedTrackIds: () => ['yt_blocked'],
-      getTastePolicy: () => ({ revision: 2 }),
+      getTastePolicy: () => ({ revision: 2, exclusions: [] }),
+      getPlaylistRecommendationTracks: () => [],
       getLikedTracks: () => likes,
       getTasteLikedTracks: () => likes,
       getWaveTasteTracks: () => [track('taste')],

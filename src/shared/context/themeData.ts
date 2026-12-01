@@ -145,7 +145,7 @@ export const THEME_OPTIONS: ThemeOption[] = [
     name: 'Погода',
     description:
       'Динамическая погода: ясный день с парящими листьями или пасмурный дождливый шторм',
-    accentColor: '#10b981',
+    accentColor: '#158460',
     previewGradient: 'from-emerald-400 via-teal-500 to-sky-600',
     bgPreview: '#0e1713',
     badge: '🍃 Live Weather',

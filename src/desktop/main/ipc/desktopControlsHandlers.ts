@@ -5,6 +5,7 @@ type Overlay = {
   owns: (event: IpcMainInvokeEvent) => boolean;
   toggle: () => boolean;
   setEnabled: (enabled: boolean) => void;
+  sendOpacity: (opacity: number) => void;
   edit: () => boolean;
   isEditing: () => boolean;
   getLanguage: () => 'ru' | 'en';
@@ -42,6 +43,16 @@ export function registerDesktopControlsHandlers(
   ipc.handle('overlay:toggle', (event) => {
     if (!overlay.owns(event)) assertMainWindowSender(event, main());
     return overlay.toggle();
+  });
+  ipc.handle('overlay:setOpacity', (event, value: unknown) => {
+    assertMainWindowSender(event, main());
+    const opacity = controls.setOverlayOpacity(value);
+    overlay.sendOpacity(opacity);
+    return opacity;
+  });
+  ipc.handle('overlay:getOpacity', (event) => {
+    assertOverlay(event);
+    return controls.status().overlayOpacity;
   });
   ipc.handle('overlay:edit', (event) => {
     assertMainWindowSender(event, main());

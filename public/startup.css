@@ -24,7 +24,7 @@ body,
   box-sizing: border-box;
   padding: 32px;
   overflow: hidden;
-  background: var(--bg-app, #121212);
+  background: var(--bg-app, #121416);
   color: var(--text-secondary, #a1a1aa);
   font-family:
     system-ui,
@@ -35,9 +35,27 @@ body,
     opacity 220ms ease-out,
     background-color 150ms ease;
 }
-html[data-theme='light'] #app-preloader {
-  background: var(--bg-app, #f1f5f9);
+html:not(.dark) #app-preloader {
+  background: var(--bg-app, #f2f5f3);
   color: var(--text-secondary, #475569);
+}
+html[data-theme='sakura'] #app-preloader {
+  background: #fdf4f6;
+}
+html[data-theme='weather'] #app-preloader {
+  background: #f5f9f6;
+}
+html[data-theme='weather'][data-weather='rain'] #app-preloader {
+  background: #090e14;
+}
+html[data-theme='nighttrain'] #app-preloader {
+  background: #080f1b;
+}
+html[data-theme='cassette'] #app-preloader {
+  background: #16110e;
+}
+html[data-theme='blackhole'] #app-preloader {
+  background: #050308;
 }
 #app-preloader.is-ready {
   opacity: 0;

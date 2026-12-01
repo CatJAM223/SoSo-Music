@@ -26,3 +26,10 @@ These checks do not establish live YouTube/HLS transition latency under every ne
 ## Future changes
 
 Use this version as the comparison point. Preserve the accepted listening experience, make focused changes, and evaluate recommendation changes against it before treating them as an improvement.
+
+## Согласованный план «Моей волны» от 27 ноября 2026
+
+1. **Микс по треку.** Запускать подборку из меню песни. Если она уже играет, дать ей доиграть с текущей позиции.
+2. **Смена настроения со следующего трека.** Готовить новую очередь в фоне. При быстрой смене режима применять последний выбор.
+3. **Скрыть исполнителя до конца сессии.** Убирать его из ближайшей очереди и последующих подборок этой сессии. Дать возможность отменить действие.
+4. **Реакция на серию пропусков.** Проверить экспериментом замену ближайших автоматических рекомендаций при заполненной очереди. Сохранять песни, добавленные вручную.

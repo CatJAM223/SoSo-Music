@@ -212,7 +212,7 @@ async function fillMix(options: WaveMoodCandidates): Promise<void> {
     MIX_QUERIES.map((query) => searchCatalog(options, 'fallback', query, 10)),
   );
   for (const reply of replies)
-    if (reply.status === 'fulfilled') reply.value.data?.forEach((track) => options.pool.add(track));
+    if (reply.status === 'fulfilled') options.pool.addAll(reply.value.data || []);
 }
 
 async function fillEnergyOrChill(options: WaveMoodCandidates): Promise<void> {
@@ -314,7 +314,7 @@ export async function fillDiscoverFallback(options: WaveMoodCandidates): Promise
   fallback.forEach((reply, index) => {
     if (reply.status === 'fulfilled') {
       const tracks = (reply.value.data || []).filter(newArtists);
-      if (!options.hasTaste) tracks.forEach((track) => options.pool.add(track));
+      if (!options.hasTaste) options.pool.addAll(tracks);
       else
         options.pool.addRanked(tracks, 4, undefined, index < genres.length ? 'genre' : undefined);
     }

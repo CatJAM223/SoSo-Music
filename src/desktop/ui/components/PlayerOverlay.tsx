@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Check, GripHorizontal } from 'lucide-react';
 import type { WidgetState } from '../../../shared/types';
-import { DEFAULT_OVERLAY_LAYOUT, type OverlayLayout } from '../../../shared/utils/desktopControls';
+import {
+  DEFAULT_OVERLAY_LAYOUT,
+  DEFAULT_OVERLAY_OPACITY,
+  type OverlayLayout,
+} from '../../../shared/utils/desktopControls';
 import { advanceTrackArtwork, trackArtworkCandidates } from '../../../shared/utils/trackArtwork';
 import { DEFAULT_COVER_SVG_DATA_URI } from '../../../shared/utils/placeholder';
 import { useLocale } from '../../../shared/i18n/useLocale';
@@ -12,6 +16,7 @@ export function PlayerOverlay() {
   useLocale();
   const [state, setState] = useState<WidgetState | null>(null);
   const [editing, setEditing] = useState(false);
+  const [opacity, setOpacity] = useState(DEFAULT_OVERLAY_OPACITY);
   const [layoutReady, setLayoutReady] = useState(false);
   const editMode = useRef(false);
   const [layout, setLayout] = useState<OverlayLayout>(structuredClone(DEFAULT_OVERLAY_LAYOUT));
@@ -30,7 +35,8 @@ export function PlayerOverlay() {
     let active = true,
       receivedState = false,
       receivedMode = false,
-      receivedLanguage = false;
+      receivedLanguage = false,
+      receivedOpacity = false;
     const ticket = revision.current;
     const html = document.documentElement.style.background,
       body = document.body.style.background,
@@ -46,6 +52,16 @@ export function PlayerOverlay() {
       ?.getOverlayLanguage?.()
       .then((language) => {
         if (active && !receivedLanguage) setLocale(language);
+      })
+      .catch(() => {});
+    const offOpacity = window.electronAPI?.onOverlayOpacityChanged?.((value) => {
+      receivedOpacity = true;
+      if (active) setOpacity(value);
+    });
+    void window.electronAPI
+      ?.getOverlayOpacity?.()
+      .then((value) => {
+        if (active && !receivedOpacity) setOpacity(value);
       })
       .catch(() => {});
     const changeMode = (value: boolean) => {
@@ -90,6 +106,7 @@ export function PlayerOverlay() {
       off?.();
       offMode?.();
       offLanguage?.();
+      offOpacity?.();
       editMode.current = false;
       document.documentElement.style.background = html;
       document.body.style.background = body;
@@ -243,7 +260,7 @@ export function PlayerOverlay() {
           }}
         >
           {editing && layoutReady && handle('track')}
-          <div className="overlay-track-content">
+          <div className="overlay-track-content" style={{ opacity: opacity / 100 }}>
             <img
               key={JSON.stringify([track?.id, artwork])}
               src={artwork[0] || DEFAULT_COVER_SVG_DATA_URI}

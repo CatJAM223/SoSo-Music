@@ -15,6 +15,7 @@ interface DiscoveryOptions {
   familiarArtists: readonly string[];
   recentAnchorIds?: readonly string[];
   allowExpansion?: boolean;
+  expandFromRadio?: (track: Track) => boolean;
   perRadio?: number;
   maxRadioPosition?: number;
 }
@@ -37,6 +38,7 @@ export async function gatherWaveDiscovery(
     buildWaveSongIdentity(track, options.familiarArtists),
   );
   const tracks: Track[] = [];
+  const nearbySeeds: Track[] = [];
   const counts = new Map<string, number>();
   const usedAnchors: string[] = [];
   const collect = async (selected: Track[], perRadio: number) => {
@@ -71,6 +73,14 @@ export async function gatherWaveDiscovery(
           : [],
       ),
     );
+    if (!expanded && options.expandFromRadio) {
+      for (const reply of replies) {
+        if (reply.status === 'fulfilled') {
+          for (const track of reply.value.slice(0, maxLength))
+            if (track && options.expandFromRadio(track)) nearbySeeds.push(track);
+        }
+      }
+    }
     // Keep radio order within each pass; reserve quotas for fresh songs before reusing proposals.
     for (const offeredPass of offered.size ? [false, true] : [false]) {
       // Interleave provider ranking so the first anchor cannot consume all discovery slots.
@@ -109,9 +119,9 @@ export async function gatherWaveDiscovery(
   };
   let expanded = false;
   await collect(anchors, options.perRadio ?? 6);
-  if (options.allowExpansion !== false && counts.size < 8 && tracks.length > 0) {
+  if (options.allowExpansion !== false && counts.size < 8) {
     const originalIds = new Set(anchors.map((track) => String(track.id)));
-    const nearby = tracks.filter(
+    const nearby = (options.expandFromRadio ? nearbySeeds : tracks).filter(
       (track) =>
         !originalIds.has(String(track.id)) &&
         matchesWaveSource(track, context.source) &&
@@ -120,7 +130,13 @@ export async function gatherWaveDiscovery(
           (key) => (context.artistFeedback?.[key] || 0) > -0.8,
         ),
     );
-    const exploration = selectWaveRelatedSeeds(nearby, context, 2);
+    const exploration = selectWaveRelatedSeeds(
+      nearby,
+      context,
+      2,
+      Math.random,
+      options.recentAnchorIds,
+    );
     if (exploration.length) {
       expanded = true;
       await collect(exploration, 6);

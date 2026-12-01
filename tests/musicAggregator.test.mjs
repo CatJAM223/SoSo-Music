@@ -65,6 +65,31 @@ test('Discovery cleanup: Cross-source deduplication and remix retention', () => 
   assert.ok(result.some((t) => t.title === 'Save Your Tears' && t.source === 'youtube'));
 });
 
+test('Discovery selection keeps provider order and only reserves IDs for accepted tracks', () => {
+  const song = (id, title, source) => ({
+    id,
+    title,
+    source,
+    artist: { name: 'An Artist' },
+    duration: 180,
+  });
+  const first = song('one', 'Northern Lights', 'soundcloud');
+  const postponed = song('two', 'Falling Stars', 'youtube');
+  const third = song('three', 'Winter Morning', 'soundcloud');
+  const rows = [
+    first,
+    song('two', 'Northern Lights', 'youtube'),
+    postponed,
+    song('two', 'Summer Night', 'youtube'),
+    third,
+  ];
+  assert.deepEqual(cleanDiscoveryTracks(rows, 2), [first, postponed]);
+  assert.deepEqual(cleanDiscoveryTracks(rows), [first, postponed, third]);
+  assert.deepEqual(cleanDiscoveryTracks(rows, 0), []);
+  const reuploads = Array.from({ length: 60 }, (_, i) => song(`copy-${i}`, first.title, 'youtube'));
+  assert.deepEqual(cleanDiscoveryTracks([first, ...reuploads, third], 2), [first, third]);
+});
+
 test('MusicAggregator: Clean Artist ID parsing strips sc_, yt_, and legacy dz_ prefixes without wiping name', () => {
   assert.equal(cleanArtistId('sc_art_123456'), '123456');
   assert.equal(cleanArtistId('sc_art_alan_walker'), 'alan walker');

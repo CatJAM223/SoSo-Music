@@ -356,6 +356,23 @@ test('Main wave IPC forwards the registry signal and acknowledges cancellation w
   registerWaveHandlers({ handle: (name, handler) => handlers.set(name, handler) }, db);
   const sender = new EventEmitter(),
     event = { sender };
+  const batch = handlers.get('music:getWaveBatch');
+  for (const count of [4095, 4096]) {
+    const ids = Array.from({ length: count }, (_, i) => String(i));
+    const queued = batch(event, 'mix', [], ids, {}, 'boundary');
+    handlers.get('music:cancelWaveBatch')(event, 'boundary');
+    assert.equal((await queued).length, 0);
+  }
+  await assert.rejects(
+    batch(
+      event,
+      'mix',
+      [],
+      Array.from({ length: 4097 }, (_, i) => String(i)),
+      {},
+    ),
+    /Invalid wave exclusions/,
+  );
   const result = handlers.get('music:getWaveBatch')(event, 'mix', [], [], {}, 'owned-request');
   handlers.get('music:cancelWaveBatch')(event, 'owned-request');
   assert.equal(signal.aborted, true);

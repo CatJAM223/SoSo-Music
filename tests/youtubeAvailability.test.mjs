@@ -1,5 +1,6 @@
 import { resolvePlayerStream } from '../src/shared/services/playerStreamResolution.ts';
 import test from 'node:test';
+import { offlineTrackKey } from '../src/shared/services/offlineCacheService.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -309,6 +310,7 @@ test('Offline download opt-out blocks all side effects and permits actual saving
       ...tastePolicy,
       AbortController,
       getOfflineDownloadProgress: () => null,
+      offlineTrackKey,
       setOfflineDownloadProgress: (id, value) => progress.push([id, value]),
       emitToast: () => {},
       detectTrackSource: (track) => track.source,

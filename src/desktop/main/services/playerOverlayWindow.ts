@@ -229,6 +229,10 @@ export function createPlayerOverlayWindow(
     },
     owns,
     getLanguage: () => language,
+    sendOpacity: (opacity: number) => {
+      if (window && !window.isDestroyed())
+        window.webContents.send('overlay:opacityChanged', opacity);
+    },
     setLanguage: (value: 'ru' | 'en') => {
       language = value;
       if (window && !window.isDestroyed())

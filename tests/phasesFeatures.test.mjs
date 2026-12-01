@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { DatabaseManager } from '../src/desktop/main/db/index.ts';
 import {
   toMetaRecord,
-  getPossibleKeyVariants,
+  offlineTrackKey,
   parseHlsSegments,
 } from '../src/shared/services/offlineCacheService.ts';
 import { LyricsService } from '../src/desktop/main/services/lyricsService.ts';
@@ -285,18 +285,10 @@ test('Phases: Offline Cache Record Size Accounting with Cover Blob', () => {
 });
 
 test('Phases: Offline Cache Key Normalization & Prefix Resolution', () => {
-  const keysFromNumeric = getPossibleKeyVariants(123456);
-  assert.ok(keysFromNumeric.includes('123456'));
-  assert.ok(keysFromNumeric.includes('dz_123456'));
-  assert.ok(keysFromNumeric.includes('sc_123456'));
-
-  const keysFromDeezer = getPossibleKeyVariants('dz_987654');
-  assert.ok(keysFromDeezer.includes('987654'));
-  assert.ok(keysFromDeezer.includes('dz_987654'));
-
-  const keysFromSC = getPossibleKeyVariants('sc_456789');
-  assert.ok(keysFromSC.includes('456789'));
-  assert.ok(keysFromSC.includes('sc_456789'));
+  assert.equal(offlineTrackKey(123456), 'sc_123456');
+  assert.equal(offlineTrackKey(123456, 'deezer'), 'dz_123456');
+  assert.equal(offlineTrackKey(123456, 'youtube'), 'yt_123456');
+  assert.equal(offlineTrackKey('yt_123456'), 'yt_123456');
 });
 
 test('Phases: HLS Manifest Segment URL Parsing and Base URL Resolution', () => {

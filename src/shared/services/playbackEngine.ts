@@ -85,6 +85,7 @@ import { createPlaybackTaskScope } from './playbackTaskScope';
 export type ValueRef<T> = { current: T };
 export type StateAction<T> = T | ((previous: T) => T);
 export type StateWriter<T> = (value: StateAction<T>) => void;
+export type TrackChangeDirection = 'previous' | 'next';
 function valueRef<T>(current: T): ValueRef<T> {
   return { current };
 }
@@ -117,6 +118,7 @@ export interface PlaybackEngineDependencies {
     playedSeconds: number,
     durationSeconds: number,
     reason?: WavePlaybackReason,
+    mood?: WaveMood,
   ) => void;
   observeWavePlayback: (track: Track, playedSeconds: number) => void;
   observeWaveQuality?: (track: Track, event: WaveQualityEvent) => void;
@@ -400,6 +402,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
   const playbackSessionRef = valueRef<{
     id: string;
     track: Track;
+    waveMood?: WaveMood;
     origin?: PlaybackOrigin;
     playedSeconds: number;
     savedSeconds: number;
@@ -422,17 +425,25 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
   } | null>(null);
   let youtubeDisabled = isYouTubePlaybackDisabled();
   let currentTrack: Track | null = initialPlayback?.track ?? null;
-  const setCurrentTrack = (action: StateAction<Track | null>): void => {
+  let trackChangeDirection: TrackChangeDirection | undefined;
+  const setCurrentTrack = (
+    action: StateAction<Track | null>,
+    direction?: TrackChangeDirection,
+  ): void => {
     if (!engine.isMounted) return;
     const next =
       typeof action === 'function'
         ? (action as (previous: Track | null) => Track | null)(currentTrack)
         : action;
     if (Object.is(next, currentTrack)) return;
+    if (queueEntryKey(next ?? undefined) !== queueEntryKey(currentTrack ?? undefined)) {
+      trackChangeDirection = currentTrack && next ? direction : undefined;
+    }
     currentTrack = next;
     engine.stateChanged('currentTrack');
   };
   engine.registerState('currentTrack', () => currentTrack);
+  engine.registerState('trackChangeDirection', () => trackChangeDirection);
   let isPlaying: boolean = false;
   const setIsPlaying = (action: StateAction<boolean>): void => {
     if (!engine.isMounted) return;
@@ -512,6 +523,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     playbackSessionRef.current = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       track,
+      waveMood: isWaveActiveRef.current ? engine.dependencies.waveMoodRef.current : undefined,
       origin: normalizePlaybackOrigin(track.queueOrigin),
       playedSeconds: 0,
       savedSeconds: 0,
@@ -600,7 +612,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       !isWaveStartingRef.current &&
       handledMediaErrorRef.current?.requestId !== streamRequestIdRef.current
     ) {
-      recordWavePlayback(session.track, session.playedSeconds, duration, 'ended');
+      recordWavePlayback(session.track, session.playedSeconds, duration, 'ended', session.waveMood);
     }
     qualityEpisode?.finish(
       session.playedSeconds,
@@ -1084,7 +1096,10 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     audioCacheService.prefetchTrack(targetTrack, cachedUrl, resolveOnly);
   };
   const prefetchUpcomingTrack = (lookahead = false) => {
-    if (repeatModeRef.current === 'one' || sleepTimerModeRef.current === 'end_of_track') {
+    if (
+      (!isWaveActiveRef.current && repeatModeRef.current === 'one') ||
+      sleepTimerModeRef.current === 'end_of_track'
+    ) {
       preparedAudio.clear();
       return;
     }
@@ -1139,6 +1154,11 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     if (triggered.current === key) return;
     triggered.current = key;
     prefetchTrackStream(target, !lookahead);
+  };
+  const refreshWaveContinuation = (adoptMood?: WaveMood) => {
+    const session = playbackSessionRef.current;
+    if (session && adoptMood && !session.waveMood) session.waveMood = adoptMood;
+    if (engine.isMounted) prefetchUpcomingTrack();
   };
   // Initialize main audio element once
   engine.onMount(() => {
@@ -1364,7 +1384,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
             isCrossfadingRef.current,
             {
               isPlaying: !audio.paused,
-              repeatOne: repeatModeRef.current === 'one',
+              repeatOne: !isWaveActiveRef.current && repeatModeRef.current === 'one',
               stopAtEnd: sleepTimerModeRef.current === 'end_of_track',
             },
           )
@@ -1377,7 +1397,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
                   repeatModeRef.current === 'all',
                 )
               : queueIndexRef.current + 1 < queueRef.current.length ||
-                repeatModeRef.current === 'all';
+                (!isWaveActiveRef.current && repeatModeRef.current === 'all');
           if (hasNext) {
             isCrossfadingRef.current = true;
             automaticCrossfadeRef.current = true;
@@ -1416,7 +1436,8 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       engine.transition('ended');
       diagnosticsRef.current?.pause('ended');
       audioCacheService.setPlaybackActive(false);
-      finishPlaybackSession(audio, repeatModeRef.current === 'one', true);
+      const repeatOne = !isWaveActiveRef.current && repeatModeRef.current === 'one';
+      finishPlaybackSession(audio, repeatOne, true);
       clearStalledRecoveryTimer();
       cancelFade();
       isCrossfadingRef.current = false;
@@ -1435,7 +1456,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
         );
         return;
       }
-      if (repeatModeRef.current === 'one') {
+      if (repeatOne) {
         lastHistoryRequestIdRef.current = -1;
         const trk = currentTrackRef.current;
         if (trk) startPlaybackSession(trk);
@@ -1789,7 +1810,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
             '— removing entry',
           );
           offlineCacheService.forgetBlobUrl(badUrl);
-          offlineCacheService.removeCachedTrack(trk.id).catch(() => {});
+          offlineCacheService.removeCachedTrack(trk.id, detectTrackSource(trk)).catch(() => {});
           refreshCachedTracks();
         }
         resolvedStreamCache.current.delete(String(trk.id));
@@ -2057,9 +2078,14 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     fromWave = false,
     resumePosition?: number,
     origin?: PlaybackOrigin,
-    prepareOnly = false,
+    options: {
+      prepareOnly?: boolean;
+      preparedMixEntry?: ReturnType<PreparedAudio['take']>;
+      direction?: TrackChangeDirection;
+    } = {},
   ) => {
     if (!engine.isMounted) return;
+    const { prepareOnly = false, preparedMixEntry, direction } = options;
     playableSource = null;
     const commandStartedAt = performance.now();
     const selectionStartedAt = takePlaybackIntentStart(track) ?? commandStartedAt;
@@ -2067,7 +2093,11 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       const context =
         normalizePlaybackOrigin(origin) ||
         (fromWave ? { kind: 'wave' as const } : { kind: 'manual' as const });
-      newQueue = newQueue.map((item) => withPlaybackOrigin(item, context));
+      newQueue = newQueue.map((item) =>
+        fromWave && item.queueEntryRole === 'manual' && item.queueOrigin
+          ? item
+          : withPlaybackOrigin(item, context),
+      );
       track = withPlaybackOrigin(track, context);
     } else if (origin) track = withPlaybackOrigin(track, origin);
     invalidatePlaybackIntent();
@@ -2118,13 +2148,14 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     let audio = audioRef.current;
     if (!audio) return;
     const prepared =
-      !prepareOnly &&
+      preparedMixEntry ??
+      (!prepareOnly &&
       !startPosition &&
       !temporaryRetry &&
       !rejectedStreamTracksRef.current.has(String(track.id))
-        ? preparedAudio.take(track.id)
-        : undefined;
-    if (!prepared) preparedAudio.clear();
+        ? preparedAudio.take(track)
+        : undefined);
+    if (!prepared || preparedMixEntry) preparedAudio.clear();
     cancelAudioStartupFade(audio);
     prepareOnlyRef.current = prepareOnly;
     const overlap = automaticCrossfadeRef.current;
@@ -2246,7 +2277,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     pendingPositionRef.current = startPosition;
     lastPositionRef.current = startPosition;
     if (!temporaryRetry) startPlaybackSession(track, startPosition);
-    setCurrentTrack(track);
+    setCurrentTrack(track, direction);
     setCurrentTime(startPosition);
     setDuration(track.duration || DEFAULT_TRACK_DURATION);
     streamRetryCountRef.current = 0;
@@ -2325,7 +2356,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       return;
     }
     const cachedSource = await readCachedPlayerSource(track, {
-      offlineUrl: (id) => offlineCacheService.getCachedTrackUrl(id),
+      offlineUrl: (id) => offlineCacheService.getCachedTrackUrl(id, detectTrackSource(track)),
       memoryUrl: (id) => audioCacheService.getCachedBlobUrl(id),
       isCurrent: () => currentRequestId === streamRequestIdRef.current,
       signal: playbackAbortRef.current.signal,
@@ -2346,7 +2377,8 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       if (cachedSource.kind === 'offline' || offlineCacheService.ownsBlobUrl(cachedSource.url)) {
         const isCurrent = () => currentRequestId === streamRequestIdRef.current;
         void readCachedPlayerCover(track.id, {
-          offlineCover: (id) => offlineCacheService.getCachedCoverUrl(id, isCurrent),
+          offlineCover: (id) =>
+            offlineCacheService.getCachedCoverUrl(id, isCurrent, detectTrackSource(track)),
           isCurrent,
         }).then((cover) => {
           if (!cover || currentRequestId !== streamRequestIdRef.current) return;
@@ -2711,7 +2743,38 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     pauseMainAudio();
   };
   const preparePlayback = (track: Track, queue: Track[], position: number) =>
-    void playTrack(track, queue, false, position, undefined, true);
+    void playTrack(track, queue, false, position, undefined, { prepareOnly: true });
+  const prepareWaveMix = async (track: Track, signal: AbortSignal) => {
+    if (!engine.isMounted || !audioRef.current || isYouTubeItemDisabled(track)) return null;
+    const preparedMix = new PreparedAudio();
+    const ready = await preparedMix.prepareReady(track, signal, async (item, preparation) => {
+      const cached = await readCachedPlayerSource(item, {
+        offlineUrl: (id) => offlineCacheService.getCachedTrackUrl(id, detectTrackSource(item)),
+        memoryUrl: (id) => audioCacheService.getCachedBlobUrl(id),
+        isCurrent: () => !preparation.aborted,
+        signal: preparation,
+      });
+      if ('url' in cached) return cached.url;
+      return resolvePlayerStream(item, {}, preparation, (candidate, options, operationSignal) =>
+        platformBridge.getFullStreamUrl(candidate, options, operationSignal),
+      );
+    });
+    if (!ready || signal.aborted) {
+      preparedMix.clear();
+      return null;
+    }
+    const cancel = () => preparedMix.clear();
+    signal.addEventListener('abort', cancel, { once: true });
+    return (queue: Track[], activate: () => void) => {
+      if (signal.aborted || !engine.isMounted || isYouTubeItemDisabled(track)) return false;
+      signal.removeEventListener('abort', cancel);
+      const entry = preparedMix.take(track);
+      if (!entry) return false;
+      activate();
+      void playTrack(queue[0], queue, true, undefined, undefined, { preparedMixEntry: entry });
+      return true;
+    };
+  };
   const isPlaybackReady = () =>
     !!audioRef.current?.getAttribute('src') &&
     !pendingResolutionRef.current &&
@@ -2723,6 +2786,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     const currentTrk = currentTrackRef.current;
     const audio = audioRef.current;
     const reachedEnd = !!audio?.ended || automaticCrossfadeRef.current;
+    const direction = reachedEnd ? undefined : 'next';
     if (audio) finishPlaybackSession(audio, false, reachedEnd, 'skip');
     if (currentTrk && audio && isWaveActiveRef.current && !isWaveStartingRef.current) {
       samplePlayback(audio, true);
@@ -2736,6 +2800,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
           listened,
           Number.isFinite(audio.duration) ? audio.duration : currentTrk.duration,
           reachedEnd ? 'ended' : 'skip',
+          session?.waveMood,
         );
       }
     }
@@ -2788,7 +2853,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
         const next = queueRef.current[index];
         if (next) {
           setQueueIndex(index);
-          playTrack(next, undefined, true);
+          playTrack(next, undefined, true, undefined, undefined, { direction });
         } else {
           setIsLoadingTrack(false);
           setIsPlaying(false);
@@ -2816,7 +2881,7 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     const nextTrk = q[nextIdx];
     if (nextTrk) {
       setQueueIndex(nextIdx);
-      playTrack(nextTrk, undefined, isWaveActiveRef.current);
+      playTrack(nextTrk, undefined, isWaveActiveRef.current, undefined, undefined, { direction });
     }
   };
   engine.onMount(() => {
@@ -2853,16 +2918,21 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       if (prevIdx < 0) return;
     } else if (qIdx > 0) {
       prevIdx = qIdx - 1;
-    } else if (repeatModeRef.current === 'all') {
+    } else if (repeatModeRef.current === 'all' && !isWaveActiveRef.current) {
       prevIdx = q.length - 1;
     } else {
       prevIdx = 0;
     }
-    prevIdx = availableQueueIndex(q, prevIdx, -1, repeatModeRef.current === 'all');
+    prevIdx = availableQueueIndex(
+      q,
+      prevIdx,
+      -1,
+      repeatModeRef.current === 'all' && !isWaveActiveRef.current,
+    );
     const prevTrk = q[prevIdx];
     if (prevTrk) {
       setQueueIndex(prevIdx);
-      playTrack(prevTrk);
+      playTrack(prevTrk, undefined, false, undefined, undefined, { direction: 'previous' });
     }
   };
   engine.onMount(() => {
@@ -2897,6 +2967,8 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
     pauseMainAudio,
     selectPausedTrack,
     preparePlayback,
+    prepareWaveMix,
+    refreshWaveContinuation,
     isPlaybackReady,
     resumeMainAudio,
     nextTrackRef,
@@ -2911,6 +2983,7 @@ export interface PlaybackSnapshot {
     autoResume: boolean;
   } | null;
   currentTrack: Track | null;
+  trackChangeDirection: TrackChangeDirection | undefined;
   isPlaying: boolean;
   isLoadingTrack: boolean;
   currentTime: number;

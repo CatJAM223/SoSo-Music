@@ -1,4 +1,5 @@
 import type { PlaybackOrigin, TastePolicySnapshot } from '../types/tastePolicy.ts';
+import { waveExclusionKey } from './waveHistoryLimits.ts';
 /** Existing dz_ alias only; metadata similarity is not an exclusion identity. */
 export function tasteTrackId(value: unknown): string {
   if (typeof value === 'number' && !Number.isFinite(value)) return '';
@@ -29,15 +30,32 @@ type TasteTrack = {
   deezer_id?: unknown;
   track_deezer_id?: unknown;
   queueOrigin?: unknown;
+  recordingId?: string;
 };
-/** Evidence only: never use as a playback or recommendation candidate guard. */
+/** A playlist exclusion changes taste evidence. Only track exclusions suppress recommendations. */
+export function createTasteTrackExclusionMatcher(policy: TastePolicySnapshot) {
+  const ids = new Set(
+    policy.exclusions
+      .filter((rule) => rule.scope === 'track')
+      .map((rule) => waveExclusionKey(rule.id)),
+  );
+  const recordings = new Set(policy.excludedRecordings);
+  return (track: TasteTrack) =>
+    ids.has(waveExclusionKey(tasteTrackId(track.track_deezer_id ?? track.deezer_id ?? track.id))) ||
+    (track.recordingId !== undefined && recordings.has(track.recordingId));
+}
+
 export function isTasteEligible(track: TasteTrack, policy: TastePolicySnapshot): boolean {
   if (!track || typeof track !== 'object' || policy.revision < 0) return false;
   const id = tasteTrackId(track.track_deezer_id ?? track.deezer_id ?? track.id);
   if (!id) return false;
+  const waveId = waveExclusionKey(id);
+  if (track.recordingId && policy.excludedRecordings?.includes(track.recordingId)) return false;
   const origin = normalizePlaybackOrigin(track.queueOrigin);
   return !policy.exclusions.some((rule) =>
-    rule.scope === 'track' ? rule.id === id : origin?.kind === 'playlist' && rule.id === origin.id,
+    rule.scope === 'track'
+      ? waveExclusionKey(rule.id) === waveId
+      : origin?.kind === 'playlist' && rule.id === origin.id,
   );
 }
 export function withPlaybackOrigin<T extends object>(

@@ -19,6 +19,83 @@ beforeEach((t) => {
   t.mock.method(YouTubeMusicService, 'search', async () => ({ data: [] }));
 });
 
+test('The main Wave engine filters a hidden collaborator and prioritizes the explicit mix radio', async (t) => {
+  const song = (id, title, name) => ({
+    id: 'sc_' + id,
+    title,
+    artist: { name },
+    source: 'soundcloud',
+    duration: 180,
+  });
+  const seed = song(10, 'Paper Lantern', 'Birch');
+  const solo = song(11, 'Winter Rain', 'Birch');
+  const duet = song(12, 'Old Harbour (feat. Aster)', 'Birch');
+  const soloA = song(13, 'Southern Seas', 'Aster');
+  const calls = [];
+  const search = t.mock.method(SoundCloudService, 'search', async () => ({
+    data: [soloA, duet, solo],
+  }));
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async (id) => {
+    calls.push(id);
+    return [soloA, duet, solo];
+  });
+  const result = await WaveEngine.getWaveBatch(
+    'default',
+    [song(20, 'Another Day', 'Cobalt'), seed],
+    [10],
+    [],
+    [],
+    {
+      source: 'soundcloud',
+      hiddenArtistKeys: ['aster'],
+      mixSeedId: seed.id,
+      artistFeedback: { birch: -2 },
+    },
+    false,
+  );
+  assert.equal(calls[0], seed.id);
+  assert.ok(!calls.includes('sc_20'), 'The mix must exclude unrelated library radios');
+  assert.equal(search.mock.callCount(), 0);
+  assert.deepEqual(
+    result.map((track) => track.id),
+    [solo.id],
+  );
+});
+
+test('Track mix refills from the selected radio even after its first candidates were heard', async (t) => {
+  const track = (id, title, name) => ({
+    id: `sc_${id}`,
+    title,
+    artist: { name },
+    source: 'soundcloud',
+    duration: 180,
+  });
+  const seed = track(400, 'Paper Lantern', 'Aster');
+  const heard = track(401, 'Winter Rain', 'Birch');
+  const newTrack = track(402, 'Golden Hour', 'Cedar');
+  const unrelated = track(403, 'City Nights', 'Spruce');
+  const queries = [];
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async (id) => {
+    queries.push(id);
+    if (id === seed.id) return [seed, heard];
+    return id === heard.id ? [newTrack] : [unrelated];
+  });
+  const result = await WaveEngine.getWaveBatch(
+    'default',
+    [unrelated, seed],
+    [],
+    [],
+    [],
+    { source: 'soundcloud', mixSeedId: seed.id, recentTracks: [heard] },
+    false,
+  );
+  assert.deepEqual(queries, [seed.id, heard.id]);
+  assert.deepEqual(
+    result.map((entry) => entry.id),
+    [newTrack.id],
+  );
+});
+
 test('Mix looks past previously offered top hits before filling each artist quota', async (t) => {
   const names = ['Cobalt', 'Lilac', 'Canyon', 'Ochre', 'Silver'];
   const titles = [

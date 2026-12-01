@@ -28,7 +28,7 @@ import { usePlaybackPersistence } from '../hooks/usePlaybackPersistence';
 import { useQueueManager } from '../hooks/useQueueManager';
 import { trackVolumeNormalization } from '../services/trackVolumeNormalization';
 import { useAudioSettings } from '../hooks/useAudioSettings';
-import { useWaveEngine } from '../hooks/useWaveEngine';
+import { useWaveEngine, type UseWaveEngineOptions } from '../hooks/useWaveEngine';
 import { useLibraryManager } from '../hooks/useLibraryManager';
 import { useSleepTimer } from '../hooks/useSleepTimer';
 import { useSnippetController } from '../hooks/useSnippetController';
@@ -55,6 +55,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
   >(null);
   const stopSnippetRef = useRef<() => void>(() => {});
   const isSnippetPlayingRef = useRef<boolean>(false);
+  const wavePlaybackRef = useRef<UseWaveEngineOptions['wavePlaybackRef']['current']>(null);
 
   // 1. Queue management
   const queueManager = useQueueManager(initialPlayback);
@@ -84,12 +85,19 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const sleepTimer = useSleepTimer({ onTimerExpire: handleSleepTimerExpire });
 
   // 4. Wave engine
+  const { setRepeatMode, setIsShuffle } = queueManager;
+  const resetWaveQueueModes = useCallback(() => {
+    setRepeatMode('off');
+    setIsShuffle(false);
+  }, [setRepeatMode, setIsShuffle]);
   const waveEngine = useWaveEngine({
     queueRef: queueManager.queueRef,
     queueIndexRef: queueManager.queueIndexRef,
     setQueue: queueManager.setQueue,
     setQueueIndex: queueManager.setQueueIndex,
     playTrackRef,
+    wavePlaybackRef,
+    resetWaveQueueModes,
   });
 
   // Mutable refs for library manager
@@ -150,6 +158,17 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     audioRef,
     playTrackRef,
   });
+
+  useEffect(() => {
+    wavePlaybackRef.current = {
+      currentTrackRef: playerCore.currentTrackRef,
+      prepareWaveMix: playerCore.prepareWaveMix,
+      refreshWaveContinuation: playerCore.refreshWaveContinuation,
+    };
+    return () => {
+      wavePlaybackRef.current = null;
+    };
+  }, [playerCore.currentTrackRef, playerCore.prepareWaveMix, playerCore.refreshWaveContinuation]);
 
   const getPlaybackTime = playerCore.getPlaybackPosition;
   const getEndedPlaybackEntryId = useCallback(
@@ -335,6 +354,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const stateValue = useMemo<AudioStateContextType>(
     () => ({
       currentTrack: playerCore.currentTrack,
+      trackChangeDirection: playerCore.trackChangeDirection,
       playbackPhase: playerCore.playbackPhase,
       isPlaying: playerCore.isPlaying,
       isLoadingTrack: playerCore.isLoadingTrack || waveEngine.isWaveStarting,
@@ -350,6 +370,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       waveMood: waveEngine.waveMood,
       waveSource: waveEngine.waveSource,
       waveNovelty: waveEngine.waveNovelty,
+      waveHiddenArtists: waveEngine.waveHiddenArtists,
       snippetTrack: snippetController.snippetTrack,
       isSnippetPlaying: snippetController.isSnippetPlaying,
       likedTrackIds: libraryManager.likedTrackIds,
@@ -365,6 +386,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     }),
     [
       playerCore.currentTrack,
+      playerCore.trackChangeDirection,
       playerCore.playbackPhase,
       playerCore.isPlaying,
       playerCore.isLoadingTrack,
@@ -380,6 +402,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       waveEngine.waveMood,
       waveEngine.waveSource,
       waveEngine.waveNovelty,
+      waveEngine.waveHiddenArtists,
       snippetController.snippetTrack,
       snippetController.isSnippetPlaying,
       libraryManager.likedTrackIds,
@@ -398,6 +421,10 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const controlsValue = useMemo<AudioControlsContextType>(
     () => ({
       startWave: waveEngine.startWave,
+      startTrackMix: waveEngine.startTrackMix,
+      changeWaveMood: waveEngine.changeWaveMood,
+      hideWaveArtist: waveEngine.hideWaveArtist,
+      unhideWaveArtist: waveEngine.unhideWaveArtist,
       setWaveSource: waveEngine.setWaveSource,
       setWaveNovelty: waveEngine.setWaveNovelty,
       waveSearchOptions: waveEngine.waveSearchOptions,
@@ -457,6 +484,10 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     }),
     [
       waveEngine.startWave,
+      waveEngine.startTrackMix,
+      waveEngine.changeWaveMood,
+      waveEngine.hideWaveArtist,
+      waveEngine.unhideWaveArtist,
       waveEngine.setWaveSource,
       waveEngine.setWaveNovelty,
       waveEngine.waveSearchOptions,

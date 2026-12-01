@@ -24,6 +24,7 @@ import { cleanAlbumTitle } from '../../../shared/utils/albumMetadata';
 import { AnimatedLikeButton } from '../../../shared/components/BrokenHeartEffect';
 import { OfflineProgressRing } from '../../../shared/components/OfflineProgressRing';
 import { useOfflineDownloadProgress } from '../../../shared/services/offlineDownloadProgress';
+import { offlineTrackKey } from '../../../shared/services/offlineCacheService';
 import { invalidatePlaybackIntent } from '../../../shared/utils/playbackIntent';
 
 interface TrackRowProps {
@@ -101,7 +102,8 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
     hideAlbumColumn = false,
   }) => {
     useLocale();
-    const roomTrackState = useRoomTrackState(track?.id ?? '', detectTrackSource(track));
+    const source = detectTrackSource(track);
+    const roomTrackState = useRoomTrackState(track?.id ?? '', source);
     const roomConnection = roomTrackState !== 'offline';
     const inRoomQueue = roomTrackState === 'queued' || roomTrackState === 'current';
     const [addingToRoom, setAddingToRoom] = React.useState(false);
@@ -140,10 +142,11 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
     } = useAudioControls();
 
     const youtubeDisabled = useYouTubeAvailability();
-    const downloadProgress = useOfflineDownloadProgress(track?.id ?? '');
+    const downloadProgress = useOfflineDownloadProgress(offlineTrackKey(track?.id ?? '', source));
     const isDownloading = downloadProgress !== null;
 
     if (!shouldRenderTrackRow(track)) return null;
+    const cachedOffline = isOfflineCached(track.id, source);
 
     const isCurrentFullTrack = !!(currentTrack && String(currentTrack.id) === String(track.id));
     const isCurrentlyPlayingFull = !!(isCurrentFullTrack && isPlaying && !isSnippetPlaying);
@@ -397,9 +400,8 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
             onClick={async (e) => {
               e.stopPropagation();
               if (isDownloading) return;
-              const cached = isOfflineCached(track.id);
-              if (cached) {
-                await removeOfflineCachedTrack(track.id);
+              if (cachedOffline) {
+                await removeOfflineCachedTrack(track.id, source);
               } else {
                 await cacheTrackForOffline(track);
               }
@@ -409,19 +411,19 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
             title={
               isDownloading
                 ? t('Скачивание: {0}%', Math.round((downloadProgress ?? 0) * 100))
-                : isOfflineCached(track.id)
+                : cachedOffline
                   ? t('Сохранено офлайн (нажмите для удаления)')
                   : t('Скачать для офлайн прослушивания')
             }
             aria-label={
               isDownloading
                 ? t('Скачивается для офлайна')
-                : isOfflineCached(track.id)
+                : cachedOffline
                   ? t('Удалить офлайн копию')
                   : t('Скачать для офлайна')
             }
             className={`p-1 md:p-1.5 rounded-full transition-all active:scale-125 ${
-              isDownloading || isOfflineCached(track.id)
+              isDownloading || cachedOffline
                 ? 'text-soso-brand opacity-100'
                 : 'text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700/60 opacity-60 md:opacity-0 group-hover:opacity-100'
             }`}
@@ -440,7 +442,7 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
                   {Math.round((downloadProgress ?? 0) * 100)}%
                 </span>
               </span>
-            ) : isOfflineCached(track.id) ? (
+            ) : cachedOffline ? (
               <CheckCircle2 className="w-3.5 h-3.5 md:w-4 md:h-4 fill-soso-brand/20" />
             ) : (
               <Download className="w-3.5 h-3.5 md:w-4 md:h-4" />
@@ -451,6 +453,7 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
         <div className="w-8 shrink-0 flex justify-center">
           <TasteContextMenu
             scope="track"
+            track={track}
             id={track.id}
             label={track.title + ' — ' + track.artist?.name}
             onAdd={() => onOpenAddToPlaylist(track)}

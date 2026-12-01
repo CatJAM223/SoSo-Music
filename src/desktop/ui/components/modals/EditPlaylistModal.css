@@ -1,0 +1,12 @@
+.edit-playlist-dialog:modal {
+  width: min(34rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overscroll-behavior: contain;
+}
+
+.edit-playlist-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

@@ -1,7 +1,10 @@
 import { recordingKey } from '../src/shared/types/musicDomain.ts';
 import * as quality from '../src/shared/services/waveQuality.ts';
 import * as waveLearning from '../src/shared/services/waveLearning.ts';
-import { isTasteEligible } from '../src/shared/utils/tastePolicy.ts';
+import {
+  createTasteTrackExclusionMatcher,
+  isTasteEligible,
+} from '../src/shared/utils/tastePolicy.ts';
 import { stripModuleImports } from './helpers/sourceInspection.mjs';
 import {
   matchesWaveSource,
@@ -13,11 +16,18 @@ import {
   WAVE_SESSION_IDLE_MS,
 } from '../src/shared/services/wavePreferences.ts';
 import { createWaveSessionState } from '../src/shared/services/waveSession.ts';
+import { validateWaveContext } from '../src/desktop/main/ipc/waveInput.ts';
 import {
   createWaveRefreshPolicy,
+  fullWaveRefreshEnabled,
+  fullWaveRefreshSlots,
+  WAVE_FULL_REFRESH_EXPERIMENT_KEY,
   WAVE_REFRESH_PENDING_LIMIT,
 } from '../src/shared/services/waveRefreshPolicy.ts';
-import { isYouTubeItemDisabled } from '../src/shared/services/youtubeAvailability.ts';
+import {
+  availableQueueIndex,
+  isYouTubeItemDisabled,
+} from '../src/shared/services/youtubeAvailability.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -28,6 +38,10 @@ import * as queue from '../src/shared/utils/waveQueue.ts';
 import * as feedback from '../src/shared/utils/waveFeedback.ts';
 import { playedMediaDelta } from '../src/shared/utils/listeningTime.ts';
 import { createWaveMemory } from '../src/shared/services/waveMemory.ts';
+import { waveExclusionKey, waveExclusions } from '../src/shared/utils/waveHistoryLimits.ts';
+import { createQueueEntry, queueEntryKey } from '../src/shared/utils/queueEntry.ts';
+import { beginPlaybackIntent } from '../src/shared/utils/playbackIntent.ts';
+import { t as translate } from '../src/shared/i18n/locale.ts';
 import { normalizeWaveSeed, waveFamiliarArtists } from '../src/shared/utils/waveRecommendations.ts';
 
 const song = (id, artist, title = 'Melody', duration = 200) => ({
@@ -39,6 +53,114 @@ const song = (id, artist, title = 'Melody', duration = 200) => ({
   preview: '',
   source: 'soundcloud',
 });
+
+test('Source selections made during preflight steer the very first provider batch', async () => {
+  const policy = Promise.withResolvers();
+  const entry = song('sound', 'Aster', 'Paper Lantern');
+  const h = waveHarness([[entry]], [], undefined, Date.now, () => policy.promise);
+  const start = h.api.startWave();
+  h.api.setWaveSource('youtube');
+  h.api.setWaveSource('soundcloud');
+  policy.resolve();
+  await start;
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    h.calls.map((call) => call[3].source),
+    ['soundcloud'],
+  );
+  assert.deepEqual(
+    h.plays.map((track) => track.id),
+    [entry.id],
+  );
+  assert.ok(h.savedSources.includes('soundcloud'));
+  assert.ok(!h.savedSources.includes('youtube'));
+});
+
+test('An empty same-mode seeded start leaves the next refill free of the attempted seed', async () => {
+  const current = song('one', 'Aster', 'Paper Lantern');
+  const seed = song('two', 'Birch', 'Overcast');
+  const h = waveHarness([[current], [], []]);
+  await h.api.startWave();
+  await h.api.startWave('default', seed);
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.plays.at(-1).id, current.id);
+  assert.ok(h.calls[1][3].positiveTracks.some((track) => track.id === seed.id));
+  assert.ok(!h.calls[2][1].some((track) => track.id === seed.id));
+  assert.ok(!h.calls[2][3].positiveTracks.some((track) => track.id === seed.id));
+});
+
+test('A successful seed becomes a refill anchor while a rejected or superseded seed stays temporary', async () => {
+  const failed = song('failed', 'Birch', 'Overcast');
+  const cancelled = song('cancelled', 'Juniper', 'Foxtrot');
+  const accepted = song('accepted', 'Maple', 'Rainy Day');
+  const delayed = Promise.withResolvers();
+  const h = waveHarness([
+    [song('current', 'Aster', 'Opening')],
+    () => {
+      throw Error('Catalogue error');
+    },
+    [],
+    () => delayed.promise,
+    [song('replacement', 'Fir', 'Snowfall')],
+    [],
+  ]);
+  await h.api.startWave();
+  await h.api.startWave('default', failed);
+  await h.api.fetchMoreWaveTracks();
+  assert.ok(!h.calls[2][1].some((track) => track.id === failed.id));
+  const previous = h.api.startWave('default', cancelled);
+  await new Promise(setImmediate);
+  await h.api.startWave('default', accepted);
+  delayed.resolve([song('obsolete', 'Pine', 'Cold Night')]);
+  await previous;
+  await h.api.fetchMoreWaveTracks();
+  assert.deepEqual(
+    Array.from(h.calls[5][1], (track) => track.id),
+    ['accepted'],
+  );
+  assert.equal(h.plays.at(-1).id, 'replacement');
+});
+
+test('Long queues send valid exclusions with the playing and upcoming occurrences first', async () => {
+  for (const size of [4095, 4096, 4097, 10000]) {
+    const current = song('opening', 'Aster', 'Opening');
+    const extra = song('refill', 'Birch', 'Overcast');
+    const h = waveHarness(
+      [
+        [current],
+        (...args) => {
+          assert.equal(args[2].length, Math.min(size, 4096));
+          assert.equal(new Set(args[2].map(String)).size, args[2].length);
+          assert.deepEqual(Array.from(args[2].slice(0, 2), String), [
+            String(size - 2),
+            String(size - 1),
+          ]);
+          if (size === 10000)
+            assert.deepEqual(Array.from(args[2].slice(2, 4)), ['recent-new', 'recent-old']);
+          return [extra];
+        },
+      ],
+      [],
+      undefined,
+      Date.now,
+      undefined,
+      async (tracks) => tracks,
+    );
+    await h.api.startWave();
+    h.queueRef.current = Array.from({ length: size }, (_, i) => song(i, 'Aster', 'Track ' + i));
+    h.queueIndexRef.current = size - 2;
+    if (size === 10000) h.api.observeWavePlayback(song('recent-old', 'Dawn', 'Paper Moon'), 20);
+    h.api.observeWavePlayback({ ...h.queueRef.current[size - 2], id: String(size - 2) }, 20);
+    if (size === 10000) {
+      h.api.observeWavePlayback({ ...h.queueRef.current[size - 1], id: 'sc_' + (size - 1) }, 20);
+      h.api.observeWavePlayback(song('recent-new', 'Maple', 'Low Tide'), 20);
+    }
+    await h.api.fetchMoreWaveTracks();
+    assert.deepEqual(h.errors, []);
+    assert.equal(h.queueRef.current.length, size + 1);
+    assert.equal(h.queueRef.current.at(-1).id, extra.id);
+  }
+});
 function waveHarness(
   batches,
   likes = [],
@@ -47,14 +169,34 @@ function waveHarness(
   loadPolicy = async () => ({ revision: 0, exclusions: [] }),
   calculate = async (...args) => queue.resequenceWaveQueue(...args),
   adaptiveWave = false,
+  exclusions = [],
 ) {
   const calls = [],
     plays = [],
     logs = [],
     errors = [],
+    toasts = [],
+    savedSources = [],
+    continuations = [],
     cleanups = [];
   const queueRef = { current: [] },
-    queueIndexRef = { current: -1 };
+    queueIndexRef = { current: -1 },
+    currentTrackRef = { current: null };
+  const play = (track, tracks) => {
+    queueRef.current = tracks;
+    queueIndexRef.current = 0;
+    currentTrackRef.current = track;
+    plays.push(track);
+  };
+  const playback = {
+    currentTrackRef,
+    refreshWaveContinuation: (mood) => continuations.push(mood),
+    prepareWaveMix: async (track) => (tracks, activate) => {
+      activate();
+      play(tracks[0], tracks);
+      return true;
+    },
+  };
   const bridge = {
     getWaveBatch: async (...args) => {
       calls.push(args);
@@ -76,15 +218,24 @@ function waveHarness(
     resequenceWaveQueueInWorker: calculate,
     disposeWaveWorker: () => {},
     isTasteEligible,
-    useTastePolicy: () => ({ revision: 0, exclusions: [] }),
-    readTastePolicy: () => ({ revision: 0, exclusions: [] }),
+    useTastePolicy: () => ({ revision: 0, exclusions }),
+    createTasteTrackExclusionMatcher,
+    readTastePolicy: () => ({ revision: 0, exclusions }),
     refreshTastePolicy: loadPolicy,
     isYouTubeItemDisabled,
+    availableQueueIndex,
     matchesWaveSource,
     normalizeWaveSource,
     readWaveSource: () => 'all',
-    saveWaveSource,
+    saveWaveSource: (value) => {
+      savedSources.push(value);
+      saveWaveSource(value);
+    },
     recordingKey,
+    createQueueEntry,
+    queueEntryKey,
+    beginPlaybackIntent,
+    t: translate,
     ...quality,
     logWaveQuality: (event) => logs.push(event),
     ...waveLearning,
@@ -100,7 +251,11 @@ function waveHarness(
     waveFamiliarArtists,
     createWaveMemory: () => createWaveMemory(storage || { getItem: () => null, setItem() {} }),
     createWaveSessionState,
+    waveExclusions,
+    waveExclusionKey,
     WAVE_REFRESH_PENDING_LIMIT,
+    fullWaveRefreshEnabled: () => fullWaveRefreshEnabled(storage),
+    fullWaveRefreshSlots,
     createWaveRefreshPolicy: () => createWaveRefreshPolicy(now),
     createWavePreferences: () =>
       createWavePreferences(storage || { getItem: () => null, setItem() {} }, now),
@@ -111,7 +266,7 @@ function waveHarness(
       const cleanup = effect();
       if (cleanup) cleanups.push(cleanup);
     },
-    emitToast: () => {},
+    emitToast: (...args) => toasts.push(args),
     PlaybackLogger: {
       info: (message) => logs.push(message),
       warn: (message) => logs.push(message),
@@ -131,13 +286,9 @@ function waveHarness(
     setQueueIndex: (value) => {
       queueIndexRef.current = value;
     },
-    playTrackRef: {
-      current: (track, tracks) => {
-        queueRef.current = tracks;
-        queueIndexRef.current = 0;
-        plays.push(track);
-      },
-    },
+    playTrackRef: { current: play },
+    wavePlaybackRef: { current: playback },
+    resetWaveQueueModes: () => {},
   });
   return {
     api,
@@ -147,9 +298,373 @@ function waveHarness(
     plays,
     logs,
     errors,
+    toasts,
+    savedSources,
+    playback,
+    continuations,
     unmount: () => cleanups.forEach((cleanup) => cleanup()),
   };
 }
+
+test('A mix from the playing recording keeps its occurrence and replaces its automatic continuation', async () => {
+  const current = createQueueEntry(song('now', 'Aster', 'Paper Lantern'));
+  const alias = { ...current, id: 'yt_now', source: 'youtube' };
+  const manual = createQueueEntry({
+    ...song('manual', 'Birch', 'Long Night'),
+    queueEntryRole: 'manual',
+  });
+  const recommendation = song('new', 'Fir', 'Snowfall');
+  const h = waveHarness([[alias, recommendation], []]);
+  h.playback.currentTrackRef.current = current;
+  h.queueRef.current = [current, song('old', 'Pine', 'Old Moon'), manual];
+  h.queueIndexRef.current = 0;
+  await h.api.startTrackMix(current);
+  assert.equal(h.plays.length, 0);
+  assert.equal(h.queueRef.current[0], current);
+  assert.deepEqual(
+    Array.from(h.queueRef.current, (track) => track.id),
+    ['now', 'new', 'manual'],
+  );
+  assert.deepEqual(h.continuations, ['default']);
+  assert.equal(h.calls[0][3].mixSeedId, current.id);
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.calls[1][3].mixSeedId, current.id);
+  assert.deepEqual(
+    Array.from(h.calls[1][1], (track) => track.id),
+    ['now'],
+  );
+});
+
+test('A mix makes the different selected track play only after a successful batch and media preparation', async () => {
+  const current = song('opening', 'Aster', 'Opening');
+  const seed = song('seed', 'Birch', 'River Boat');
+  const recommendation = song('new', 'Fir', 'Snowfall');
+  const obsolete = Promise.withResolvers();
+  const h = waveHarness([
+    [current],
+    [],
+    [recommendation],
+    () => obsolete.promise,
+    [recommendation],
+  ]);
+  await h.api.startWave();
+  const working = h.queueRef.current;
+  const prepare = h.playback.prepareWaveMix;
+  h.playback.prepareWaveMix = async () => null;
+  await h.api.startTrackMix(seed);
+  await h.api.startTrackMix(seed);
+  assert.equal(h.queueRef.current, working);
+  assert.equal(h.plays.length, 1);
+  assert.equal(
+    h.toasts.filter((toast) => toast[0] === 'Не удалось загрузить микс по треку.').length,
+    2,
+  );
+  h.playback.prepareWaveMix = prepare;
+  const pending = h.api.startTrackMix(song('obsolete', 'Pine', 'Old Moon'));
+  await new Promise(setImmediate);
+  await h.api.startTrackMix(seed);
+  obsolete.resolve([recommendation]);
+  await pending;
+  assert.deepEqual(
+    h.plays.map((track) => track.id),
+    ['opening', 'seed'],
+  );
+  assert.deepEqual(
+    Array.from(h.queueRef.current, (track) => track.id),
+    ['seed', 'new'],
+  );
+});
+
+test('A taste-excluded track does not start a generic wave in place of a mix', async () => {
+  const seed = song('private', 'Aster', 'Paper Lantern');
+  const next = song('public', 'Birch', 'Winter Rain');
+  const h = waveHarness([[next], []], [], undefined, Date.now, undefined, undefined, false, [
+    { scope: 'track', id: seed.id },
+  ]);
+  await h.api.startTrackMix(seed);
+  assert.equal(h.plays.length, 0);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.toasts[0][0], 'Этот трек исключён из рекомендаций.');
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.calls.length, 0);
+});
+
+test('A refill still passes IPC validation after many distinct artist reactions', async () => {
+  const h = waveHarness([[song('initial', 'Fir', 'Firm Ground')], []]);
+  await h.api.startWave();
+  for (let i = 0; i < 120; i++) {
+    h.api.handleWaveLike(song(`liked-${i}`, `Artist ${i}`, `Title ${i}`));
+  }
+  await h.api.fetchMoreWaveTracks();
+  const context = h.calls[1][3];
+  assert.doesNotThrow(() => validateWaveContext(context));
+  assert.equal(Object.keys(context.artistFeedback).length, 100);
+  assert.equal(context.artistFeedback['artist 0'], undefined);
+  assert.equal(context.artistFeedback['artist 119'], 1);
+});
+
+test('Mood changes keep live playback and manual entries while applying only the latest mode', async () => {
+  const current = song('opening', 'Aster', 'Opening');
+  const oldNext = song('old-next', 'Cedar', 'Old Moon');
+  const manual = createQueueEntry({
+    ...song('manual', 'Birch', 'Long Night'),
+    queueEntryRole: 'manual',
+  });
+  const fresh = song('new', 'Fir', 'Snowfall');
+  const stale = Promise.withResolvers();
+  const chill = Promise.withResolvers();
+  const h = waveHarness([[current, oldNext], () => stale.promise, () => chill.promise, [], []]);
+  await h.api.startWave();
+  const oldUpcoming = h.queueRef.current[1];
+  h.queueRef.current = [...h.queueRef.current, manual];
+  const energy = h.api.changeWaveMood('energy');
+  await new Promise(setImmediate);
+  const calmer = h.api.changeWaveMood('chill');
+  await new Promise(setImmediate);
+  assert.equal(h.calls[1][4].aborted, true);
+  assert.equal(h.api.waveMoodRef.current, 'default');
+  // The old continuation remains available while Chill is being calculated.
+  h.playback.currentTrackRef.current = oldUpcoming;
+  h.queueIndexRef.current = 1;
+  chill.resolve([oldUpcoming, fresh]);
+  await calmer;
+  stale.resolve([song('stale', 'Pine', 'Old Forest')]);
+  await energy;
+  assert.equal(h.api.waveMoodRef.current, 'chill');
+  assert.equal(h.queueRef.current[1], oldUpcoming);
+  assert.deepEqual(
+    Array.from(h.queueRef.current.slice(2), (track) => track.id),
+    ['manual', 'new'],
+  );
+  assert.equal(h.plays.length, 1);
+  h.api.recordWavePlayback(oldUpcoming, 195, 200, 'ended', 'default');
+  await h.api.fetchMoreWaveTracks();
+  assert.ok(!h.calls[3][3].positiveTracks.some((track) => track.id === oldUpcoming.id));
+  await h.api.changeWaveMood('energy');
+  assert.equal(h.api.waveMoodRef.current, 'chill');
+  assert.equal(h.playback.currentTrackRef.current, oldUpcoming);
+  assert.equal(h.continuations.length, 1);
+});
+
+test('Next with no old tail waits for the latest mood even if the old provider ignores cancellation', async () => {
+  const obsolete = Promise.withResolvers();
+  const latest = Promise.withResolvers();
+  const h = waveHarness([
+    [song('opening', 'Aster', 'Paper Lantern')],
+    () => obsolete.promise,
+    () => latest.promise,
+  ]);
+  await h.api.startWave();
+  const replaced = h.api.changeWaveMood('energy');
+  await new Promise(setImmediate);
+  let advanced = false;
+  const next = h.api.fetchMoreWaveTracks().then(() => {
+    advanced = true;
+  });
+  const active = h.api.changeWaveMood('chill');
+  await new Promise(setImmediate);
+  assert.equal(advanced, false);
+  latest.resolve([song('fresh', 'Fir', 'Blue Night')]);
+  await active;
+  await next;
+  assert.equal(h.queueRef.current[1].id, 'fresh');
+  obsolete.resolve([song('unwanted', 'Cedar', 'Old Castle')]);
+  await replaced;
+  assert.equal(h.queueRef.current[1].id, 'fresh');
+  assert.equal(h.calls.length, 3);
+});
+
+test('Hide filters a credited participant from late and later batches, keeping B and manual A', async () => {
+  const duet = song('duet', 'Aster feat. Birch', 'Paper Lantern');
+  const autoA = song('auto-a', 'Aster', 'Blue Night');
+  const soloB = song('solo-b', 'Birch', 'Golden Hour');
+  const manualA = createQueueEntry({
+    ...song('manual-a', 'Aster', 'Pavement'),
+    queueEntryRole: 'manual',
+  });
+  const pending = Promise.withResolvers();
+  const h = waveHarness([
+    [duet, autoA],
+    () => pending.promise,
+    [song('fresh-a', 'Aster', 'North Light'), song('fresh-b', 'Birch', 'Autumn Rain')],
+    [song('return-a', 'Aster', 'Mountain Lake')],
+    [song('new-session', 'Aster', 'Clear Sky')],
+  ]);
+  await h.api.startWave();
+  const current = h.queueRef.current[0];
+  h.queueRef.current = [...h.queueRef.current, manualA];
+  const refill = h.api.fetchMoreWaveTracks();
+  h.api.hideWaveArtist('Aster');
+  pending.resolve([song('late-a', 'Aster', 'Coming Home'), soloB]);
+  await refill;
+  assert.equal(h.queueRef.current[0], current);
+  assert.deepEqual(
+    Array.from(h.queueRef.current, (track) => track.id),
+    ['duet', 'manual-a', 'solo-b'],
+  );
+  await h.api.changeWaveMood('chill');
+  assert.deepEqual(Array.from(h.calls[2][3].hiddenArtistKeys), ['aster']);
+  assert.deepEqual(
+    Array.from(h.queueRef.current.slice(1), (track) => track.id),
+    ['manual-a', 'fresh-b'],
+  );
+  h.toasts.find((toast) => toast[3])[3].run();
+  await new Promise(setImmediate);
+  assert.ok(h.queueRef.current.some((track) => track.id === 'return-a'));
+  h.api.hideWaveArtist('Aster');
+  h.api.stopWave();
+  await h.api.startWave();
+  assert.equal(h.calls.at(-1)[3].hiddenArtistKeys.length, 0);
+});
+
+test('Hidden artists survive a short pause and expire after the existing idle interval', async () => {
+  let now = 1000000;
+  const h = waveHarness(
+    [[song('current', 'Aster', 'Paper Lantern')], [], [], [song('fresh', 'Aster', 'Blue Night')]],
+    [],
+    undefined,
+    () => now,
+  );
+  await h.api.startWave();
+  h.api.hideWaveArtist('Aster');
+  await h.api.fetchMoreWaveTracks();
+  now += WAVE_SESSION_IDLE_MS - 1;
+  await h.api.fetchMoreWaveTracks();
+  assert.deepEqual(Array.from(h.calls.at(-1)[3].hiddenArtistKeys), ['aster']);
+  now += WAVE_SESSION_IDLE_MS;
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.calls.at(-1)[3].hiddenArtistKeys.length, 0);
+  assert.equal(h.queueRef.current.at(-1).id, 'fresh');
+});
+
+test('A worker that already ranked a refill cannot restore a newly hidden artist', async () => {
+  const ready = Promise.withResolvers();
+  const ranked = Promise.withResolvers();
+  const pendingA = song('late-a', 'Aster', 'Copper Lake');
+  const pendingB = song('late-b', 'Birch', 'Cold Spring');
+  const h = waveHarness(
+    [[song('current', 'Cobalt', 'Paper Lantern')], [pendingA, pendingB]],
+    [],
+    undefined,
+    Date.now,
+    undefined,
+    async (...args) => {
+      const result = queue.resequenceWaveQueue(...args);
+      if (result.some((track) => track.id === pendingA.id)) {
+        ready.resolve();
+        await ranked.promise;
+      }
+      return result;
+    },
+  );
+  await h.api.startWave();
+  const request = h.api.fetchMoreWaveTracks();
+  await ready.promise;
+  h.api.hideWaveArtist('Aster');
+  ranked.resolve();
+  await request;
+  assert.deepEqual(
+    Array.from(h.queueRef.current, (track) => track.id),
+    ['current', 'late-b'],
+  );
+});
+
+const trialStorage = () => ({
+  getItem: (key) => (key === WAVE_FULL_REFRESH_EXPERIMENT_KEY ? '1' : null),
+  setItem() {},
+});
+
+function trialQueue(pending, h) {
+  const current = h.queueRef.current[0];
+  const tail = Array.from({ length: pending }, (_, i) =>
+    createQueueEntry({
+      ...song('old-' + i, 'Old artist ' + i, 'Old song ' + i),
+      queueEntryRole: i === 1 || i === 4 ? 'manual' : i === 2 ? undefined : 'wave',
+    }),
+  );
+  // A manually inserted recommendation can still carry its old quality metadata.
+  tail[1].waveRecommendation = current.waveRecommendation;
+  return [current, ...tail];
+}
+
+function triggerEarlyRefresh(h, prefix = '') {
+  for (let i = 0; i < 3; i++)
+    h.api.recordWavePlayback(song(prefix + 'skip-' + i, 'Skip artist'), 5, 200, 'skip');
+}
+
+test('Control appends at 49 and waits at 50+, while the trial replaces only three automatic slots', async () => {
+  const candidates = [0, 1, 2, 3].map((i) =>
+    song('fresh-' + i, 'New artist ' + i, 'Fresh song ' + i),
+  );
+  for (const pending of [49, 50, 55]) {
+    for (const trial of [false, true]) {
+      const h = waveHarness(
+        [[song('current', 'Aster', 'Opening')], candidates],
+        [],
+        trial ? trialStorage() : undefined,
+        Date.now,
+        undefined,
+        async (tracks) => tracks,
+      );
+      await h.api.startWave();
+      const before = trialQueue(pending, h);
+      h.queueRef.current = before;
+      triggerEarlyRefresh(h);
+      await new Promise(setImmediate);
+      triggerEarlyRefresh(h, 'cooldown-');
+      await new Promise(setImmediate);
+      assert.equal(h.calls.length - 1, pending === 49 || trial ? 1 : 0);
+      const after = h.queueRef.current;
+      assert.equal(after.length, pending === 49 ? 51 : before.length);
+      assert.deepEqual(Array.from(after.slice(0, 4)), before.slice(0, 4));
+      assert.equal(after[5], before[5]);
+      assert.equal(
+        after.filter((track) => String(track.id).startsWith('fresh-')).length,
+        pending === 49 ? 1 : trial ? 3 : 0,
+      );
+      assert.deepEqual(
+        Array.from(after.filter((track) => track.queueEntryRole === 'manual')),
+        before.filter((track) => track.queueEntryRole === 'manual'),
+      );
+    }
+  }
+});
+
+test('A trial response cannot replace a newly announced entry and a failed batch leaves the tail in place', async () => {
+  const late = Promise.withResolvers();
+  const fresh = song('fresh', 'Birch', 'Autumn Rain');
+  let stamp = 100000;
+  const h = waveHarness(
+    [
+      [song('current', 'Aster', 'Opening')],
+      () => late.promise,
+      () => {
+        throw Error('Offline');
+      },
+    ],
+    [],
+    trialStorage(),
+    () => stamp,
+    undefined,
+    async (tracks) => tracks,
+  );
+  await h.api.startWave();
+  h.queueRef.current = trialQueue(55, h);
+  triggerEarlyRefresh(h);
+  await new Promise(setImmediate);
+  h.queueIndexRef.current = 3;
+  const announced = h.queueRef.current[4];
+  late.resolve([fresh]);
+  await new Promise(setImmediate);
+  assert.equal(h.queueRef.current[4], announced);
+  assert.equal(h.queueRef.current[6].id, fresh.id);
+  const order = Array.from(h.queueRef.current);
+  stamp += 60000;
+  triggerEarlyRefresh(h, 'later-');
+  await new Promise(setImmediate);
+  assert.deepEqual(Array.from(h.queueRef.current), order);
+  assert.equal(h.calls.length, 3);
+});
 
 test('Novelty changes coalesce in Wave, preserve current and next, and expose the latest policy to Daily', async (t) => {
   const settings = new Map();
@@ -700,7 +1215,7 @@ test('A quick skip adapts later music without replacing the announced next track
     moreJazz,
     { ...song('tail-jazz', 'Third jazz musician'), genre: 'Jazz' },
     rock,
-  ];
+  ].map((track) => ({ ...track, queueEntryRole: 'wave' }));
   h.queueIndexRef.current = 0;
   h.api.recordWavePlayback(current, 5, 200);
   await new Promise((resolve) => setImmediate(resolve));
@@ -724,7 +1239,7 @@ test('Successful listening adapts later music while keeping the current and anno
     rock,
     { ...song('tail-rock', 'Another rock musician'), genre: 'Rock' },
     jazz,
-  ];
+  ].map((track) => ({ ...track, queueEntryRole: 'wave' }));
   h.queueIndexRef.current = 0;
   h.api.recordWavePlayback(current, 185, 200);
   await new Promise((resolve) => setImmediate(resolve));
@@ -818,7 +1333,7 @@ test('Wave source selection is applied to startup, refill, and mismatched provid
     ['youtube', 'youtube'],
   );
   assert.deepEqual(
-    h.queueRef.current.map((track) => track.source),
+    Array.from(h.queueRef.current, (track) => track.source),
     ['youtube', 'youtube'],
   );
 });

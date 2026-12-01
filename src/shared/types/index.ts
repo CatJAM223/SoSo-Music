@@ -18,6 +18,9 @@ export interface Track {
   waveProvenance?: WaveProvenance[];
   waveFamiliarity?: WaveFamiliarity;
   id: number | string;
+  queueEntryId?: string;
+  /** Set when an occurrence is inserted into the queue. */
+  queueEntryRole?: 'wave' | 'manual';
   /** Queue occurrence provenance, separate from provider recording identity. */
   queueOrigin?: PlaybackOrigin;
   title: string;
@@ -80,6 +83,9 @@ export interface WaveBatchContext extends WaveSearchOptions {
   tasteTracks?: Track[];
   /** Providers allowed for this wave, independent of its mood. */
   source?: MusicSource;
+  hiddenArtistKeys?: string[];
+  /** The user-selected seed of an explicit track mix, when allowed by taste settings. */
+  mixSeedId?: string;
   /** Songs with measured listening time, never merely generated candidates. */
   recentTracks?: Track[];
   /** Short-lived exposure hint. These songs remain eligible if no better match exists. */
@@ -119,6 +125,8 @@ export interface Playlist {
   updated_at?: string;
   track_count?: number;
 }
+
+export type PlaylistChanges = Partial<Pick<Playlist, 'name' | 'description' | 'cover_url'>>;
 
 export interface PlaylistTrack {
   recordingId?: string;
@@ -205,6 +213,7 @@ export interface ArtistDetails {
 
 export interface ChartData {
   tracks: { data: Track[] };
+  ranking?: 'music-videos';
   albums?: { data: any[] };
   artists?: { data: any[] };
   playlists?: { data: any[] };
@@ -469,6 +478,9 @@ export interface ElectronAPI {
   captureDesktopShortcut?: (enabled: boolean) => Promise<DesktopControlsStatus>;
   togglePlayerOverlay?: () => Promise<boolean>;
   setPlayerOverlayEnabled?: (enabled: boolean) => Promise<DesktopControlsStatus>;
+  setPlayerOverlayOpacity?: (opacity: number) => Promise<number>;
+  getOverlayOpacity?: () => Promise<number>;
+  onOverlayOpacityChanged?: (callback: (opacity: number) => void) => () => void;
   getOverlayState?: () => Promise<WidgetState | null>;
   getOverlayLayout?: () => Promise<OverlayLayout>;
   saveOverlayLayout?: (layout: OverlayLayout) => Promise<OverlayLayout>;
@@ -689,6 +701,7 @@ export interface ElectronAPI {
   getPlaylists: () => Promise<Playlist[]>;
   getTrackPlaylistIds: (trackId: string | number) => Promise<string[]>;
   createPlaylist: (name: string, description?: string) => Promise<Playlist>;
+  updatePlaylist: (playlistId: string, changes: PlaylistChanges) => Promise<Playlist | null>;
   setPlaylistCover: (playlistId: string, coverUrl: string) => Promise<boolean>;
   deletePlaylist: (playlistId: string) => Promise<boolean>;
   getPlaylistTracks: (playlistId: string) => Promise<PlaylistTrack[]>;

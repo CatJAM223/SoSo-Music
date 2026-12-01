@@ -1,5 +1,21 @@
 # Changelog
 
+### [4.3.1] — 2026-12-01
+
+- Edit a playlist's name, description and artwork from its cover, or delete it after confirmation.
+- Slide track artwork and details in the direction of the previous or next control. Use Shift with the arrow keys to seek five seconds.
+- Batch chart and discovery track selection in the Rust compute core to reduce duplicate matching overhead.
+- Refresh the built-in theme palettes, player surfaces and previews.
+- Restore the translucent title bar and make the playlist edit highlight expand from the cover corner.
+- Keep playlist settings open when the cover picker is cancelled, and improve SoundCloud artwork recovery and the Russian YouTube Music chart fallback.
+- Retry daily picks on the open home page after an empty response or error, and make the seek timestamp easier to read next to the timeline.
+
+### [4.3.0] — 2026-11-30
+
+- Batch My Wave candidate filtering, ordering and duplicate grouping in the Rust compute core.
+- Check daily picks against the entire library and dislike history, including alternate uploads across sources.
+- Normalize song titles, artist credits and release variants in the shared Rust compute core.
+
 ### [4.2.6] — 2026-11-23
 
 - Show matching library and listening history tracks in search suggestions and queue them to play next.
