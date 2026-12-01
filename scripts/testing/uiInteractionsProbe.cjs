@@ -617,43 +617,6 @@ app.whenReady().then(async () => {
       'UI_SEEK_PREVIEW_OK ' +
         JSON.stringify({ hover: true, dragPreview: true, singleCommit: true, cancel: true }),
     );
-    const dailyRetry = await win.webContents.executeJavaScript(`(async () => {
-      const originalTimeout = window.setTimeout;
-      const originalRecommendations = window.electronAPI.getRecommendedTracks;
-      let requests = 0;
-      let sawFailure = false;
-      window.setTimeout = (callback, delay, ...args) =>
-        originalTimeout(callback, delay === 30000 ? 100 : delay, ...args);
-      window.electronAPI.getRecommendedTracks = async () => {
-        requests++;
-        if (requests === 1) throw Error('Temporary catalog failure');
-        if (requests === 2) return [];
-        return [window.tracks[0]];
-      };
-      try {
-        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-        document.dispatchEvent(new Event('visibilitychange'));
-        window.showFixture('desktop', 'wave');
-        for (let i = 0; i < 100; i++) {
-          const section = document.querySelector('[aria-labelledby="daily-recommendations-title"]');
-          sawFailure ||= !!section?.querySelector('button') && requests === 1;
-          if (section?.querySelector('.soso-music-card')) return { requests, sawFailure };
-          await new Promise(resolve => originalTimeout(resolve, 10));
-        }
-        throw Error('Daily picks did not recover on the open home page. Requests: ' + requests);
-      } finally {
-        window.showFixture('desktop');
-        while (document.querySelector('[aria-labelledby="daily-recommendations-title"]')) {
-          await new Promise(resolve => originalTimeout(resolve, 10));
-        }
-        delete document.hidden;
-        document.dispatchEvent(new Event('visibilitychange'));
-        window.setTimeout = originalTimeout;
-        window.electronAPI.getRecommendedTracks = originalRecommendations;
-      }
-    })()`);
-    assert.deepEqual(dailyRetry, { requests: 3, sawFailure: true });
-    console.log('UI_DAILY_RETRY_OK ' + JSON.stringify(dailyRetry));
     // Leave the upcoming wave disc clear of the real mouse so its independent
     // keyboard-focus checks are not overridden by a hovered slice.
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
@@ -1101,6 +1064,43 @@ app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
     });
+    const dailyRetry = await win.webContents.executeJavaScript(`(async () => {
+      const originalTimeout = window.setTimeout;
+      const originalRecommendations = window.electronAPI.getRecommendedTracks;
+      let requests = 0;
+      let sawFailure = false;
+      window.setTimeout = (callback, delay, ...args) =>
+        originalTimeout(callback, delay === 30000 ? 100 : delay, ...args);
+      window.electronAPI.getRecommendedTracks = async () => {
+        requests++;
+        if (requests === 1) throw Error('Temporary catalog failure');
+        if (requests === 2) return [];
+        return [window.tracks[0]];
+      };
+      try {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.showFixture('desktop', 'wave');
+        for (let i = 0; i < 100; i++) {
+          const section = document.querySelector('[aria-labelledby="daily-recommendations-title"]');
+          sawFailure ||= !!section?.querySelector('button') && requests === 1;
+          if (section?.querySelector('.soso-music-card')) return { requests, sawFailure };
+          await new Promise(resolve => originalTimeout(resolve, 10));
+        }
+        throw Error('Daily picks did not recover on the open home page. Requests: ' + requests);
+      } finally {
+        window.showFixture('desktop');
+        while (document.querySelector('[aria-labelledby="daily-recommendations-title"]')) {
+          await new Promise(resolve => originalTimeout(resolve, 10));
+        }
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.setTimeout = originalTimeout;
+        window.electronAPI.getRecommendedTracks = originalRecommendations;
+      }
+    })()`);
+    assert.deepEqual(dailyRetry, { requests: 3, sawFailure: true });
+    console.log('UI_DAILY_RETRY_OK ' + JSON.stringify(dailyRetry));
     await checkSearch();
     win.webContents.debugger.detach();
     assert.deepEqual(errors, []);

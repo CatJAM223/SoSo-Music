@@ -44,7 +44,7 @@ try {
                 ? 'window.mockAudio={likedTrackIds:new Set(),savedAlbumIds:new Set(),followedArtistIds:new Set(),cachedTrackIds:new Set(),playTrack(){}};export const useAudio=()=>window.mockAudio;export const useAudioState=()=>window.mockAudio;export const useAudioControls=()=>window.mockAudio;'
                 : args.path === 'bridge'
                   ? 'export const platformBridge={getLikedTrackIds:async()=>[],getDislikedTrackIds:async()=>[],getSavedAlbums:async()=>[],getFollowedArtists:async()=>[],getLikedTracks:async()=>[],getPlaylists:async()=>[],getListeningHistory:()=>window.historyRead?window.historyRead():Promise.resolve([]),clearListeningHistory:async()=>true};'
-                  : 'export const offlineCacheService={getAllCachedTracks:async()=>{window.offlineReads++;return[];}};export const subscribeOfflineCacheChanges=fn=>{window.offlineListeners.add(fn);return()=>window.offlineListeners.delete(fn);};',
+                  : 'export const offlineTrackKey=id=>String(id);export const offlineCacheService={getAllCachedTracks:async()=>{window.offlineReads++;return[];}};export const subscribeOfflineCacheChanges=fn=>{window.offlineListeners.add(fn);return()=>window.offlineListeners.delete(fn);};',
             loader: 'js',
           }));
         },

@@ -25,7 +25,12 @@ jobs:
       - run: npm run release:check
       - run: npm test
       - run: npm run test:rooms
-      - run: xvfb-run -a npm run test:desktop-bootstrap -- --production
+      - name: Run production bootstrap with Chromium sandbox
+        run: |
+          node -e "require('electron')"
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          xvfb-run -a npm run test:desktop-bootstrap -- --production
       - name: Verify Linux checksums
         working-directory: release
         run: sha256sum --strict --check -- *-linux-*.sha256

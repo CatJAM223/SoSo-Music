@@ -300,10 +300,12 @@ app.whenReady().then(async () => {
     denyPlayer = true;
     await assert.rejects(account.resolve('W0LiTBNjJ_o', {}), /YOUTUBE_AUDIO_LOGIN_REQUIRED/);
     denyPlayer = false;
+    assert.equal(accountPlayerRequests, 2);
+    const beforeRefresh = accountPlayerRequests;
     const refreshed = await account.refresh();
     assert.equal(refreshed.connected, true);
     assert.equal(refreshed.error, undefined);
-    assert.equal(accountPlayerRequests, 3);
+    assert.equal(accountPlayerRequests, beforeRefresh, 'Refreshing does not request a recording');
     assert.equal(external, 0);
 
     // Exercise manual redirects and one fresh signed player request through actual Chromium fetch.
