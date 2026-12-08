@@ -55,6 +55,21 @@ test('A valid saved database restarts with likes, playlists and measured listeni
   assertLibrary(reopened);
   assert.equal(reopened.getPersistenceStatus().state, 'ready');
 });
+
+test('Opening a v1 library adds missing columns and keeps the existing data', async (t) => {
+  const { file } = directory(t);
+  const legacy = await seeded(t, file);
+  legacy.db.run('ALTER TABLE liked_tracks DROP COLUMN album_id;');
+  legacy.db.run('ALTER TABLE playlists DROP COLUMN cover_url;');
+  legacy.db.run('PRAGMA user_version = 1;');
+  fs.writeFileSync(file, legacy.db.export());
+
+  const reopened = await database(t, file);
+  assertLibrary(reopened);
+  assert.equal(reopened.db.exec('PRAGMA user_version')[0].values[0][0], 3);
+  assert.equal(reopened.getLikedTracks()[0].album_id, null);
+  assert.equal(reopened.getPlaylists()[0].cover_url, null);
+});
 test('Quit skips a clean library and flushes the last pending change without a new revision', async (t) => {
   const { file } = directory(t);
   const db = new DatabaseManager(file);

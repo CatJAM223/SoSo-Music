@@ -548,8 +548,9 @@ app.whenReady().then(async () => {
       'window.showFixture("desktop");window.updateFixture({currentTrack:window.tracks[0],isPlaying:false});new Promise(r=>setTimeout(r,300))',
     );
     const seekRect = await win.webContents.executeJavaScript(
-      '(()=>{const r=document.querySelector(".soso-timeline").getBoundingClientRect();return{x:r.x,y:r.y+r.height/2,width:r.width};})()',
+      '(()=>{const r=document.querySelector(".soso-timeline").getBoundingClientRect();return{x:r.x,y:r.y+r.height/2,width:r.width,railHeight:document.querySelector(".soso-timeline-rail").getBoundingClientRect().height};})()',
     );
+    assert.equal(seekRect.railHeight, 5);
     const seekInput = (type, fraction, button = 'left') =>
       win.webContents.sendInputEvent({
         type,
@@ -562,14 +563,28 @@ app.whenReady().then(async () => {
       '(async()=>{for(let i=0;i<20&&!document.querySelector("[data-seek-preview]");i++)await new Promise(r=>setTimeout(r,10));return document.querySelector("[data-seek-preview]")?.textContent ?? JSON.stringify({rect:document.querySelector(".soso-timeline").getBoundingClientRect().toJSON(),active:document.querySelector(".soso-timeline").getAttribute("aria-disabled")});})()',
     );
     assert.match(preview, /1:4[78]/);
-    const previewLayout = await win.webContents.executeJavaScript(`(() => {
+    const previewLayout = await win.webContents.executeJavaScript(`(async () => {
+      await new Promise(resolve => setTimeout(resolve, 180));
       const label = document.querySelector('[data-seek-preview]');
       const bounds = label.getBoundingClientRect();
-      const rail = document.querySelector('.soso-timeline-rail').getBoundingClientRect();
+      const railElement = document.querySelector('.soso-timeline-rail');
+      const rail = railElement.getBoundingClientRect();
+      const thumb = document.querySelector('.soso-timeline-thumb');
       const style = getComputedStyle(label);
+      const palette = document.createElement('span');
+      palette.style.backgroundColor = 'var(--bg-card)';
+      palette.style.color = 'var(--text-primary)';
+      label.append(palette);
+      const paletteStyle = getComputedStyle(palette);
+      const themeColors = [paletteStyle.backgroundColor, paletteStyle.color];
+      palette.remove();
       return {
         gap: rail.top - bounds.bottom,
         center: (bounds.left + bounds.right) / 2,
+        railHeight: rail.height,
+        railIsolation: getComputedStyle(railElement).isolation,
+        thumbZIndex: getComputedStyle(thumb).zIndex,
+        themeColors,
         background: style.backgroundColor,
         color: style.color,
         opacity: style.opacity,
@@ -577,8 +592,10 @@ app.whenReady().then(async () => {
     })()`);
     assert.ok(previewLayout.gap >= 5 && previewLayout.gap <= 10, JSON.stringify(previewLayout));
     assert.ok(Math.abs(previewLayout.center - (seekRect.x + seekRect.width * 0.6)) <= 1);
-    assert.equal(previewLayout.background, 'rgb(21, 21, 26)');
-    assert.equal(previewLayout.color, 'rgb(255, 255, 255)');
+    assert.equal(previewLayout.railHeight, 8);
+    assert.equal(previewLayout.railIsolation, 'isolate');
+    assert.equal(previewLayout.thumbZIndex, '1');
+    assert.deepEqual([previewLayout.background, previewLayout.color], previewLayout.themeColors);
     assert.equal(previewLayout.opacity, '1');
     seekInput('mouseDown', 0.6);
     await win.webContents.executeJavaScript(

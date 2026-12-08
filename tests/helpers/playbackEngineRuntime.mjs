@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as queuePolicy from '../../src/shared/compute/queuePolicy.ts';
+import * as rustCore from '../../src/shared/compute/rustCore.ts';
 
 // Exercise the production engine directly. No React lifecycle or playback logic is simulated.
 export function playbackEngineRuntime(url, bindings, globals = {}) {
+  bindings['../compute/queuePolicy.ts'] ??= queuePolicy;
+  bindings['../compute/rustCore.ts'] ??= rustCore;
   bindings['./preparedAudio.ts'] ??= {
     source: new URL('../../src/shared/services/preparedAudio.ts', import.meta.url),
   };

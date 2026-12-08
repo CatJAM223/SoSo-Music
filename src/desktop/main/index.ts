@@ -1,10 +1,9 @@
 import { OfflineAudioFiles } from './services/offlineAudioFiles';
-import { StreamRequestRegistry as AudioDownloadRegistry } from './services/streamRequestRegistry';
+import { registerAudioFilesHandlers } from './ipc/audioFilesHandlers';
 import { restrictedIpc } from './ipc/restrictedIpc';
-import { configureRecordingCatalog, identifyCatalogTracks } from './services/recordingCatalog';
+import { configureRecordingCatalog } from './services/recordingCatalog';
 import { ListeningRooms } from './services/listeningRooms';
 const listeningRooms = new ListeningRooms();
-import { isChartRegion } from '../../shared/utils/chartRegions';
 import { isSoundCloudUrl } from '../../shared/utils/soundcloudUrl';
 import { startAppUpdateMonitor } from './services/appUpdateMonitor';
 import { DesktopControls } from './services/desktopControls';
@@ -19,9 +18,6 @@ import { registerLibraryHandlers } from './ipc/libraryHandlers';
 import { registerLyricsHandlers } from './ipc/lyricsHandlers';
 import { initializeRustCompute } from '../../shared/compute/waveSongMatrix';
 import { registerWaveHandlers } from './ipc/waveHandlers';
-import { validateWaveContext } from './ipc/waveInput';
-import { readWaveMethodScores, readWaveNovelty } from '../../shared/types/wavePolicy';
-import { attributeWaveBatch, readWaveRecommendation } from '../../shared/services/waveQuality';
 import { electronFetch } from './services/electronFetch.ts';
 import {
   app,
@@ -46,16 +42,7 @@ import { WaveEngine } from './services/waveEngine';
 import { LibraryTasteService } from './services/libraryTaste';
 import { registerLibraryTasteHandlers } from './ipc/libraryTasteHandlers';
 import { registerTastePolicyHandlers } from './ipc/tastePolicyHandlers';
-import { createDailyDislikePolicy } from '../../shared/utils/dailyDislikes';
-import { DAILY_HISTORY_LIMIT, orderDailyRepeats } from '../../shared/utils/dailyRecommendations';
-import { createTasteTrackExclusionMatcher } from '../../shared/utils/tastePolicy';
-import { recordingKey } from '../../shared/types/musicDomain';
-import { waveMemoryTrack } from '../../shared/services/waveMemory';
-import { MusicAggregatorService } from './services/musicAggregator';
-import { StreamRequestRegistry } from './services/streamRequestRegistry.ts';
-import { sharedStreamResolver } from './services/sharedStreamResolver.ts';
-const streamRequestRegistry = new StreamRequestRegistry();
-import { registerSearchHandlers } from './ipc/searchHandlers';
+import { registerCatalogHandlers } from './ipc/catalogHandlers';
 import { LocalListenServer } from './services/localListenServer';
 import { configureListenProtocol } from './services/listenProtocol';
 import { clearYouTubeSessionCache } from './services/youtubeSessionCache';
@@ -77,7 +64,6 @@ import {
   setDesktopNetworkRecovery,
   setYouTubeSessionReset,
 } from './services/desktopFetch';
-import { downloadAudioBytes } from './services/audioDownload';
 import { youtubeAccountMediaUserAgent } from './services/youtubeWatchPage';
 import { describeYouTubeMediaRequest } from './services/youtubeNetworkDiagnostics';
 import {
@@ -86,7 +72,6 @@ import {
   cancelVkPlaylistRead,
 } from './services/playlistImport';
 import type { Track } from '../../shared/types';
-import { normalizeWaveSeed } from '../../shared/utils/waveRecommendations';
 
 // Enforce single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -676,315 +661,7 @@ function registerIpcHandlers() {
     return mainWindow?.isMaximized() || false;
   });
 
-  // Multi-Source Music API handlers (SoundCloud + YouTube Music / Source-filtered)
-  registerSearchHandlers(ipcMain, MusicAggregatorService);
-  ipcMain.handle('music:getCharts', async (_event, region: unknown = 'GLOBAL') => {
-    if (!isChartRegion(region)) throw new Error('Unknown chart region');
-    return await MusicAggregatorService.getCharts(region);
-  });
-
-  ipcMain.handle('music:getGenres', async () => {
-    return await MusicAggregatorService.getGenres();
-  });
-
-  ipcMain.handle(
-    'music:getGenreTracks',
-    async (_event: any, genreId: number | string, source?: any) => {
-      return await MusicAggregatorService.getGenreTracks(genreId, source);
-    },
-  );
-
-  ipcMain.handle('music:getAutocomplete', async (_event, query: unknown, source: unknown) => {
-    if (typeof query !== 'string' || !query.trim() || query.length > 500) return [];
-    const suggestions = await MusicAggregatorService.getAutocomplete(
-      query.trim(),
-      source === 'youtube' || source === 'soundcloud' ? source : 'all',
-    );
-    return suggestions.map((item) =>
-      item.track ? { ...item, track: identifyCatalogTracks([item.track])[0] } : item,
-    );
-  });
-
-  ipcMain.handle(
-    'music:getOfficialVideoClip',
-    async (_event: any, artist: string, title: string, apiKey?: string) => {
-      if (!artist || !title) return null;
-      return await MusicAggregatorService.getOfficialVideoClip(artist, title, apiKey);
-    },
-  );
-
-  ipcMain.handle(
-    'music:getVideoStream',
-    async (_event: any, videoId: string, options?: { forceRefresh?: boolean }) => {
-      if (typeof videoId !== 'string' || !/^(?:yt_)?[a-zA-Z0-9_-]{11}$/.test(videoId)) return '';
-      return await YouTubeMusicService.resolveDirectVideoStream(
-        videoId,
-        false,
-        options?.forceRefresh === true,
-      );
-    },
-  );
-
-  ipcMain.handle(
-    'music:getArtist',
-    async (_event: any, idOrName: string | number, artistName?: string, artistSource?: string) => {
-      return await MusicAggregatorService.getArtist(idOrName, artistName, artistSource);
-    },
-  );
-
-  ipcMain.handle(
-    'music:getArtistAllTracks',
-    async (_event: any, idOrName: string | number, artistName?: string, artistSource?: string) => {
-      return await MusicAggregatorService.getArtistAllTracks(idOrName, artistName, artistSource);
-    },
-  );
-
-  ipcMain.handle(
-    'music:getAlbumTracks',
-    async (_event: any, albumId?: string | number, albumTitle?: string, artistName?: string) => {
-      return await MusicAggregatorService.getAlbumTracks(albumId, albumTitle, artistName);
-    },
-  );
-
-  ipcMain.handle(
-    'music:getRecommendedTracks',
-    async (
-      _event,
-      previousIds: unknown,
-      previousTracks: unknown,
-      requestOptions?: {
-        source?: unknown;
-        retainedTracks?: unknown;
-        novelty?: unknown;
-        methodScores?: unknown;
-        tasteRevision?: unknown;
-      },
-    ) => {
-      const source =
-        requestOptions?.source === 'youtube' || requestOptions?.source === 'soundcloud'
-          ? requestOptions.source
-          : 'all';
-      const adaptive =
-        requestOptions?.novelty === undefined
-          ? undefined
-          : {
-              novelty: requestOptions.novelty,
-              methodScores: requestOptions.methodScores,
-            };
-      if (adaptive) validateWaveContext(adaptive);
-      const novelty = readWaveNovelty(adaptive?.novelty);
-      const tastePolicy = dbManager.getTastePolicy();
-      const revision = novelty ? tastePolicy.revision : undefined;
-      const tasteExcluded = createTasteTrackExclusionMatcher(tastePolicy);
-      const dislikedTracks = dbManager.getDislikedWaveTracks();
-      const dailyPolicy = createDailyDislikePolicy(dislikedTracks);
-      const dislikedIds = dbManager.getDislikedTrackIds();
-      const disliked = new Set(dislikedIds.map(String));
-      const normalize = (rows: any[]) =>
-        rows
-          .map(normalizeWaveSeed)
-          .filter((track): track is Track =>
-            Boolean(track && !disliked.has(String(track.id)) && dailyPolicy.accepts(track)),
-          );
-      const savedLikes = dbManager.getLikedTracks();
-      const tasteLiked = new Set(
-        dbManager.getTasteLikedTracks(savedLikes).map((row) => String(row.deezer_id || row.id)),
-      );
-      const allLikes: Track[] = [];
-      const likes: Track[] = [];
-      for (const row of savedLikes) {
-        const track = normalizeWaveSeed(row);
-        if (!track || disliked.has(String(track.id)) || !dailyPolicy.accepts(track)) continue;
-        allLikes.push(track);
-        if (tasteLiked.has(String(track.id))) likes.push(track);
-      }
-      const seeds = [
-        ...new Map(
-          [...likes, ...normalize(dbManager.getWaveTasteTracks(30))].map((track) => [
-            String(track.id),
-            track,
-          ]),
-        ).values(),
-      ];
-      const artists = [
-        ...dbManager.getFollowedArtists(),
-        ...dbManager.getScrobbledTopArtists(15).filter((artist) => artist.score > 0),
-      ].filter((artist) => dailyPolicy.acceptsArtist(artist.name));
-      if (!seeds.length && !artists.length) return [];
-      const recent = normalize(
-        dbManager.getListeningHistory(40, true).map((row) => ({ ...row, id: row.track_id })),
-      );
-      const playlistTracks = dbManager
-        .getPlaylistRecommendationTracks()
-        .map(normalizeWaveSeed)
-        .filter((track): track is Track => track !== null);
-      const playlistRecordings = new Set(playlistTracks.map(recordingKey));
-      const candidateAllowed = (track: Track) =>
-        !tasteExcluded(track) && !playlistRecordings.has(recordingKey(track));
-      const previous = Array.isArray(previousIds)
-        ? previousIds
-            .slice(-DAILY_HISTORY_LIMIT)
-            .filter(
-              (id) =>
-                (typeof id === 'string' && id.length <= 128) ||
-                (typeof id === 'number' && Number.isFinite(id)),
-            )
-        : [];
-      const excluded = [
-        ...dislikedIds,
-        ...allLikes.map((track) => track.id),
-        ...recent.map((track) => track.id),
-        ...playlistTracks.map((track) => track.id),
-        ...tastePolicy.exclusions.filter((rule) => rule.scope === 'track').map((rule) => rule.id),
-      ];
-      const previousSongs = Array.isArray(previousTracks)
-        ? previousTracks
-            .slice(-DAILY_HISTORY_LIMIT)
-            .map(waveMemoryTrack)
-            .filter((track): track is Track => track !== null)
-        : [];
-      const selectionExclusions = [...allLikes, ...recent, ...playlistTracks];
-      const previousSet = new Set(
-        [...previous, ...previousSongs.map((track) => track.id)].map(String),
-      );
-      const adaptiveOptions = novelty
-        ? {
-            novelty,
-            methodScores:
-              requestOptions?.tasteRevision === revision
-                ? readWaveMethodScores(adaptive?.methodScores)
-                : undefined,
-            tasteTracks: [
-              ...likes.slice(0, 24).map((track) => ({ ...track, waveSeedWeight: 2 })),
-              ...seeds.slice(0, 30),
-            ],
-          }
-        : {};
-      const retained = normalize(
-        Array.isArray(requestOptions?.retainedTracks)
-          ? requestOptions.retainedTracks.slice(0, 5)
-          : [],
-      )
-        .filter(candidateAllowed)
-        .filter((track) => source === 'all' || track.source === source)
-        .map((track) => ({
-          ...track,
-          waveRecommendation: track.waveRecommendation
-            ? readWaveRecommendation(track.waveRecommendation)
-            : undefined,
-        }));
-      const select = (candidates: Track[], known: Track[], preserve: number) =>
-        dailyPolicy.selectAsync(
-          candidates.filter(candidateAllowed),
-          known,
-          preserve,
-          () => new Promise<void>((resolve) => setImmediate(resolve)),
-          true, // The same exclusion list is used for all refills in this request.
-        );
-      const kept = await select(retained, selectionExclusions, retained.length);
-      const candidates: Track[] = [];
-      let selected = kept;
-      const fetchBatch = async (fresh: boolean) =>
-        identifyCatalogTracks(
-          await WaveEngine.getWaveBatch(
-            'default',
-            seeds,
-            [
-              ...excluded,
-              ...(fresh ? previousSet : []),
-              ...kept.map((track) => track.id),
-              ...candidates.map((track) => track.id),
-            ],
-            artists,
-            dislikedTracks,
-            {
-              source,
-              ...adaptiveOptions,
-              offeredTracks: kept,
-              recentTracks: fresh ? [...recent, ...previousSongs] : recent,
-              artistFeedback: dailyPolicy.artistFeedback,
-            },
-            false,
-            undefined,
-            fresh ? undefined : previousSongs,
-          ),
-        );
-      const selectFresh = (tracks: Track[]) =>
-        select(
-          [
-            ...kept,
-            ...orderDailyRepeats(
-              tracks.filter((track) => !previousSet.has(String(track.id))),
-              previousSongs,
-              true,
-            ),
-          ],
-          selectionExclusions,
-          kept.length,
-        );
-      let added = 1;
-      for (let attempt = 0; dailyPolicy.needsMore(selected.length, attempt, added); attempt++) {
-        const batch = await fetchBatch(true);
-        const ids = new Set(candidates.map((track) => String(track.id)));
-        const extra = batch.filter((track) => !ids.has(String(track.id)));
-        added = extra.length;
-        candidates.push(...extra);
-        selected = await selectFresh(candidates);
-      }
-      if (selected.length < 5 && previousSongs.length) {
-        const fallback = await fetchBatch(false);
-        selected = await selectFresh([...candidates, ...fallback]);
-        if (selected.length < 5) {
-          const repeats = orderDailyRepeats(fallback, previousSongs);
-          selected = await select([...selected, ...repeats], selectionExclusions, selected.length);
-        }
-      }
-      if (!novelty || revision === undefined) return selected;
-      return attributeWaveBatch(
-        selected,
-        'default',
-        artists.map((artist) => artist.name),
-        (event) => {
-          PlaybackLogger.info('[Wave:Quality]', event);
-        },
-        undefined,
-        {
-          source,
-          revision,
-          enabled: true,
-          surface: 'daily',
-        },
-      );
-    },
-  );
-
-  ipcMain.handle('music:cancelStreamResolve', (event: any, requestId: unknown) => {
-    streamRequestRegistry.cancel(event.sender, requestId);
-  });
-  ipcMain.handle(
-    'music:getFullStreamUrl',
-    async (event: any, track: any, options?: any, requestId?: unknown) => {
-      if (!track || typeof track !== 'object') return null;
-      const request = streamRequestRegistry.begin(event.sender, requestId);
-      try {
-        const url = await sharedStreamResolver.resolve(
-          track,
-          options || {},
-          request.signal,
-          (item, settings) => MusicAggregatorService.getFullStreamUrl(item, settings),
-        );
-        request.signal.throwIfAborted();
-        if (url && (track.source === 'youtube' || String(track.id).startsWith('yt_'))) {
-          const gainDb = YouTubeMusicService.getRecordingGain(String(track.id));
-          if (gainDb !== undefined && !event.sender.isDestroyed())
-            event.sender.send('music:trackLoudness', { trackId: track.id, gainDb });
-        }
-        return url;
-      } finally {
-        request.finish();
-      }
-    },
-  );
+  registerCatalogHandlers(ipcMain, dbManager);
 
   ipcMain.handle('playlist:readExternal', (_event, url: string) => loadExternalPlaylist(url));
   ipcMain.handle('playlist:readVkInWindow', (_event, url: string) =>
@@ -1042,61 +719,18 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('app:selectZapretFile', async () => {
-    return await ZapretService.selectCustomFile();
+    const selection = await dialog.showOpenDialog({
+      title: 'Выберите файл list-general.txt утилиты Zapret',
+      filters: [
+        { name: 'Текстовые списки Zapret', extensions: ['txt'] },
+        { name: 'Все файлы', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    return ZapretService.selectCustomFile(selection.canceled ? undefined : selection.filePaths[0]);
   });
 
-  const audioDownloads = new AudioDownloadRegistry();
-  ipcMain.handle('music:downloadAudioFile', async (event, url: string, requestId: string) => {
-    const lease = audioDownloads.begin(event.sender, requestId);
-    try {
-      return await offlineAudioFiles.download(url, lease.signal, (receivedBytes, totalBytes) => {
-        if (!event.sender.isDestroyed())
-          event.sender.send('music:audioDownloadProgress', {
-            requestId,
-            receivedBytes,
-            totalBytes,
-          });
-      });
-    } finally {
-      lease.finish();
-    }
-  });
-  ipcMain.handle('music:offlineAudioUrl', (_event, id: string) => offlineAudioFiles.url(id));
-  ipcMain.handle('music:removeOfflineAudio', (_event, id: string) => offlineAudioFiles.remove(id));
-  ipcMain.handle('music:cancelAudioDownload', (event, requestId: string) => {
-    audioDownloads.cancel(event.sender, requestId);
-  });
-  ipcMain.handle(
-    'music:downloadAudioBuffer',
-    async (_event: any, url: string, requestId?: string, maxBytes?: number) => {
-      const progressRequestId =
-        typeof requestId === 'string' && /^[\w-]{1,80}$/.test(requestId) ? requestId : undefined;
-      if (!url || typeof url !== 'string') return null;
-      const lease = audioDownloads.begin(_event.sender, requestId);
-      try {
-        return await downloadAudioBytes(url, {
-          signal: lease.signal,
-          maxBytes,
-          onProgress: progressRequestId
-            ? (receivedBytes, totalBytes) => {
-                if (!_event.sender.isDestroyed()) {
-                  _event.sender.send('music:audioDownloadProgress', {
-                    requestId: progressRequestId,
-                    receivedBytes,
-                    totalBytes,
-                  });
-                }
-              }
-            : undefined,
-        });
-      } catch (error) {
-        console.warn('[Main] Audio download failed:', error);
-        return null;
-      } finally {
-        lease.finish();
-      }
-    },
-  );
+  registerAudioFilesHandlers(ipcMain, offlineAudioFiles);
 
   registerLibraryHandlers(ipcMain, dbManager);
 

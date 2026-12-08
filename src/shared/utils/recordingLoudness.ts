@@ -1,60 +1,86 @@
+import type { LoudnessStats } from '../compute/audioCore.ts';
+import { runJsonCompute } from '../compute/jsonCompute.ts';
+import { requireRustCompute } from '../compute/rustCore.ts';
+
 export const normalizationGain = (db: number): number =>
-  Number.isFinite(db) ? Math.pow(10, Math.max(-24, Math.min(18, db)) / 20) : 1;
+  requireRustCompute().loudness_multiplier(db);
+
 export function recordingKey(track: { id: string | number; source?: string }): string {
   const id = String(track.id || '');
   return id && id.length < 120
     ? (track.source || (id.startsWith('yt_') ? 'youtube' : 'soundcloud')) + ':' + id
     : '';
 }
-export interface LoudnessRecord {
-  db: number;
-  at: number;
+export interface RecordingAnalysis {
+  previous: Pick<LoudnessStats, 'samples' | 'blocks' | 'gainDb'> | null;
+  profileDb: number | null;
 }
+
+export function analyzeRecordingLoudness(
+  stats: LoudnessStats,
+  analysis: RecordingAnalysis | null,
+  duration: number,
+  appliedDb: number,
+  ended = false,
+): { analysis: RecordingAnalysis; persistDb: number | null; liveDb: number | null } {
+  return runJsonCompute('loudness_profile', {
+    op: 'analyze',
+    stats,
+    analysis,
+    duration: Number.isFinite(duration) ? duration : null,
+    appliedDb,
+    ended,
+  });
+}
+
+type Profile = { db: number; at: number; validated: boolean };
+type Rows = [string, Profile][];
+
 export class LoudnessProfiles {
-  private profiles = new Map<string, LoudnessRecord>();
-  static readonly LIMIT = 128;
   static readonly STORAGE_KEY = 'soso_recording_loudness_v2';
-  private storage?: Pick<Storage, 'getItem' | 'setItem'>;
-  private now: () => number;
+  private rows: Rows = [];
+  private readonly storage?: Pick<Storage, 'getItem' | 'setItem'>;
+  private readonly now: () => number;
+
   constructor(storage?: Pick<Storage, 'getItem' | 'setItem'>, now = () => Date.now()) {
     this.storage = storage;
     this.now = now;
+    let raw: string | null | undefined;
     try {
-      const raw = storage?.getItem(LoudnessProfiles.STORAGE_KEY);
-      if (!raw || raw.length > 40000) return;
-      const rows: unknown = JSON.parse(raw);
-      if (!Array.isArray(rows)) return;
-      for (const row of rows.slice(-LoudnessProfiles.LIMIT)) {
-        if (
-          Array.isArray(row) &&
-          typeof row[0] === 'string' &&
-          row[0].length < 160 &&
-          Number.isFinite(row[1]?.db) &&
-          row[1].db >= -24 &&
-          row[1].db <= 18 &&
-          Number.isFinite(row[1]?.at) &&
-          row[1].at <= this.now() &&
-          this.now() - row[1].at < 30 * 86400000
-        ) {
-          this.profiles.set(row[0], row[1]);
-        }
-      }
+      raw = storage?.getItem(LoudnessProfiles.STORAGE_KEY);
     } catch {
-      /* Storage failure must not interfere with playback. */
+      return;
     }
+    if (raw)
+      this.rows = runJsonCompute<Rows>('loudness_profile', { op: 'restore', raw, now: now() });
   }
+
   get(key: string): number | null {
-    const value = this.profiles.get(key);
-    return value && this.now() - value.at < 30 * 86400000 ? value.db : null;
+    return this.lookup(key)?.db ?? null;
   }
-  set(key: string, db: number): void {
-    if (!key || key.length >= 160 || !Number.isFinite(db)) return;
-    this.profiles.delete(key);
-    this.profiles.set(key, { db: Math.max(-24, Math.min(18, db)), at: this.now() });
-    while (this.profiles.size > LoudnessProfiles.LIMIT)
-      this.profiles.delete(this.profiles.keys().next().value!);
+
+  lookup(key: string): Profile | null {
+    return runJsonCompute('loudness_profile', {
+      op: 'read',
+      rows: this.rows,
+      key,
+      now: this.now(),
+    });
+  }
+
+  set(key: string, db: number): number | null {
+    const updated = runJsonCompute<Rows | null>('loudness_profile', {
+      op: 'write',
+      rows: this.rows,
+      key,
+      db: Number.isFinite(db) ? db : null,
+      now: this.now(),
+    });
+    if (!updated) return null;
+    this.rows = updated;
     try {
-      this.storage?.setItem(LoudnessProfiles.STORAGE_KEY, JSON.stringify([...this.profiles]));
+      this.storage?.setItem(LoudnessProfiles.STORAGE_KEY, JSON.stringify(updated));
     } catch {}
+    return updated[updated.length - 1][1].db;
   }
 }

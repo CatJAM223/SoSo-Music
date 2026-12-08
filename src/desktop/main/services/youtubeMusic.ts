@@ -1,5 +1,4 @@
 import { timeYouTubeResolve } from './youtubeResolveTiming.ts';
-import { recordResolvedAlias } from './recordingCatalog.ts';
 import {
   assertStreamResolveActive,
   currentStreamResolveSignal,
@@ -26,7 +25,6 @@ import type {
 import { cleanDiscoveryTracks } from '../../../shared/utils/discoveryTracks.ts';
 import { readYouTubeCatalogPage } from '../../../shared/services/parsers/youtubeCatalog.ts';
 import { isValidTrackForArtist } from '../../../shared/services/parsers/soundCloudParser.ts';
-import { matchesImportedRecording } from '../../../shared/utils/recordingIdentity.ts';
 import { isTitleMatch } from '../../../shared/utils/artistParser.ts';
 
 import { PlaybackLogger } from './playbackLogger.ts';
@@ -37,6 +35,7 @@ import { recoverDesktopNetwork, resetDesktopYouTubeSession } from './desktopFetc
 import {
   classifyYouTubeAudioAccessError,
   getYouTubeAudioAccessError,
+  YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE,
 } from '../../../shared/utils/youtubeAudioAccessError.ts';
 import {
   getVideoPlaybackError,
@@ -85,11 +84,6 @@ export class YouTubeMusicService {
     64,
     (value) => value.expiresAt,
   );
-  private static unavailableRecordings = new BoundedMap<string, number>(128, (value) => value);
-  private static replacementRecordings = new BoundedMap<
-    string,
-    { track: Track; expiresAt: number }
-  >(128, (value) => value.expiresAt);
   private static artistCatalogCache = new BoundedMap<
     string,
     { details: ArtistDetails; expiresAt: number }
@@ -97,7 +91,7 @@ export class YouTubeMusicService {
   private static artistCatalogRequests = new Map<string, Promise<ArtistDetails | null>>();
   private static streamCache = new BoundedMap<
     string,
-    { url: string; expiresAt: number; via?: 'account' | 'anonymous' }
+    { url: string; expiresAt: number; via?: 'account' | 'anonymous'; client?: 'TVHTML5' }
   >(128, (entry) => entry.expiresAt);
   private static videoStreamRequests = new Map<string, Promise<string>>();
   private static videoStreamCache = new BoundedMap<string, { url: string; expiresAt: number }>(
@@ -106,11 +100,7 @@ export class YouTubeMusicService {
   );
   private static recordingGain = new Map<string, number>();
   public static getRecordingGain(videoId: string): number | undefined {
-    const id = this.cleanVideoId(videoId);
-    const replacement = this.replacementRecordings.get(id);
-    return this.recordingGain.get(
-      replacement ? this.cleanVideoId(String(replacement.track.id)) : id,
-    );
+    return this.recordingGain.get(this.cleanVideoId(videoId));
   }
   private static videoDurationCache = new BoundedMap<string, number>(1000);
   private static STREAM_CACHE_TTL = 7 * 60 * 1000;
@@ -140,14 +130,13 @@ export class YouTubeMusicService {
 
   public static getStreamRoute(
     videoId: string,
-  ): { via: 'account' | 'anonymous'; client: 'WEB' | 'VISIONOS' } | undefined {
-    const id = this.cleanVideoId(videoId);
-    const replacement = this.replacementRecordings.get(id);
-    const stream = this.streamCache.get(
-      replacement ? this.cleanVideoId(String(replacement.track.id)) : id,
-    );
+  ): { via: 'account' | 'anonymous'; client: 'WEB' | 'VISIONOS' | 'TVHTML5' } | undefined {
+    const stream = this.streamCache.get(this.cleanVideoId(videoId));
     if (!stream?.via || Date.now() >= stream.expiresAt) return undefined;
-    return { via: stream.via, client: stream.via === 'account' ? 'WEB' : 'VISIONOS' };
+    return {
+      via: stream.via,
+      client: stream.client ?? (stream.via === 'account' ? 'WEB' : 'VISIONOS'),
+    };
   }
 
   private static logStreamRoute(videoId: string, cache: 'hit' | 'miss'): void {
@@ -181,8 +170,6 @@ export class YouTubeMusicService {
     this.videoStreamCache.clear();
     this.videoStreamRequests.clear();
     this.audioAccessFailures.clear();
-    this.unavailableRecordings.clear();
-    this.replacementRecordings.clear();
     this.artistCatalogCache.clear();
     this.searchCache.clear();
     this.discoverySongsCache.clear();
@@ -482,6 +469,7 @@ export class YouTubeMusicService {
     }
 
     let accountDeliveryRejected = false;
+    let accountFormatUnavailable = false;
     if (this.accountResolver) {
       let accountStream: YouTubeAccountStream | null = null;
       try {
@@ -503,6 +491,7 @@ export class YouTubeMusicService {
           throw error;
         }
         const cause = error && typeof error === 'object' && 'cause' in error ? error.cause : null;
+        accountFormatUnavailable = cause instanceof Error && cause.message === 'no-supported-audio';
         accountDeliveryRejected = !!(
           cause &&
           typeof cause === 'object' &&
@@ -545,6 +534,7 @@ export class YouTubeMusicService {
           url: accountStream.url,
           expiresAt: Date.now() + this.STREAM_CACHE_TTL,
           via: 'account',
+          client: accountStream.client,
         });
         this.logStreamRoute(cleanVid, 'miss');
         return accountStream.url;
@@ -624,7 +614,11 @@ export class YouTubeMusicService {
         PlaybackLogger.warn(
           `[YouTubeMusic] Track ${cleanVid} playability status: ${status}${reason ? ` (${reason})` : ''} after ${Date.now() - startMs}ms`,
         );
-        const accessCode = classifyYouTubeAudioAccessError(json.playabilityStatus);
+        const anonymousAccess = classifyYouTubeAudioAccessError(json.playabilityStatus);
+        const accessCode =
+          anonymousAccess && accountFormatUnavailable
+            ? YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE
+            : anonymousAccess;
         if (accessCode) {
           // Prefetch reports the challenge; active playback can attempt one session reset.
           if (epoch !== this.sessionEpoch) throw new YouTubeAudioSessionChanged();
@@ -641,8 +635,6 @@ export class YouTubeMusicService {
             this.audioAccessFailures.delete(this.audioAccessFailures.keys().next().value!);
           throw new Error(accessCode);
         }
-        if (status === 'UNPLAYABLE' && !/premium|payment|purchase|paid|подписк|оплат/i.test(reason))
-          this.unavailableRecordings.set(cleanVid, Date.now() + 2 * 60 * 1000);
         if (!isRetry && !reason.includes('Music Premium') && status === 'UNPLAYABLE') {
           return await streamWait(
             this.requestDirectAudioStream(cleanVid, true, forceRefresh, formatOptions),
@@ -813,6 +805,7 @@ export class YouTubeMusicService {
     const epoch = this.sessionEpoch;
 
     try {
+      let accountFormatUnavailable = false;
       if (this.accountVideoResolver) {
         try {
           const stream = await this.accountVideoResolver(cleanVid);
@@ -837,6 +830,9 @@ export class YouTubeMusicService {
           if (epoch !== this.sessionEpoch) return '';
           if (getYouTubeAudioAccessError(error) === 'age-restricted')
             throw new Error(VIDEO_AGE_RESTRICTED);
+          const cause = error instanceof Error && 'cause' in error ? error.cause : null;
+          accountFormatUnavailable =
+            cause instanceof Error && cause.message === 'no-supported-video';
           PlaybackLogger.warn(
             '[YouTubeMusic] Account clip unavailable; trying anonymous playback for ' + cleanVid,
           );
@@ -887,6 +883,9 @@ export class YouTubeMusicService {
 
       const json = await res.json();
       const status = json?.playabilityStatus?.status;
+      if (accountFormatUnavailable && classifyYouTubeAudioAccessError(json?.playabilityStatus)) {
+        throw new Error(YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE);
+      }
       if (isAgeRestrictedVideo(json?.playabilityStatus)) {
         PlaybackLogger.warn(`[YouTubeMusic] Clip ${cleanVid} requires age verification`);
         throw new Error(VIDEO_AGE_RESTRICTED);
@@ -1375,95 +1374,16 @@ export class YouTubeMusicService {
       if (match) videoId = match[1];
     }
 
-    const cachedReplacement = this.replacementRecordings.get(videoId);
-    if (
-      cachedReplacement &&
-      !options.forceRefresh &&
-      !(track as any).forDownload &&
-      matchesImportedRecording(track, cachedReplacement.track)
-    ) {
-      const replacementId = this.cleanVideoId(String(cachedReplacement.track.id));
-      const url = await streamWait(
-        this.resolveDirectAudioStream(replacementId, false, false, options),
-      );
-      if (url) return url;
-      this.replacementRecordings.delete(videoId);
-    }
-    if (videoId) {
-      const stream = await streamWait(
-        this.resolveDirectAudioStream(videoId, false, options.forceRefresh, options),
-      );
-      if (stream) {
-        this.unavailableRecordings.delete(videoId);
-        this.replacementRecordings.delete(videoId);
-        const cachedDur = this.videoDurationCache.get(videoId);
-        if (cachedDur && (!track.duration || track.duration === 180)) {
-          track.duration = cachedDur;
-        }
-        return stream;
-      }
-    }
-
-    if (videoId && this.unavailableRecordings.get(videoId) && !(track as any).forDownload)
-      return this.recoverUnavailableRecording(track, videoId, options);
-
-    return '';
-  }
-
-  /** Resolve another public upload of the same recording, keeping saved library IDs intact. */
-  private static async recoverUnavailableRecording(
-    track: Track,
-    originalId: string,
-    options: StreamResolveOptions,
-  ): Promise<string> {
-    const artist = typeof track.artist === 'string' ? track.artist : track.artist?.name;
-    if (!artist || !track.title) return '';
-    const query = `${artist} ${track.title}`;
-    const songs = await streamWait(this.search(query, 12));
-    // The Songs filter can fill its page with unrelated songs when a label upload
-    // disappeared. Check the Videos filter independently, then validate identity.
-    const videos = await streamWait(
-      this.postInnertube('/youtubei/v1/search', {
-        context: this.getClientContext(),
-        query,
-        params: this.PARAMS.VIDEOS,
-      }),
+    if (!videoId) return '';
+    const stream = await streamWait(
+      this.resolveDirectAudioStream(videoId, false, options.forceRefresh, options),
     );
-    const candidates = [
-      ...songs.data,
-      ...readYouTubeCatalogPage(videos)
-        .items.map((item) => parseInnerTubeShelfItem(item))
-        .filter((item): item is Track => !!item),
-    ];
-    const seen = new Set([originalId]);
-    let attempts = 0;
-    for (const candidate of candidates) {
-      const id = this.cleanVideoId(String(candidate.id));
-      if (!isValidYouTubeVideoId(id) || seen.has(id) || !matchesImportedRecording(track, candidate))
-        continue;
-      seen.add(id);
-      if (++attempts > 3) break;
-      try {
-        const url = await streamWait(
-          this.resolveDirectAudioStream(id, false, options.forceRefresh, options),
-        );
-        if (!url) continue;
-        recordResolvedAlias(track, candidate);
-        this.replacementRecordings.set(originalId, {
-          track: candidate,
-          expiresAt: Date.now() + 5 * 60 * 1000,
-        });
-        PlaybackLogger.info(
-          '[YouTubeMusic:RecordingRecovery] Available upload matched by title, artist and duration',
-          { originalId, resolvedId: id },
-        );
-        return url;
-      } catch (error) {
-        assertStreamResolveActive();
-        if (getStreamResolveFailure(error)) throw error;
-      }
+    if (stream) {
+      const cachedDuration = this.videoDurationCache.get(videoId);
+      if (cachedDuration && (!track.duration || track.duration === 180))
+        track.duration = cachedDuration;
     }
-    return '';
+    return stream;
   }
 
   /**

@@ -1,5 +1,39 @@
-type QueueItem = { id: string | number; queueEntryId?: string };
+import { decodeQueueId, encodeQueueId, runQueuePolicy } from '../compute/queuePolicy.ts';
+
+export type QueueItem = { id: string | number; queueEntryId?: string };
+export type QueueEntryChanges = [index: number, entry: string][];
+type QueueEdit =
+  | { action: 'insert' | 'remove'; at?: number }
+  | { action: 'play_next' }
+  | { action: 'move'; from: number; to: number };
+type QueueEditPlan = { index: number; cursor: number };
 let serial = 0;
+
+export function planQueueEdit(
+  length: number,
+  cursor: number,
+  edit: { action: 'insert'; at?: number } | { action: 'play_next' },
+): QueueEditPlan;
+export function planQueueEdit(
+  length: number,
+  cursor: number,
+  edit: QueueEdit,
+): QueueEditPlan | null;
+export function planQueueEdit(
+  length: number,
+  cursor: number,
+  edit: QueueEdit,
+): QueueEditPlan | null {
+  const integer = (index?: number) => (Number.isSafeInteger(index) ? index : undefined);
+  const action = edit.action;
+  const positions =
+    action === 'move'
+      ? { from: integer(edit.from), to: integer(edit.to) }
+      : action === 'play_next'
+        ? {}
+        : { at: integer(edit.at) };
+  return runQueuePolicy<QueueEditPlan | null>({ op: 'edit', length, cursor, action, ...positions });
+}
 
 export function readQueueEntryId(item: object | undefined): string | undefined {
   const value = (item as { queueEntryId?: unknown } | undefined)?.queueEntryId;
@@ -11,54 +45,52 @@ export function queueEntryKey(item: QueueItem | undefined): string | undefined {
   return item ? (readQueueEntryId(item) ?? String(item.id)) : undefined;
 }
 
-export function createQueueEntry<T extends QueueItem>(track: T): T & { queueEntryId: string } {
+export function newQueueEntryId(): string {
   const uuid = globalThis.crypto?.randomUUID?.();
-  const queueEntryId = uuid
+  return uuid
     ? 'qe:' + uuid
     : 'qe:' +
-      Date.now().toString(36) +
-      ':' +
-      (++serial).toString(36) +
-      ':' +
-      Math.random().toString(36).slice(2);
-  return { ...track, queueEntryId };
+        Date.now().toString(36) +
+        ':' +
+        (++serial).toString(36) +
+        ':' +
+        Math.random().toString(36).slice(2);
 }
 
-/** Preserve existing occurrences across metadata updates; every insertion still gets its own ID. */
+export function createQueueEntry<T extends QueueItem>(track: T): T & { queueEntryId: string } {
+  return { ...track, queueEntryId: newQueueEntryId() };
+}
+
+export function queueEntryInput(item: QueueItem | null | undefined) {
+  const entry = readQueueEntryId(item ?? undefined);
+  return { id: encodeQueueId(String(item?.id)), entry: entry && encodeQueueId(entry) };
+}
+
+export function applyQueueEntryChanges<T extends QueueItem>(
+  queue: readonly T[],
+  changes: QueueEntryChanges,
+): T[] {
+  if (!changes.length) return queue as T[];
+  const result = queue.slice();
+  for (const [index, entry] of changes) {
+    result[index] = { ...queue[index], queueEntryId: decodeQueueId(entry) };
+  }
+  return result;
+}
+
+/** Apply Rust's occurrence assignments without serializing stream or display metadata. */
 export function ensureQueueEntries<T extends QueueItem>(
   queue: readonly T[],
   previous: readonly QueueItem[] = [],
 ): T[] {
-  const reserved = new Set<string>();
-  let complete = true;
-  for (const item of queue) {
-    const key = readQueueEntryId(item);
-    if (!key || reserved.has(key)) complete = false;
-    if (key) reserved.add(key);
-  }
-  if (complete) return queue as T[];
-  const used = new Set<string>();
-  const prior = new Map<string, { keys: string[]; cursor: number }>();
-  for (const item of previous) {
-    const entryId = readQueueEntryId(item);
-    if (!entryId || reserved.has(entryId)) continue;
-    const bucket = prior.get(String(item.id)) ?? { keys: [], cursor: 0 };
-    bucket.keys.push(entryId);
-    prior.set(String(item.id), bucket);
-  }
-  return queue.map((item) => {
-    const explicit = readQueueEntryId(item);
-    if (explicit && !used.has(explicit)) {
-      used.add(explicit);
-      return item;
-    }
-    const bucket = explicit ? undefined : prior.get(String(item.id));
-    while (bucket && bucket.cursor < bucket.keys.length && used.has(bucket.keys[bucket.cursor]))
-      bucket.cursor++;
-    const reusable = bucket ? bucket.keys[bucket.cursor++] : undefined;
-    let entry = reusable ? { ...item, queueEntryId: reusable } : createQueueEntry(item);
-    while (used.has(entry.queueEntryId)) entry = createQueueEntry(item);
-    used.add(entry.queueEntryId);
-    return entry;
-  });
+  if (queue.length === 0) return queue as T[];
+  return applyQueueEntryChanges(
+    queue,
+    runQueuePolicy<QueueEntryChanges>({
+      op: 'ensure',
+      queue: queue.map(queueEntryInput),
+      previous: previous === queue ? [] : previous.map(queueEntryInput),
+      nonce: newQueueEntryId(),
+    }),
+  );
 }

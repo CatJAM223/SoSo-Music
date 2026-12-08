@@ -10,22 +10,13 @@
   max-height: calc(100dvh - 48px);
   overflow: auto;
   border: 1px solid var(--border-color);
-  border-radius: 28px;
+  border-radius: var(--dialog-radius, 12px);
   padding: 30px;
   text-align: center;
   color: var(--text-primary);
-  background:
-    radial-gradient(ellipse at 50% 0, rgba(var(--theme-accent-rgb), 0.09), transparent 65%),
-    var(--bg-card);
+  background: var(--bg-card);
   box-shadow: 0 24px 100px rgba(0, 0, 0, 0.35);
   animation: sosoFadeScale 0.24s ease-out;
-}
-.soso-connection-brand {
-  display: block;
-  margin-bottom: 22px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
 }
 .soso-connection-close {
   position: absolute;
@@ -48,7 +39,7 @@
   width: 64px;
   height: 64px;
   margin: 0 auto 20px;
-  border-radius: 22px;
+  border-radius: var(--dialog-radius, 12px);
   color: var(--theme-accent);
   background: rgba(var(--theme-accent-rgb), 0.12);
 }
@@ -67,7 +58,7 @@
 .soso-connection-counts {
   margin: 24px 0 18px;
   border: 1px solid var(--border-color);
-  border-radius: 16px;
+  border-radius: var(--dialog-radius, 12px);
   padding: 9px 16px;
 }
 .soso-connection-counts > div {

@@ -32,8 +32,17 @@ export function isPlayableDirectAudioUrl(url: string | null | undefined): boolea
 export function isYouTubeAudioStreamUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
-    const hostname = new URL(url).hostname.toLowerCase();
-    return hostname === 'googlevideo.com' || hostname.endsWith('.googlevideo.com');
+    const parsed = new URL(url);
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === 'googlevideo.com' || hostname.endsWith('.googlevideo.com')) return true;
+    const mediaOrigin = typeof window === 'undefined' ? undefined : window.__SOSO_MEDIA_ORIGIN__;
+    return (
+      parsed.origin !== 'null' &&
+      parsed.origin === mediaOrigin &&
+      /^\/stream\/youtube\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:\.m3u8)?$/.test(
+        parsed.pathname,
+      )
+    );
   } catch {
     return false;
   }

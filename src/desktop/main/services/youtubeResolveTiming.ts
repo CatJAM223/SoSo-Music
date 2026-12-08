@@ -13,7 +13,9 @@ type Stage =
   | 'account-player'
   | 'account-watch'
   | 'account-extract'
-  | 'account-delivery';
+  | 'account-delivery'
+  | 'account-tv-player'
+  | 'account-tv-delivery';
 
 /** Inclusive wait durations: account contains its more detailed account-* stages. */
 export async function timeYouTubeResolve<T>(

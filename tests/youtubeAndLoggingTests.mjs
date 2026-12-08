@@ -5,7 +5,10 @@ import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.t
 import { YouTubeMusicTransport } from '../src/desktop/main/services/youtubeMusicTransport.ts';
 import { MusicAggregatorService } from '../src/desktop/main/services/musicAggregator.ts';
 import { isArtistMatch, isTitleMatch } from '../src/shared/utils/artistParser.ts';
-import { isPlayableDirectAudioUrl } from '../src/shared/utils/audioUrlValidator.ts';
+import {
+  isPlayableDirectAudioUrl,
+  isYouTubeAudioStreamUrl,
+} from '../src/shared/utils/audioUrlValidator.ts';
 
 test('PlaybackLogger: logs events and retrieves recent history', () => {
   PlaybackLogger.info('Test playback started for Earshot - What Are You Waiting For');
@@ -121,6 +124,26 @@ test('isPlayableDirectAudioUrl: strictly validates playable audio streams and re
   assert.ok(!isPlayableDirectAudioUrl('yt_4E--9pikEx0'));
   assert.ok(!isPlayableDirectAudioUrl(null));
   assert.ok(!isPlayableDirectAudioUrl(undefined));
+});
+
+test('YouTube playback recognizes only typed streams on the Tauri media origin', (t) => {
+  const origin = 'http://127.0.0.1:53294';
+  const id = '670b5803-5536-4882-bdac-ea5fc660ac0a';
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { __SOSO_MEDIA_ORIGIN__: origin },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else delete globalThis.window;
+  });
+  assert.ok(isYouTubeAudioStreamUrl(`https://rr1.googlevideo.com/videoplayback`));
+  assert.ok(isYouTubeAudioStreamUrl(`${origin}/stream/youtube/${id}`));
+  assert.ok(isYouTubeAudioStreamUrl(`${origin}/stream/youtube/${id}.m3u8`));
+  assert.ok(!isYouTubeAudioStreamUrl(`${origin}/stream/${id}`));
+  assert.ok(!isYouTubeAudioStreamUrl(`http://127.0.0.1:53295/stream/youtube/${id}`));
+  assert.ok(!isYouTubeAudioStreamUrl(`${origin}/stream/youtube/not-a-grant`));
 });
 
 test('YouTube Music Direct Audio Stream: Paywalled track resolution is logged cleanly and returns empty without loop', async (t) => {

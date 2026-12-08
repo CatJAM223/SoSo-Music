@@ -73,6 +73,12 @@ coverage/
 
 # Reproducible Rust compute output; sources and Cargo.lock stay in the repository.
 /native/**/target/
+/src-tauri/target/
+/src-tauri/gen/
+/dist-tauri/
+/runtime/
+/soso-music.exe
+/uninstall.exe
 /public/compute/*.wasm
 /public/compute/soso-core.json
 /public/compute/soso-normalization.js

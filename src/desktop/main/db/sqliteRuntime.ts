@@ -1,9 +1,9 @@
-import initSqlJs from 'sql.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export async function loadSqliteRuntime(appPath: string) {
+  const { default: initSqlJs } = await import('sql.js');
   const directory =
     typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
   const resources = process.resourcesPath || '';

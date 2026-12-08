@@ -1,0 +1,28 @@
+[package]
+name = "soso-library-db"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+node = ["dep:napi", "dep:napi-derive", "dep:napi-build"]
+
+[dependencies]
+encoding_rs = "0.8"
+napi = { version = "3", features = ["serde-json"], optional = true }
+napi-derive = { version = "3", optional = true }
+regex = "1"
+rusqlite = { version = "0.43", default-features = false, features = ["backup", "bundled", "functions"] }
+serde_json = "1"
+soso-compute-core = { path = "../compute-core" }
+tempfile = "3"
+
+[build-dependencies]
+napi-build = { version = "2", optional = true }
+
+[profile.release]
+strip = true

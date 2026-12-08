@@ -999,6 +999,84 @@ test('SABR-only account response reports missing streams, never a signature or l
   assert.equal((await f.account.status()).error, undefined);
 });
 
+test('A signed SABR-only response can recover verified audio from the TV API for the same ID', async (t) => {
+  const f = fixture(t);
+  const id = 'W0LiTBNjJ_o';
+  const url = 'https://rr1.googlevideo.com/videoplayback?itag=140&c=TVHTML5';
+  const signatureCipher = new URLSearchParams({
+    url,
+    s: 'fixture-challenge',
+    sp: 'sig',
+  }).toString();
+  const calls = [];
+  let tvVideoId = id;
+  f.setTransport(async (target, init) => {
+    assert.equal(new URL(target).pathname, '/youtubei/v1/player');
+    const request = JSON.parse(init.body);
+    const client = request.context.client.clientName;
+    calls.push(client);
+    assert.equal(request.videoId, id);
+    if (client === 'TVHTML5') {
+      assert.match(new Headers(init.headers).get('user-agent'), /Tizen/);
+      assert.match(new Headers(init.headers).get('authorization'), /^SAPISIDHASH /);
+    }
+    return Response.json({
+      playabilityStatus: { status: 'OK' },
+      videoDetails: { videoId: client === 'TVHTML5' ? tvVideoId : id },
+      streamingData: {
+        ...(client === 'WEB' && { serverAbrStreamingUrl: 'https://rr1.googlevideo.com/sabr' }),
+        adaptiveFormats: [
+          {
+            itag: 140,
+            mimeType: 'audio/mp4',
+            audioQuality: 'AUDIO_QUALITY_MEDIUM',
+            bitrate: 128000,
+            ...(client === 'TVHTML5' && { signatureCipher }),
+          },
+        ],
+      },
+    });
+  });
+  let probes = 0;
+  f.setMediaTransport(async (target, init) => {
+    probes++;
+    assert.equal(target, url);
+    assert.match(new Headers(init.headers).get('user-agent'), /Tizen/);
+    assert.equal(new Headers(init.headers).get('cookie'), null);
+    return new Response(new Uint8Array([0, 1, 2]), {
+      status: 206,
+      headers: { 'content-type': 'audio/mp4' },
+    });
+  });
+  const client = await realAccountClient(f);
+  client.session.player = {
+    player_id: 'fixture1',
+    signature_timestamp: 12345,
+    decipher: () => assert.fail('Ciphered TV media must use the native signer'),
+  };
+  let signatures = 0;
+  f.account.resolveTvMediaUrl = async (playerId, requestedCipher) => {
+    signatures++;
+    assert.equal(playerId, 'fixture1');
+    assert.equal(requestedCipher, signatureCipher);
+    return url;
+  };
+  const stream = await f.account.resolve(id, { allowSessionRecovery: true });
+  assert.equal(stream?.url, url);
+  assert.equal(stream?.deliveryVerified, true);
+  assert.equal(stream?.client, 'TVHTML5');
+  assert.deepEqual(calls, ['WEB', 'TVHTML5']);
+  assert.equal(probes, 1);
+  assert.equal(signatures, 1);
+  tvVideoId = 'tRAmPLYjbGg';
+  await assert.rejects(
+    f.account.resolve(id, { allowSessionRecovery: true }),
+    /Не удалось получить аудио/,
+  );
+  assert.equal(probes, 1);
+  assert.equal(signatures, 1);
+});
+
 test('Manual refresh keeps cookies and leaves recording selection to the player', async (t) => {
   const f = fixture(t);
   let denied = true,

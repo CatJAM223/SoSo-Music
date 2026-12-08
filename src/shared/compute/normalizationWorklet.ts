@@ -41,7 +41,7 @@ class NormalizationProcessor extends AudioWorkletProcessor {
   private report() {
     if (this.meter) {
       const stats = this.meter.read();
-      if (stats.samples >= sampleRate * 15 && stats.blocks === 0) {
+      if (stats.samples >= sampleRate * 45 && stats.blocks === 0) {
         this.failed = true;
         this.port.postMessage({ type: 'error' });
       } else this.port.postMessage({ type: 'stats', stats });

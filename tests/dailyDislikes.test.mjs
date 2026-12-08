@@ -199,7 +199,10 @@ test('a response started before a dislike cannot overwrite a newer daily snapsho
   assert.equal((await load(dailyDislikeKey(['a', 'b']))).tracks[0].id, 'fresh');
 });
 function dailyHandler(db, fetch) {
-  const source = fs.readFileSync(new URL('../src/desktop/main/index.ts', import.meta.url), 'utf8'),
+  const source = fs.readFileSync(
+      new URL('../src/desktop/main/ipc/catalogHandlers.ts', import.meta.url),
+      'utf8',
+    ),
     tree = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
   let handlerSource, handler;
   function visit(node) {

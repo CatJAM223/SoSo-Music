@@ -7,7 +7,13 @@ import {
   releaseAudioVolumeWriter,
   resetAudioFadeVolume,
 } from '../utils/audioVolume.ts';
-import { LoudnessProfiles, normalizationGain, recordingKey } from '../utils/recordingLoudness.ts';
+import {
+  analyzeRecordingLoudness,
+  LoudnessProfiles,
+  normalizationGain,
+  recordingKey,
+  type RecordingAnalysis,
+} from '../utils/recordingLoudness.ts';
 type AudioTarget = HTMLAudioElement & {
   captureStream?: () => MediaStream;
   setTrackNormalization?: (key: string | null, enabled: boolean, gainDb?: number | null) => void;
@@ -18,8 +24,15 @@ type Capture = {
   nodes: AudioNode[];
   worklet: AudioWorkletNode | null;
   stats: LoudnessStats | null;
+  analysis: RecordingAnalysis | null;
   readyTimer: ReturnType<typeof setTimeout> | null;
 };
+type OutputGain = (
+  audio: HTMLAudioElement,
+  gain: number,
+  enabled: boolean,
+  transition?: number,
+) => boolean;
 interface Controller {
   audio: AudioTarget;
   key: string;
@@ -27,27 +40,25 @@ interface Controller {
   baseVolume: number;
   fadeFactor: number;
   gain: number;
+  gainDb: number;
   known: boolean;
   started: boolean;
   generation: number;
   capture: Capture | null;
   write: (volume: number) => void;
   start: () => void;
-  stop: () => void;
+  stop: (event?: Event) => void;
   seek: () => void;
   seeked: () => void;
   original: PropertyDescriptor | undefined;
 }
-/** Analysis uses a silent branch; fixed recording correction uses the shared output graph. */
+/** The meter reads a silent branch while correction uses the existing output graph. */
 export class TrackVolumeNormalization {
   private controllers = new Map<AudioTarget, Controller>();
   private profiles: LoudnessProfiles;
   private enabled = false;
-  private outputGain?: (audio: HTMLAudioElement, gain: number) => boolean;
-  constructor(
-    storage?: Pick<Storage, 'getItem' | 'setItem'>,
-    outputGain?: (audio: HTMLAudioElement, gain: number) => boolean,
-  ) {
+  private outputGain?: OutputGain;
+  constructor(storage?: Pick<Storage, 'getItem' | 'setItem'>, outputGain?: OutputGain) {
     this.outputGain = outputGain;
     this.profiles = new LoudnessProfiles(storage);
     try {
@@ -73,6 +84,7 @@ export class TrackVolumeNormalization {
       baseVolume: audio.volume,
       fadeFactor: 1,
       gain: 1,
+      gainDb: 0,
       known: false,
       started: false,
       generation: 0,
@@ -88,14 +100,18 @@ export class TrackVolumeNormalization {
       c.started = true;
       void this.capture(c);
     };
-    c.stop = () => {
+    c.stop = (event) => {
       const capture = c.capture;
       if (!capture) return;
+      if (event?.type === 'ended' || event?.type === 'emptied') {
+        if (event.type === 'ended' && capture.stats) this.measure(c, capture, capture.stats, true);
+        this.stopCapture(c);
+        return;
+      }
       capture.worklet?.port.postMessage({ type: 'active', active: false });
       if (capture.readyTimer) clearTimeout(capture.readyTimer);
       capture.readyTimer = null;
       void capture.context.suspend().catch(() => {});
-      this.saveProfile(c, capture);
     };
     c.seek = () => c.capture?.worklet?.port.postMessage({ type: 'active', active: false });
     c.seeked = () =>
@@ -136,33 +152,37 @@ export class TrackVolumeNormalization {
     this.stopCapture(c);
     c.key = recordingKey(track);
     c.started = false;
-    const db = this.profiles.get(c.key);
-    c.known = db !== null;
+    const profile = this.profiles.lookup(c.key);
+    const db = profile?.db ?? null;
+    // Older entries may have been saved after only three seconds of listening.
+    c.known = profile?.validated ?? false;
     c.gain = db === null ? 1 : normalizationGain(db);
+    c.gainDb = db ?? 0;
     audio.setTrackNormalization?.(c.key, this.enabled, db);
     this.writeVolume(c);
     PlaybackLogger.debug('[AudioPlayer:Normalization] Recording prepared', {
       recording: c.key,
       enabled: this.enabled,
-      profile: c.known ? 'known' : 'unknown',
+      profile: c.known ? 'known' : profile ? 'provisional' : 'unknown',
       gainDb: db ?? 0,
-      firstPlay: c.known ? 'fixed-gain' : 'unchanged',
+      firstPlay: profile ? 'cached-gain' : 'pending-analysis',
     });
   }
   remember(track: { id: string | number; source?: string }, db: number): void {
     if (!Number.isFinite(db)) return;
     const key = recordingKey(track);
     if (!key) return;
-    db = Math.max(-24, Math.min(18, db));
-    this.profiles.set(key, db);
+    const savedDb = this.profiles.set(key, db);
+    if (savedDb === null) return;
     for (const c of this.controllers.values()) {
       if (c.key !== key) continue;
       c.known = true;
-      this.stopCapture(c, false);
+      this.stopCapture(c);
       // Late metadata is saved for the next play, never applied halfway through a song.
       if (!c.started) {
-        c.gain = normalizationGain(db);
-        c.audio.setTrackNormalization?.(c.key, this.enabled, db);
+        c.gain = normalizationGain(savedDb);
+        c.gainDb = savedDb;
+        c.audio.setTrackNormalization?.(c.key, this.enabled, savedDb);
         this.writeVolume(c);
       }
     }
@@ -180,7 +200,7 @@ export class TrackVolumeNormalization {
     const c = this.controllers.get(audio);
     if (!c) return;
     this.stopCapture(c);
-    this.outputGain?.(audio, 1);
+    this.outputGain?.(audio, 1, false);
     for (const event of ['playing', 'pause', 'emptied', 'ended'])
       audio.removeEventListener(event, event === 'playing' ? c.start : c.stop);
     if (!audio.setTrackNormalization) {
@@ -197,17 +217,29 @@ export class TrackVolumeNormalization {
     // Graph gain is independent of the bounded slider and fade. Without Web Audio,
     // saturate the endpoint before fading so boosting cannot flatten the envelope.
     const gain = this.enabled ? c.gain : 1;
-    const graphOwnsGain = this.outputGain?.(c.audio, gain) ?? false;
+    const graphOwnsGain = this.outputGain?.(c.audio, gain, this.enabled) ?? false;
     c.write((graphOwnsGain ? c.baseVolume : Math.min(1, c.baseVolume * gain)) * c.fadeFactor);
   }
   getGain(audio: AudioTarget): number {
     return this.controllers.get(audio)?.gain ?? 1;
   }
-  private saveProfile(c: Controller, capture: Capture): void {
-    const stats = capture.stats;
-    if (!stats || !Number.isFinite(stats.gainDb)) return;
-    this.profiles.set(c.key, stats.gainDb);
-    // Apply only when the recording starts again, preserving a fixed gain during playback.
+  private measure(c: Controller, capture: Capture, stats: LoudnessStats, ended = false): void {
+    const { analysis, persistDb, liveDb } = analyzeRecordingLoudness(
+      stats,
+      capture.analysis,
+      c.audio.duration,
+      c.gainDb,
+      ended,
+    );
+    capture.stats = stats;
+    capture.analysis = analysis;
+    if (persistDb !== null) this.profiles.set(c.key, persistDb);
+    if (liveDb === null || c.audio.paused || c.audio.seeking || c.fadeFactor !== 1) return;
+    const gain = normalizationGain(liveDb);
+    if (this.outputGain?.(c.audio, gain, true, 0.35)) {
+      c.gain = gain;
+      c.gainDb = liveDb;
+    }
   }
   private watchCapture(c: Controller, capture: Capture): void {
     if (capture.readyTimer) clearTimeout(capture.readyTimer);
@@ -215,12 +247,11 @@ export class TrackVolumeNormalization {
       if (c.capture === capture && !c.audio.paused) this.stopCapture(c);
     }, 15000);
   }
-  private stopCapture(c: Controller, save = true): void {
+  private stopCapture(c: Controller): void {
     c.generation++;
     const capture = c.capture;
     c.capture = null;
     if (!capture) return;
-    if (save) this.saveProfile(c, capture);
     if (capture.readyTimer) clearTimeout(capture.readyTimer);
     if (capture.worklet) {
       capture.worklet.port.onmessage = null;
@@ -257,7 +288,15 @@ export class TrackVolumeNormalization {
     try {
       stream = c.audio.captureStream();
       const context = new AudioContext({ sampleRate: 48000 });
-      capture = { stream, context, nodes: [], worklet: null, stats: null, readyTimer: null };
+      capture = {
+        stream,
+        context,
+        nodes: [],
+        worklet: null,
+        stats: null,
+        analysis: null,
+        readyTimer: null,
+      };
       c.capture = capture;
       await context.resume();
       if (generation !== c.generation || c.audio.paused || !this.enabled) {
@@ -285,8 +324,7 @@ export class TrackVolumeNormalization {
           this.watchCapture(c, capture!);
         } else if (data.type === 'stats') {
           this.watchCapture(c, capture!);
-          capture!.stats = data.stats;
-          this.saveProfile(c, capture!);
+          this.measure(c, capture!, data.stats);
         } else if (data.type === 'error') {
           this.stopCapture(c);
           PlaybackLogger.debug('[AudioPlayer:Normalization] Rust analysis unavailable', {
@@ -323,8 +361,8 @@ export function trackVolumeNormalization(): TrackVolumeNormalization {
     try {
       storage = globalThis.localStorage;
     } catch {}
-    instance = new TrackVolumeNormalization(storage, (audio, gain) =>
-      audioEqualizer().setNormalizationGain(audio, gain),
+    instance = new TrackVolumeNormalization(storage, (audio, gain, enabled, transition) =>
+      audioEqualizer().setNormalizationGain(audio, gain, enabled, transition),
     );
   }
   return instance;

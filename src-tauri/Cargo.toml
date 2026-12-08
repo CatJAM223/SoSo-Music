@@ -1,0 +1,46 @@
+[package]
+name = "soso-music"
+version = "5.0.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.22"
+dunce = "1"
+encoding_rs = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+if-addrs = "0.15"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "stream", "system-proxy"] }
+rquickjs = "0.12"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rusty-leveldb = "=4.0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+soso-compute-core = { path = "../native/compute-core" }
+subtle = "2.6"
+tauri = { version = "=2.13.0", features = ["tray-icon"] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tempfile = "3"
+time = "0.3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+unicode-normalization = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
+[profile.dev.package.rquickjs-sys]
+opt-level = 3

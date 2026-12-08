@@ -199,7 +199,7 @@ export function fixMojibake(str: string | null | undefined): string {
  */
 export function toMediaFileUrl(p: string): string {
   if (p.startsWith('http:') || p.startsWith('https:')) return p;
-  if (p.startsWith('media://local/')) return p;
+  if (p.startsWith('media://local/')) return toDesktopMediaUrl(p);
   let clean = p;
   if (clean.startsWith('file:///')) {
     clean = clean.replace(/^file:\/\/\//, '');
@@ -212,7 +212,14 @@ export function toMediaFileUrl(p: string): string {
   }
   const normalized = clean.replace(/\\/g, '/').replace(/^\/+/, '');
   const url = `media://local/${normalized}`;
-  return encodeURI(url).replace(/#/g, '%23');
+  return toDesktopMediaUrl(encodeURI(url).replace(/#/g, '%23'));
+}
+
+export function toDesktopMediaUrl(url: string): string {
+  const origin = typeof window === 'undefined' ? undefined : window.__SOSO_MEDIA_ORIGIN__;
+  return origin && /^media:\/\/(local|offline)\//.test(url)
+    ? origin + '/file/' + url.slice('media://'.length)
+    : url;
 }
 
 /**

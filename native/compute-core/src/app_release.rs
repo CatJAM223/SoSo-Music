@@ -65,21 +65,39 @@ fn write_text(output: &mut Vec<u8>, value: &str) {
     output.extend(value.bytes());
 }
 
-fn release(unstable: bool, current: &str, tag: &str, body: &str) -> Vec<u8> {
+pub enum Release<'a> {
+    Invalid,
+    Unstable,
+    Current(&'a str),
+    Available(&'a str, Option<(String, Vec<String>)>),
+}
+
+pub fn assess<'a>(unstable: bool, current: &str, tag: &'a str, body: &str) -> Release<'a> {
     if unstable {
-        return vec![3];
+        return Release::Unstable;
     }
     let Some(((current, _), (release, name))) = version(current).zip(version(tag)) else {
-        return vec![0];
+        return Release::Invalid;
     };
-    let mut output = vec![if release > current { 2 } else { 1 }];
-    write_text(&mut output, name);
     if release > current {
-        if let Some((summary, changes)) = highlights(body) {
-            write_text(&mut output, &summary);
-            for change in changes {
-                write_text(&mut output, &change);
-            }
+        Release::Available(name, highlights(body))
+    } else {
+        Release::Current(name)
+    }
+}
+
+fn release(unstable: bool, current: &str, tag: &str, body: &str) -> Vec<u8> {
+    let (mut output, name, notes) = match assess(unstable, current, tag, body) {
+        Release::Unstable => return vec![3],
+        Release::Invalid => return vec![0],
+        Release::Current(name) => (vec![1], name, None),
+        Release::Available(name, notes) => (vec![2], name, notes),
+    };
+    write_text(&mut output, name);
+    if let Some((summary, changes)) = notes {
+        write_text(&mut output, &summary);
+        for change in changes {
+            write_text(&mut output, &change);
         }
     }
     output
@@ -139,4 +157,10 @@ mod tests {
         assert_eq!(highlights("## Other\n- Something"), None);
         assert_eq!(highlights("## Highlights\nNext").unwrap().0, "Next");
     }
+}
+/// Bound the retry delay and respect the server's Retry-After value.
+#[no_mangle]
+pub extern "C" fn app_update_backoff(failures: u32, interval: f64, retry_after: f64) -> f64 {
+    let delay = (interval * f64::from(1u32 << failures.min(4))).min(900_000.0);
+    delay.max(retry_after)
 }

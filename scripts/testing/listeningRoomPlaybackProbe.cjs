@@ -109,7 +109,10 @@ app.whenReady().then(async () => {
       ),
     );
     // Other native library/desktop calls remain isolated from the real user's data.
-    const preloadSource = fs.readFileSync(path.join(root, 'src/desktop/preload/index.ts'), 'utf8');
+    const preloadSource = fs.readFileSync(
+      path.join(root, 'src/shared/bridge/desktopApi.ts'),
+      'utf8',
+    );
     const channels = new Set(
       [...preloadSource.matchAll(/ipcRenderer\.invoke\(\s*['"]([^'"]+)['"]/g)].map(
         (match) => match[1],

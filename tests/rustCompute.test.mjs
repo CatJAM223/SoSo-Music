@@ -236,7 +236,7 @@ test('Actual Rust ABI rejects malformed input and has no imported host capabilit
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const instance = await WebAssembly.instantiate(module),
     e = instance.exports;
-  assert.equal(e.abi_version(), 11);
+  assert.equal(e.abi_version(), 15);
   assert.throws(() => e.memory.grow(1025), RangeError, 'WASM memory is capped at 64 MiB');
   assert.equal(e.reserve(8 * 1024 * 1024 + 1), 0);
   assert.equal(e.calculate(8 * 1024 * 1024 + 1), -1);
@@ -262,12 +262,26 @@ test('Generated Rust artifact matches the current source and build settings', ()
     'src/search.rs',
     'src/import_match.rs',
     'src/loudness.rs',
+    'src/recording_loudness.rs',
+    'src/lyrics.rs',
     'src/demux.rs',
     'src/discovery.rs',
     'src/recommendations.rs',
     'src/metadata.rs',
     'src/daily.rs',
     'src/wave_pool.rs',
+    'src/queue.rs',
+    'src/playback.rs',
+    'src/library.rs',
+    'src/library_schema.sql',
+    'src/library_backup.rs',
+    'src/library_history.rs',
+    'src/library_stats.rs',
+    'src/wave_learning.rs',
+    'src/wave_memory.rs',
+    'src/wave_preferences.rs',
+    'src/wave_refresh.rs',
+    'src/wave_scheduler.rs',
   ])
     hash.update(fs.readFileSync(new URL('../native/compute-core/' + file, import.meta.url)));
   hash.update(fs.readFileSync(new URL('../scripts/native/buildComputeCore.mjs', import.meta.url)));
@@ -283,7 +297,7 @@ test('Generated Rust artifact matches the current source and build settings', ()
   );
   assert.equal(metadata.sourceSha256, hash.digest('hex'));
   assert.equal(metadata.wasmSha256, crypto.createHash('sha256').update(bytes).digest('hex'));
-  assert.equal(metadata.abi, 11);
+  assert.equal(metadata.abi, 13);
   assert.equal(
     metadata.workletSha256,
     crypto

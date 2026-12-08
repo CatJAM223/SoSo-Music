@@ -34,7 +34,7 @@ test('Startup failures release their deadline and allow an independent successfu
 });
 
 test('A rejected required Rust initialization can retry valid bytes and deduplicates concurrent calls', async () => {
-  const { initializeRustCompute, requireRustCompute } =
+  const { COMPUTE_ABI, initializeRustCompute, requireRustCompute } =
     await import('../src/shared/compute/rustCore.ts?startup-retry');
   const first = initializeRustCompute(new Uint8Array([0, 1, 2]));
   assert.equal(initializeRustCompute(new Uint8Array([9])), first);
@@ -42,5 +42,5 @@ test('A rejected required Rust initialization can retry valid bytes and deduplic
   assert.throws(() => requireRustCompute(), /Rust/);
   const bytes = fs.readFileSync(new URL('../public/compute/soso-core.wasm', import.meta.url));
   assert.equal(await initializeRustCompute(bytes), true);
-  assert.equal(requireRustCompute().abi_version(), 11);
+  assert.equal(requireRustCompute().abi_version(), COMPUTE_ABI);
 });

@@ -131,12 +131,15 @@ function AccessPanel({ issue, connected, onClose, onDisableYouTube, onOpenSettin
   const [hidden, setHidden] = useState(false);
   const copy = youtubeAccessHintCopy(issue);
   const ageRestricted = issue.reason === 'age-restricted';
-  const statusUnknown = connected === null && !ageRestricted;
+  const accountFormatUnavailable = issue.reason === 'account-stream-unavailable';
+  const statusUnknown = connected === null && !ageRestricted && !accountFormatUnavailable;
   const description = statusUnknown
     ? 'Не удалось проверить сессию YouTube. Проверьте соединение и состояние аккаунта в настройках.'
-    : connected && !ageRestricted
-      ? 'Откройте YouTube из настроек и выполните его запрос. Затем нажмите «Обновить сессию» и попробуйте запустить трек снова.'
-      : copy.description;
+    : connected && ageRestricted
+      ? 'YouTube требует подтвердить возраст для подключённого аккаунта.'
+      : connected && !accountFormatUnavailable
+        ? 'Откройте YouTube из настроек и выполните его запрос. Затем нажмите «Обновить сессию» и попробуйте запустить трек снова.'
+        : copy.description;
   useDialogFocus(panel, onClose);
   return createPortal(
     <div className="youtube-access-backdrop" onClick={onClose}>

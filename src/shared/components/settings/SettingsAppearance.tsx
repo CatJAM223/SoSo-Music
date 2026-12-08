@@ -71,6 +71,7 @@ export function SettingsAppearance({
     cassette: analogPreview,
   };
   const wallpaperUrl = wallpaperPath ? toMediaFileUrl(wallpaperPath) : null;
+  const crossOrigin = wallpaperUrl?.startsWith('http://127.0.0.1:') ? 'anonymous' : undefined;
   const wallpaperIsImage = /\.(gif|png|jpe?g|webp|avif|bmp)(?:[?#].*)?$/i.test(wallpaperPath ?? '');
 
   return (
@@ -127,6 +128,7 @@ export function SettingsAppearance({
                         <img
                           key={wallpaperUrl}
                           src={wallpaperUrl}
+                          crossOrigin={crossOrigin}
                           alt=""
                           style={{
                             filter: `brightness(${1 - wallpaperDim / 100}) blur(${wallpaperBlur / 4}px)`,
@@ -139,6 +141,7 @@ export function SettingsAppearance({
                         <video
                           key={wallpaperUrl}
                           src={wallpaperUrl}
+                          crossOrigin={crossOrigin}
                           muted
                           playsInline
                           preload="auto"

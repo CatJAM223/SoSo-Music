@@ -14,6 +14,7 @@ import vm from 'node:vm';
 import { stripTypeScriptTypes } from 'node:module';
 import { isCurrentPlaybackRequest } from '../src/shared/utils/playbackRecovery.ts';
 import * as access from '../src/shared/utils/youtubeAudioAccessError.ts';
+import { toDesktopMediaUrl } from '../src/shared/utils/formatters.ts';
 
 const source = fs.readFileSync(
   new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
@@ -59,6 +60,7 @@ function harness(resolveStream) {
     navigator: { onLine: true },
     NativeAudioElement: class {},
     isCachedAudioDecodeError: () => false,
+    toDesktopMediaUrl,
     audioCacheService: { getCachedBlobUrl: () => null, discardByUrl: () => events.push('discard') },
     offlineCacheService: { ownsBlobUrl: () => false },
     getStreamResolveFailure,

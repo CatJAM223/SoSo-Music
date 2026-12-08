@@ -1,5 +1,15 @@
 # Changelog
 
+### [5.0.0] — 2026-12-09
+
+- Run the Windows desktop player on Tauri and WebView2 with Rust managing windows, the overlay, tray controls, global shortcuts, local media access and update checks.
+- Store the media library directly in SQLite through Rust, with backup recovery for existing libraries. Move queue policy, lyrics processing, parts of playback and My Wave calculations into the shared Rust core.
+- Play eligible YouTube streams for the requested video in the app. Preserve media types through the local streaming server and distinguish account or provider errors from player failures.
+- Keep one transparent overlay during concurrent toggles and position editing. Show the seek thumb above the bar and unify the connection dialogs.
+- Play karaoke clips with the native video element and keep artwork visible when a clip is unavailable.
+- Analyze loudness in the background. Soften stable loud openings during playback and save reliable gain for later plays.
+- Provide English and Russian in the Windows installer and uninstaller with separate mascot icons.
+
 ### [4.3.1] — 2026-12-01
 
 - Edit a playlist's name, description and artwork from its cover, or delete it after confirmation.

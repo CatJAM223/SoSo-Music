@@ -3,7 +3,7 @@
   <h1>SoSo Music</h1>
   <p>Your favorites, new discoveries and lyrics in a music player for Windows and Linux.</p>
   <p><a href="https://github.com/CatJAM223/SoSo-Music/releases">Download</a> · <a href="README.ru.md">Русский</a> · <a href="https://github.com/CatJAM223/SoSo-Music/issues">Report an issue</a></p>
-  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/Linux-x64-444" alt="Linux x64"> <img src="https://img.shields.io/badge/version-4.3.1-eab308" alt="Version 4.3.1"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a></p>
+  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/version-5.0.0-eab308" alt="Version 5.0.0"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a></p>
 </div>
 
 Search SoundCloud and YouTube Music, build a personal library, and let **My Wave** find your next track. Switch between listening, karaoke and guitar practice without leaving the player.
@@ -26,13 +26,12 @@ Search SoundCloud and YouTube Music, build a personal library, and let **My Wave
 
 ### Windows x64
 
-1. Open [GitHub Releases](https://github.com/CatJAM223/SoSo-Music/releases) and choose a Windows x64 ZIP or 7z archive.
-2. Extract the **entire archive** into a writable folder.
-3. Run **SoSo Music.exe** directly inside the extracted folder. Keep its resources and DLLs alongside it.
+1. Download `SoSo-Music-5.0.0-windows-x64-setup.exe` from [SoSo Music 5.0.0](https://github.com/CatJAM223/SoSo-Music/releases/tag/v5.0.0).
+2. Run the installer and choose English or Russian. Use the accompanying SHA-256 file to verify the download.
 
 ### Linux x64
 
-Download the `.deb` or `.AppImage` file from [GitHub Releases](https://github.com/CatJAM223/SoSo-Music/releases). Run the commands below in the download folder.
+Download a `.deb` or `.AppImage` from [SoSo Music 4.3.1](https://github.com/CatJAM223/SoSo-Music/releases/tag/v4.3.1). Run the commands below in the download folder.
 
 - **Ubuntu and Debian.** Run `sudo apt install ./SoSo-Music-4.3.1-linux-amd64.deb`, then open **SoSo Music** from the application menu.
 - **Portable AppImage.** Run `chmod +x SoSo-Music-4.3.1-linux-x86_64.AppImage` and open the file.
@@ -67,18 +66,19 @@ To transfer a library, open **Settings → Data → Sync** on your PC and scan t
 
 SoSo Music's features are implemented independently for the application's own architecture.
 
-Current source integrations include cancellable stream requests, bounded Retry-After handling, paged library search, virtual card grids, and reversible taste exclusions. A local Windows build is available in `release/win-unpacked/`.
+See the [5.0.0 release notes](docs/releases/v5.0.0.md) for what moved to Rust, playback changes and measurements.
 
 [Implementation status and validation](docs/player-improvements.md).
 
 ### Requirements
 
-- Windows or x64 Linux. On Linux, install a C toolchain such as `build-essential` for the Rust executable.
+- Windows x64 with WebView2, the MSVC C++ build tools and Windows SDK.
 - **Node.js 24+** and npm.
 - Stable Rust with the **wasm32-unknown-unknown** target for the local compute module.
 
 ```powershell
-rustup target add wasm32-unknown-unknown
+rustup toolchain install stable-msvc --profile minimal
+rustup target add wasm32-unknown-unknown --toolchain stable-msvc
 npm ci
 npm run dev
 ```
@@ -88,13 +88,10 @@ In PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`.
 ### Build
 
 ```powershell
-npm run build
-npm run package:zip
+npm run tauri:build -- --bundles nsis
 ```
 
-The unpacked app is written to `release/win-unpacked/`. ZIP packaging checks the packaged version, creates a SHA-256 checksum and refuses to overwrite an existing archive.
-
-On x64 Linux, run `npm run build:linux` to build the `.deb`, `.AppImage` and SHA-256 checksums in `release/`. Under WSL, build from a copy in the Linux filesystem to preserve executable permissions and use Linux npm dependencies.
+The installer is written to `src-tauri/target/release/bundle/nsis/`.
 
 ### Checks
 
@@ -114,6 +111,7 @@ On x64 Linux, run `npm run build:linux` to build the `.deb`, `.AppImage` and SHA
 | `npm run test:integration-sensitivity` | Five deliberate UI, IPC, video and CSP regressions                    |
 | `npm run test:production`              | Built main/preload crash recovery and YouTube adapter, after building |
 | `npm run test:all`                     | Complete local validation suite                                       |
+| `npm run tauri:test`                   | Tauri desktop and native SQLite checks                                |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Some checks launch Electron and require a desktop session. Test outputs and local builds go into ignored folders.
 
@@ -121,12 +119,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Some checks la
 
 GitHub Actions runs `test:all`, including formatting, types, architecture, Node, Electron UI and deliberate regression sensitivity checks. Built main/preload and the production YouTube adapter are checked after building. Per-step logs are written to `scratch/check-logs` and uploaded on CI failures. Documentation-only and empty pushes do not start CI; newer runs cancel outdated ones.
 
-CI also builds the Linux packages and checks the production Electron bundle on Ubuntu. Run **Desktop release** manually to download the Windows and Linux build artifacts. A tag matching the package version, such as `v4.3.1`, publishes both platforms with SHA-256 checksums and the corresponding release notes.
+Run **Desktop release** manually for a Windows installer artifact. A tag matching the package version, such as `v5.0.0`, publishes the Windows installer with its SHA-256 checksum and release notes. The separate Linux workflow covers the existing Electron build.
 
 ### Project layout
 
 ```text
-src/desktop/main/   Electron services, SQLite storage and IPC handlers
+src-tauri/          Tauri desktop, Windows installer and native integrations
+src/desktop/main/   Desktop services and the Node sidecar
 src/desktop/ui/     Desktop screens and components
 src/renderer/      Renderer entry point and global styles
 src/shared/        Player logic, components, contracts and localization
@@ -137,7 +136,7 @@ tests/             Regression tests and fixtures
 docs/              Focused technical documentation
 ```
 
-Built with Electron, React, TypeScript, Vite, SQLite (sql.js), Rust/WASM and hls.js. Lyrics and metadata depend on external services. The local Rust module is required. Failed initialization or a startup exceeding 15 seconds shows retry and window-reload actions without resetting data.
+The Windows app uses Tauri, WebView2, React, TypeScript, Vite, Rust/WASM, SQLite and hls.js. Lyrics and metadata depend on external services. Failed initialization or a startup exceeding 15 seconds shows retry and window-reload actions without resetting data.
 
 Generate a local startup, buffering and recovery report with `npm run report:playback -- "path/playback.log" "path/playback.old.log"`. Open the logs through data settings. Reports use the new `[Playback:Quality]` events, omit track titles and URLs, and count user cancellations separately. See [player reliability and Rust measurements](docs/reliability-2026-10-27.md).
 

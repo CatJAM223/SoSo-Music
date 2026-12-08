@@ -9,6 +9,7 @@ import {
   getLyricsTitleMatchScore,
 } from '../src/shared/utils/lyricsIdentity.ts';
 import { LyricsService } from '../src/desktop/main/services/lyricsService.ts';
+import { runJsonCompute } from '../src/shared/compute/jsonCompute.ts';
 
 const compile = (source) =>
   ts.transpileModule(source, {
@@ -34,6 +35,7 @@ function lyricsFixture(fetcher) {
       Buffer,
       require(name) {
         if (name.endsWith('/karaokeProcessing.ts')) return karaokeProcessing;
+        if (name.endsWith('/jsonCompute.ts')) return { runJsonCompute };
         if (name === './desktopFetch.ts') return { desktopFetch: fetcher };
         if (name.endsWith('/lyricsIdentity.ts'))
           return { createLyricsCacheKey, getLyricsTitleMatchScore };
@@ -172,6 +174,36 @@ test('Karaoke lookup: unrelated search results produce no lyrics; exact short ti
   };
   assert.equal(await run('Совсем другая песня'), null);
   assert.equal((await run('Я')).lines.length, 4);
+});
+
+test('Karaoke lookup: the fallback never syncs lyrics from a different-length recording', async () => {
+  const search = (duration, plainLyrics) =>
+    lyricsFixture(async (url) =>
+      url.includes('/api/search')
+        ? Response.json([
+            { trackName: 'Song', artistName: 'Artist', duration, syncedLyrics: lrc, plainLyrics },
+          ])
+        : new Response('', { status: 404 }),
+    ).getLyricsDetailed('Song', 'Artist', 200);
+  assert.equal(await search(235), null);
+  const fallback = await search(235, 'One\nTwo');
+  assert.equal(fallback.synced, false);
+  assert.deepEqual(plain(fallback.lines), [
+    { time: -1, text: 'One' },
+    { time: -1, text: 'Two' },
+  ]);
+  assert.equal((await search(208)).synced, true);
+});
+
+test('Karaoke lookup: the last LRCMux request checks the duration supplied by the provider', async () => {
+  const service = lyricsFixture(async (url) =>
+    url.startsWith('https://lrcmux.dev/api/get?artist=')
+      ? Response.json({ duration: '235', syncedLyrics: lrc, plainLyrics: 'One\nTwo' })
+      : new Response('', { status: 404 }),
+  );
+  const result = await service.getLyricsDetailed('Song', 'Artist', 200);
+  assert.equal(result.synced, false);
+  assert.deepEqual(plain(result.lines.map((line) => line.time)), [-1, -1]);
 });
 
 test('Karaoke lookup: KuGou fallback cannot match a short title inside another song name', async () => {

@@ -40,6 +40,55 @@ interface LyricsModalProps {
 import { transposeChordsInText } from '../utils/chordTransposer';
 import { resolveTrackCover, formatTime } from '../utils/formatters';
 
+function KaraokeClip({
+  videoRef,
+  clipId,
+  streamUrl,
+  playing,
+  mobile,
+  onFailure,
+}: {
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  clipId: string;
+  streamUrl: string;
+  playing: boolean;
+  mobile: boolean;
+  onFailure: () => void;
+}) {
+  const [hasFrame, setHasFrame] = useState(false);
+  return (
+    <div
+      aria-hidden="true"
+      className={`absolute inset-0 overflow-hidden bg-black pointer-events-none ${hasFrame ? '' : 'opacity-0'}`}
+    >
+      <video
+        ref={videoRef}
+        data-clip-id={clipId}
+        width={1280}
+        height={720}
+        crossOrigin={window.__SOSO_MEDIA_ORIGIN__ ? 'anonymous' : undefined}
+        muted
+        playsInline
+        disablePictureInPicture
+        autoPlay={playing}
+        className={`w-full h-full select-none ${mobile ? 'object-contain' : 'object-cover'}`}
+        onLoadedData={() => setHasFrame(true)}
+        onPlaying={() => setHasFrame(true)}
+        onEmptied={() => setHasFrame(false)}
+        onError={(event) => {
+          if (event.currentTarget !== videoRef.current) return;
+          setHasFrame(false);
+          window.electronAPI?.logPlaybackEvent?.(
+            'warn',
+            '[Clip:Playback] clip=' + clipId + ' media-error=' + event.currentTarget.error?.code,
+          );
+          if (!isHlsVideoUrl(streamUrl)) onFailure();
+        }}
+      />
+    </div>
+  );
+}
+
 function KaraokeWait({
   active,
   getPlaybackTime,
@@ -198,15 +247,12 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
       isClipSearchEnabled,
       youtubeDisabled,
     },
-    controls: {
-      sendVideoCommand,
-      handleDirectVideoFailure,
-      setShowVideo,
-      setClipPlaybackError,
-      handleVideoToggle,
-    },
-    elements: { videoIframeRef, videoElementRef },
+    controls: { handleDirectVideoFailure, handleVideoToggle },
+    elements: { videoElementRef },
   } = useLyricsVideo({ currentTrack, currentTime, isPlaying, isOpen, viewMode, isMobileLayout });
+  const showNativeClip = Boolean(
+    showVideo && activeVideoId && videoStreamUrl && !isResolvingVideoStream,
+  );
 
   const activeLineRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -519,9 +565,6 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
 
     if (isFinal) {
       seek(targetTime);
-      if (showVideo && activeVideoId) {
-        sendVideoCommand('seekTo', [targetTime, true]);
-      }
       setIsSeekingProgress(false);
     }
   };
@@ -720,76 +763,12 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
         <div className="karaoke-body relative z-10 flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
           {/* LEFT COLUMN: Media (Artwork / Video Clip) + Info + Progress */}
           <div
-            data-video={showVideo && activeVideoId ? 'true' : 'false'}
+            data-video={showNativeClip ? 'true' : 'false'}
             className="karaoke-media w-full md:w-[45%] lg:w-[40%] xl:w-[36%] flex flex-col items-center justify-center p-6 lg:p-12 space-y-4 select-none shrink-0"
           >
             {/* Square Media Box */}
             <div className="karaoke-art relative w-64 h-64 sm:w-72 sm:h-72 md:w-80 md:h-80 lg:w-[350px] lg:h-[350px] xl:w-[380px] xl:h-[380px] aspect-square rounded-3xl overflow-hidden shadow-2xl shadow-black/80 ring-1 ring-white/15 group bg-black/40">
-              {showVideo && activeVideoId && !isResolvingVideoStream ? (
-                <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-black pointer-events-none">
-                  {videoStreamUrl ? (
-                    <video
-                      ref={videoElementRef}
-                      data-clip-id={activeVideoId}
-                      key={activeVideoId + ':' + videoStreamUrl}
-                      muted
-                      playsInline
-                      autoPlay={isPlaying}
-                      className={
-                        isMobileLayout
-                          ? 'w-full h-full object-contain select-none pointer-events-none'
-                          : 'w-full h-full object-cover select-none pointer-events-none'
-                      }
-                      onError={(event) => {
-                        if (event.currentTarget !== videoElementRef.current) return;
-                        window.electronAPI?.logPlaybackEvent?.(
-                          'warn',
-                          '[Clip:Playback] clip=' +
-                            activeVideoId +
-                            ' media-error=' +
-                            event.currentTarget.error?.code,
-                        );
-                        if (!isHlsVideoUrl(videoStreamUrl)) handleDirectVideoFailure();
-                      }}
-                    />
-                  ) : (
-                    <iframe
-                      ref={videoIframeRef}
-                      key={activeVideoId}
-                      src={`https://www.youtube-nocookie.com/embed/${activeVideoId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1&rel=0`}
-                      title="Music Video"
-                      className={
-                        isMobileLayout
-                          ? 'w-full h-full border-0'
-                          : 'w-[178%] h-full min-w-[178%] min-h-full border-0 select-none scale-[1.04]'
-                      }
-                      allow="autoplay; encrypted-media; picture-in-picture"
-                      onError={() => {
-                        console.warn(
-                          '[LyricsModal] Video iframe failed to load, switching to cover',
-                        );
-                        setShowVideo(false);
-                        setClipPlaybackError('unavailable');
-                      }}
-                      onLoad={() => {
-                        videoIframeRef.current?.contentWindow?.postMessage(
-                          JSON.stringify({ event: 'listening' }),
-                          '*',
-                        );
-                        sendVideoCommand('addEventListener', ['onError']);
-                        sendVideoCommand('addEventListener', ['onStateChange']);
-                        sendVideoCommand('mute');
-                        sendVideoCommand('seekTo', [currentTime, true]);
-                        if (isPlaying) {
-                          sendVideoCommand('playVideo');
-                        } else {
-                          sendVideoCommand('pauseVideo');
-                        }
-                      }}
-                    />
-                  )}
-                </div>
-              ) : coverUrl ? (
+              {coverUrl ? (
                 <img
                   src={coverUrl}
                   alt={currentTrack?.title || t('Обложка')}
@@ -802,6 +781,17 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                 <div className="w-full h-full flex items-center justify-center text-soso-brand bg-soso-brand/20">
                   <Music className="w-16 h-16 opacity-40" />
                 </div>
+              )}
+              {showNativeClip && activeVideoId && videoStreamUrl && (
+                <KaraokeClip
+                  key={activeVideoId + ':' + videoStreamUrl}
+                  videoRef={videoElementRef}
+                  clipId={activeVideoId}
+                  streamUrl={videoStreamUrl}
+                  playing={isPlaying}
+                  mobile={isMobileLayout}
+                  onFailure={handleDirectVideoFailure}
+                />
               )}
 
               {/* Toggle button: Клип / Обложка */}
@@ -821,19 +811,21 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                       : undefined
                   }
                   title={
-                    clipPlaybackError === 'age-restricted'
-                      ? t('YouTube требует подтверждения возраста')
-                      : clipPlaybackError === 'verification-required'
-                        ? t('YouTube требует проверки на бота')
-                        : clipPlaybackError === 'sign-in-required'
-                          ? t('YouTube требует входа')
-                          : clipPlaybackError
-                            ? t('Повторить загрузку найденного клипа')
-                            : !activeVideoId
-                              ? t('Проверить наличие официального клипа')
-                              : showVideo
-                                ? t('Показать обложку альбома')
-                                : t('Показать видеоклип')
+                    clipPlaybackError === 'account-stream-unavailable'
+                      ? t('Поток YouTube недоступен в плеере')
+                      : clipPlaybackError === 'age-restricted'
+                        ? t('YouTube требует подтверждения возраста')
+                        : clipPlaybackError === 'verification-required'
+                          ? t('YouTube требует проверки на бота')
+                          : clipPlaybackError === 'sign-in-required'
+                            ? t('YouTube требует входа')
+                            : clipPlaybackError
+                              ? t('Повторить загрузку найденного клипа')
+                              : !activeVideoId
+                                ? t('Проверить наличие официального клипа')
+                                : showVideo
+                                  ? t('Показать обложку альбома')
+                                  : t('Показать видеоклип')
                   }
                 >
                   {showVideo && activeVideoId ? (
@@ -845,15 +837,17 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                     <>
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>
-                        {clipPlaybackError === 'age-restricted'
-                          ? t('Клип 18+')
-                          : clipPlaybackError === 'verification-required'
-                            ? t('Проверка YouTube')
-                            : clipPlaybackError === 'sign-in-required'
-                              ? t('YouTube требует входа')
-                              : clipPlaybackError
-                                ? t('Повторить')
-                                : t('Клип')}
+                        {clipPlaybackError === 'account-stream-unavailable'
+                          ? t('Клип недоступен')
+                          : clipPlaybackError === 'age-restricted'
+                            ? t('Клип 18+')
+                            : clipPlaybackError === 'verification-required'
+                              ? t('Проверка YouTube')
+                              : clipPlaybackError === 'sign-in-required'
+                                ? t('YouTube требует входа')
+                                : clipPlaybackError
+                                  ? t('Повторить')
+                                  : t('Клип')}
                       </span>
                     </>
                   )}
@@ -1033,9 +1027,6 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({
                               seek(item.time);
                               if (videoElementRef.current) {
                                 videoElementRef.current.currentTime = item.time;
-                              }
-                              if (showVideo && activeVideoId) {
-                                sendVideoCommand('seekTo', [item.time, true]);
                               }
                               setIsAutoScroll(true);
                             }

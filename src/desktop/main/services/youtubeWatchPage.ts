@@ -1,15 +1,16 @@
 import { isYouTubeStreamUrl } from './youtubeAccountStream.ts';
+import deliveryClients from './youtubeDeliveryClients.json' with { type: 'json' };
 
-export const YOUTUBE_ACCOUNT_USER_AGENT =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+export const YOUTUBE_ACCOUNT_USER_AGENT = deliveryClients.WEB;
+export const YOUTUBE_TV_USER_AGENT = deliveryClients.TVHTML5;
 const MAX_WATCH_BYTES = 8 * 1024 * 1024;
 
 /** Signed web URLs must keep the browser identity used to request their player response. */
 export function youtubeAccountMediaUserAgent(url: string): string | undefined {
-  return isYouTubeStreamUrl(url) &&
-    (new URL(url).searchParams.get('c') === 'WEB' || /\/c\/WEB(?:\/|$)/.test(new URL(url).pathname))
-    ? YOUTUBE_ACCOUNT_USER_AGENT
-    : undefined;
+  if (!isYouTubeStreamUrl(url)) return;
+  const parsed = new URL(url);
+  const client = parsed.searchParams.get('c') ?? /\/c\/([^/]+)/.exec(parsed.pathname)?.[1];
+  if (client === 'WEB' || client === 'TVHTML5') return deliveryClients[client];
 }
 
 /** Read only bounded HTML; never execute code taken from the watch page. */

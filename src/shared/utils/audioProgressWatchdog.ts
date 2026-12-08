@@ -1,3 +1,5 @@
+import { runRustCompute } from '../compute/rustCore.ts';
+
 export type ProgressRecovery = 'nudge' | 'reload' | 'exhausted';
 export interface ProgressSample {
   requestId: number;
@@ -7,52 +9,41 @@ export interface ProgressSample {
   shouldProgress: boolean;
 }
 
-/** Decoder recovery is separate from network starvation; attempts belong to one playback request. */
+const RECOVERY = [null, 'nudge', 'reload', 'exhausted'] as const;
+const PROGRESSING = 1;
+const NEW_REQUEST = 2;
+const NEW_SOURCE = 4;
+const SAMPLE_BYTES = 20;
+
+/** Forward media observations and keep signed URLs on the host. */
 export class AudioProgressWatchdog {
   private requestId: number | undefined;
   private source = '';
-  private position = 0;
-  private since: number | null = null;
-  private attempts = 0;
-  private exhausted = false;
+  private state = new Uint8Array(0);
+
   suspend(): void {
-    this.since = null;
+    this.update(0, 0, 0);
   }
+
   observe(sample: ProgressSample): ProgressRecovery | null {
-    if (sample.requestId !== this.requestId) {
-      this.requestId = sample.requestId;
-      this.attempts = 0;
-      this.exhausted = false;
-      this.since = null;
-    }
-    if (sample.source !== this.source) {
-      this.source = sample.source;
-      this.since = null;
-    }
-    if (
-      !sample.shouldProgress ||
-      !sample.source ||
-      !Number.isFinite(sample.position) ||
-      !Number.isFinite(sample.now)
-    ) {
-      this.suspend();
-      return null;
-    }
-    if (
-      this.since === null ||
-      Math.abs(sample.position - this.position) > 0.05 ||
-      sample.now < this.since
-    ) {
-      this.position = sample.position;
-      this.since = sample.now;
-      return null;
-    }
-    if (this.exhausted || sample.now - this.since < 4000) return null;
-    this.since = sample.now;
-    this.position = sample.position;
-    if (this.attempts++ === 0) return 'nudge';
-    if (this.attempts === 2) return 'reload';
-    this.exhausted = true;
-    return 'exhausted';
+    let flags = sample.shouldProgress && sample.source ? PROGRESSING : 0;
+    if (sample.requestId !== this.requestId) flags |= NEW_REQUEST;
+    if (sample.source !== this.source) flags |= NEW_SOURCE;
+    const recovery = this.update(flags, sample.position, sample.now);
+    this.requestId = sample.requestId;
+    this.source = sample.source;
+    return recovery;
+  }
+
+  private update(flags: number, position: number, now: number): ProgressRecovery | null {
+    const packet = new Uint8Array(SAMPLE_BYTES + this.state.length);
+    const input = new DataView(packet.buffer);
+    input.setUint32(0, flags, true);
+    input.setFloat64(4, position, true);
+    input.setFloat64(12, now, true);
+    packet.set(this.state, SAMPLE_BYTES);
+    const output = runRustCompute('audio_watchdog', packet);
+    this.state = output.subarray(1);
+    return RECOVERY[output[0]];
   }
 }

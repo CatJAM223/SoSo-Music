@@ -1,4 +1,5 @@
 import type { AppUpdateStatus } from '../../../shared/types/index.ts';
+import { requireRustCompute } from '../../../shared/compute/rustCore.ts';
 export const UPDATE_POLL_MS = 90_000;
 /** One bounded request at a time; only published releases are notifications. */
 export function startAppUpdateMonitor(
@@ -17,9 +18,10 @@ export function startAppUpdateMonitor(
       if (disposed) return;
       if (status.status === 'error') {
         failures++;
-        delay = Math.max(
+        delay = requireRustCompute().app_update_backoff(
+          failures,
+          UPDATE_POLL_MS,
           status.retryAfterMs || 0,
-          Math.min(900_000, UPDATE_POLL_MS * 2 ** Math.min(failures, 4)),
         );
       } else {
         failures = 0;
@@ -27,7 +29,7 @@ export function startAppUpdateMonitor(
       }
     } catch {
       failures++;
-      delay = Math.min(900_000, UPDATE_POLL_MS * 2 ** Math.min(failures, 4));
+      delay = requireRustCompute().app_update_backoff(failures, UPDATE_POLL_MS, 0);
     }
     if (!disposed) {
       timer = schedule(() => {

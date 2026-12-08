@@ -26,7 +26,7 @@ dialog.settings-modal::backdrop {
   color: var(--settings-text);
   background: var(--settings-bg);
   border: 1px solid var(--settings-line);
-  border-radius: 12px;
+  border-radius: var(--dialog-radius, 12px);
   box-shadow: 0 25px 90px rgba(0, 0, 0, 0.4);
 }
 .dark .settings-modal {

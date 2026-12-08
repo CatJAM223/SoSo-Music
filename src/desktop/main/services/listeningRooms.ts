@@ -1,10 +1,11 @@
-import { app, type BrowserWindow, type IpcMain } from 'electron';
+import type { BrowserWindow, IpcMain } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { assertMainWindowSender } from '../ipc/mainWindowHandlers';
 import type { RoomRequest, RoomSession } from '../../../shared/types/listeningRoom';
 import { PlaybackLogger } from './playbackLogger';
+import { getElectronApp } from './electronRuntime';
 
 const COMMANDS = new Set([
   'status',
@@ -34,6 +35,8 @@ export class ListeningRooms {
   >();
   private getWindow: () => BrowserWindow | null = () => null;
 
+  constructor(private readonly binaryPath?: string) {}
+
   register(ipc: IpcMain, getWindow: () => BrowserWindow | null) {
     this.getWindow = getWindow;
     ipc.handle('rooms:request', (event, request: RoomRequest) => {
@@ -53,9 +56,12 @@ export class ListeningRooms {
   private start() {
     if (this.child) return this.child;
     const file = process.platform === 'win32' ? 'soso-rooms.exe' : 'soso-rooms';
-    const binary = app.isPackaged
-      ? path.join(process.resourcesPath, 'native', file)
-      : path.join(app.getAppPath(), 'build/native', file);
+    const app = getElectronApp();
+    const binary =
+      this.binaryPath ??
+      (app?.isPackaged
+        ? path.join(process.resourcesPath, 'native', file)
+        : path.join(app?.getAppPath() ?? process.cwd(), 'build/native', file));
     const child = spawn(binary, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     this.child = child;
     const lines = createInterface({ input: child.stdout });

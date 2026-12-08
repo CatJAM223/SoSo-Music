@@ -1,23 +1,25 @@
+import { openWaveModel } from '../compute/jsonCompute.ts';
+import { encodeQueueId } from '../compute/queuePolicy.ts';
+
 interface WaveRequest {
-  key: string;
+  id: number;
   controller: AbortController;
-  owners: Set<symbol>;
   promise: Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   task: (signal: AbortSignal) => Promise<unknown>;
-  state: 'queued' | 'active' | 'settled';
 }
+
+type Admission = { action: 'full' } | { action: 'start' | 'wait' | 'reuse'; id: number };
 
 export function waveAbortError(): DOMException {
   return new DOMException('Wave request cancelled', 'AbortError');
 }
 
-/** A wave has many producers; one gate bounds their combined provider work. */
+/** Keep promises and cancellation signals on the host. Rust owns the shared queue. */
 export class WaveRequestScheduler {
-  private active = 0;
-  private waiting: WaveRequest[] = [];
-  private inFlight = new Map<string, WaveRequest>();
+  private core?: ReturnType<typeof openWaveModel>;
+  private jobs = new Map<number, WaveRequest>();
   private concurrency: number;
   private maxPending: number;
 
@@ -30,9 +32,7 @@ export class WaveRequestScheduler {
     this.maxPending = maxPending;
   }
 
-  /** Each batch owns a subscription; another batch can still need the same provider task. */
   createBatch(signal?: AbortSignal) {
-    const owner = Symbol('wave batch');
     const results = new Map<string, Promise<unknown>>();
     const owned = new Map<WaveRequest, (reason: unknown) => void>();
     let disposed = false;
@@ -41,9 +41,8 @@ export class WaveRequestScheduler {
       disposed = true;
       signal?.removeEventListener('abort', dispose);
       for (const [entry, reject] of owned) {
-        entry.owners.delete(owner);
         reject(waveAbortError());
-        if (!entry.owners.size) this.cancel(entry);
+        this.release(entry);
       }
       owned.clear();
     };
@@ -54,67 +53,61 @@ export class WaveRequestScheduler {
       if (disposed) return Promise.reject(waveAbortError());
       const previous = results.get(key);
       if (previous) return previous as Promise<T>;
-      const entry = this.inFlight.get(key) || this.schedule(key, task);
-      entry.owners.add(owner);
-      const reply = new Promise<T>((resolve, reject) => {
-        owned.set(entry, reject);
-        void entry.promise
-          .then((value) => resolve(value as T), reject)
-          .finally(() => {
-            owned.delete(entry);
-            entry.owners.delete(owner);
-          });
-      });
+      const entry = this.schedule(key, task);
+      const reply = entry
+        ? new Promise<T>((resolve, reject) => {
+            owned.set(entry, reject);
+            void entry.promise
+              .then((value) => resolve(value as T), reject)
+              .finally(() => {
+                owned.delete(entry);
+              });
+          })
+        : Promise.reject<T>(new Error('Wave request queue is full'));
       results.set(key, reply);
       return reply;
     };
     return Object.assign(request, { dispose });
   }
 
-  private cancel(entry: WaveRequest): void {
-    if (entry.state === 'settled') return;
-    if (this.inFlight.get(entry.key) === entry) this.inFlight.delete(entry.key);
-    entry.controller.abort();
-    if (entry.state === 'queued') {
-      const index = this.waiting.indexOf(entry);
-      if (index >= 0) this.waiting.splice(index, 1);
-      entry.state = 'settled';
-      entry.reject(waveAbortError());
-    }
-    // Active transports retain their slot until they actually settle. Native HTTP cannot abort.
-  }
+  private schedule(key: string, task: WaveRequest['task']): WaveRequest | undefined {
+    this.core ??= openWaveModel('wave_scheduler', {
+      concurrency: this.concurrency,
+      capacity: this.maxPending,
+    });
+    const admission = this.core<Admission>('request', { key: encodeQueueId(key) });
+    if (admission.action === 'full') return;
+    if (admission.action === 'reuse') return this.jobs.get(admission.id)!;
 
-  private schedule<T>(key: string, task: (signal: AbortSignal) => Promise<T>): WaveRequest {
-    let resolve!: (value: unknown) => void;
-    let reject!: (reason: unknown) => void;
+    let resolve!: WaveRequest['resolve'];
+    let reject!: WaveRequest['reject'];
     const promise = new Promise<unknown>((ok, fail) => {
       resolve = ok;
       reject = fail;
     });
     const entry: WaveRequest = {
-      key,
+      id: admission.id,
       controller: new AbortController(),
-      owners: new Set(),
       promise,
       resolve,
       reject,
       task,
-      state: 'queued',
     };
-    this.inFlight.set(key, entry);
-    if (this.active < this.concurrency) this.start(entry);
-    else if (this.waiting.length < this.maxPending) this.waiting.push(entry);
-    else {
-      entry.state = 'settled';
-      this.inFlight.delete(key);
-      reject(new Error('Wave request queue is full'));
-    }
+    this.jobs.set(entry.id, entry);
+    if (admission.action === 'start') this.start(entry);
     return entry;
   }
 
+  private release(entry: WaveRequest): void {
+    const action = this.core!<'abort' | 'discard' | null>('release', { id: entry.id });
+    if (action) entry.controller.abort();
+    if (action === 'discard') {
+      this.jobs.delete(entry.id);
+      entry.reject(waveAbortError());
+    }
+  }
+
   private start(entry: WaveRequest): void {
-    entry.state = 'active';
-    this.active++;
     void Promise.resolve()
       .then(() => {
         entry.controller.signal.throwIfAborted();
@@ -127,13 +120,11 @@ export class WaveRequestScheduler {
   }
 
   private finish(entry: WaveRequest, value: unknown, failed = false): void {
-    entry.state = 'settled';
-    if (this.inFlight.get(entry.key) === entry) this.inFlight.delete(entry.key);
+    const next = this.core!<number | null>('finish', { id: entry.id });
+    this.jobs.delete(entry.id);
     if (failed) entry.reject(value);
     else entry.resolve(value);
-    this.active--;
-    const next = this.waiting.shift();
-    if (next) this.start(next);
+    if (next !== null) this.start(this.jobs.get(next)!);
   }
 }
 

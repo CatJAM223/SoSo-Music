@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SoSo Music",
+  "version": "5.0.0",
+  "identifier": "com.sosomusic.app",
+  "build": {
+    "beforeDevCommand": "node scripts/tauri/prepare.mjs --dev",
+    "beforeBuildCommand": "node scripts/tauri/prepare.mjs --build",
+    "devUrl": "http://localhost:5174",
+    "frontendDist": "../dist-tauri"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": ["desktop"]
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["sosomusic"] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["../icon/icon.png", "../icon/icon.ico"],
+    "windows": {
+      "nsis": {
+        "languages": ["English", "Russian"],
+        "displayLanguageSelector": true,
+        "installerHooks": "installer/language-selector.nsh",
+        "installerIcon": "installer/setup.ico",
+        "uninstallerIcon": "installer/uninstall.ico",
+        "uninstallerHeaderImage": "installer/uninstall-header.bmp",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp"
+      }
+    },
+    "resources": {
+      "../build/tauri/runtime/": "runtime/"
+    }
+  }
+}

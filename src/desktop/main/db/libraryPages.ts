@@ -1,4 +1,4 @@
-import type { Database, SqlValue } from 'sql.js';
+import type { LibraryDatabase as Database } from './libraryDatabase.ts';
 import type {
   ArtistMembership,
   LibraryItems,
@@ -10,217 +10,112 @@ import type {
   LibraryStats,
 } from '../../../shared/types/libraryPage';
 import type { LikedTrack } from '../../../shared/types';
+import { runJsonCompute } from '../../../shared/compute/jsonCompute.ts';
+import { libraryQuery, libraryRows, libraryTuples, type LibraryStatement } from './librarySql.ts';
+
 type CanonicalText = (value: string) => string;
-const layouts = {
-  tracks: {
-    table: 'liked_tracks',
-    pk: 'deezer_id',
-    date: 'liked_at',
-    title: 'title',
-    search: ['title', 'artist', 'album'],
-    select: '*',
-  },
-  playlists: {
-    table: 'playlists',
-    pk: 'id',
-    date: 'created_at',
-    title: 'name',
-    search: ['name', 'description'],
-    select:
-      '*, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = playlists.id) AS track_count',
-  },
-  albums: {
-    table: 'saved_albums',
-    pk: 'album_id',
-    date: 'saved_at',
-    title: 'title',
-    search: ['title', 'artist_name'],
-    select: '*, album_id AS id',
-  },
-  artists: {
-    table: 'followed_artists',
-    pk: 'id',
-    date: 'followed_at',
-    title: 'name',
-    search: ['name'],
-    select: '*',
-  },
-} as const;
-export function validateLibraryRequest(input: unknown): Required<LibraryPageRequest> {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
-    throw new TypeError('Invalid library request');
-  const r = input as Record<string, unknown>;
-  if (typeof r.kind !== 'string' || !Object.prototype.hasOwnProperty.call(layouts, r.kind))
-    throw new TypeError('Invalid library kind');
-  const sort = r.sort ?? 'recent';
-  if (sort !== 'recent' && sort !== 'oldest' && sort !== 'title')
-    throw new TypeError('Invalid library sort');
-  if (r.query !== undefined && (typeof r.query !== 'string' || r.query.length > 512))
-    throw new TypeError('Invalid library query');
-  const offset = r.offset ?? 0,
-    limit = r.limit ?? 100;
-  if (
-    typeof offset !== 'number' ||
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    offset > 10_000_000
-  )
-    throw new TypeError('Invalid library offset');
-  if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 200)
-    throw new TypeError('Invalid library limit');
-  return {
-    kind: r.kind as LibraryKind,
-    sort,
-    query: String(r.query ?? '')
-      .trim()
-      .toLowerCase(),
-    offset,
-    limit,
-  };
+type Output = 'validate' | 'page' | 'tracks' | 'compact';
+type PagePlan = {
+  request: Required<LibraryPageRequest>;
+  count: LibraryStatement;
+  rows: LibraryStatement;
+};
+
+function planPage(input: unknown, output: Output): PagePlan {
+  const request =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? Object.fromEntries(
+          ['kind', 'sort', 'query', 'offset', 'limit'].map((key) => {
+            const value = (input as Record<string, unknown>)[key];
+            // Keep invalid IPC values distinguishable from omitted defaults on the wire.
+            if (value === undefined || value === null || typeof value === 'string')
+              return [key, value];
+            return [key, typeof value === 'number' && Number.isFinite(value) ? value : false];
+          }),
+        )
+      : null;
+  const result = runJsonCompute<PagePlan | { error: string }>('library_policy', {
+    op: 'page',
+    request,
+    output,
+  });
+  if ('error' in result) throw new TypeError(result.error);
+  return result;
 }
+
+export function validateLibraryRequest(input: unknown): Required<LibraryPageRequest> {
+  return planPage(input, 'validate').request;
+}
+
 function prepare(db: Database, canonical: CanonicalText) {
-  // Install on the current handle each read: recovery/import can replace it.
-  db.create_function('soso_fold', (value: unknown) => String(value ?? '').toLowerCase());
-  db.create_function('soso_playlist_fold', (value: unknown) =>
+  // The native connection registers the same functions when it opens.
+  db.create_function?.('soso_fold', (value: unknown) => String(value ?? '').toLowerCase());
+  db.create_function?.('soso_playlist_fold', (value: unknown) =>
     canonical(String(value ?? '')).toLowerCase(),
   );
 }
-function rows<T>(db: Database, sql: string, values: SqlValue[] = []): T[] {
-  const stmt = db.prepare(sql);
-  try {
-    stmt.bind(values);
-    const columns = stmt.getColumnNames();
-    const out: T[] = [];
-    while (stmt.step()) {
-      const values = stmt.get();
-      const row = Object.fromEntries(columns.map((name, index) => [name, values[index]]));
-      out.push(row as T);
-    }
-    return out;
-  } finally {
-    stmt.free();
-  }
-}
-function queryParts(r: Required<LibraryPageRequest>) {
-  const layout = layouts[r.kind];
-  const fold = r.kind === 'playlists' ? 'soso_playlist_fold' : 'soso_fold';
-  // INSTR treats %, _, quotes and backslashes literally; each field is separate.
-  const where = r.query
-    ? ' WHERE (' +
-      layout.search.map((column) => 'INSTR(' + fold + '(' + column + '), ?) > 0').join(' OR ') +
-      ')'
-    : '';
-  const params: SqlValue[] = r.query ? layout.search.map(() => r.query) : [];
-  const sort =
-    r.sort === 'title'
-      ? fold + '(' + layout.title + ') ASC'
-      : layout.date + (r.sort === 'oldest' ? ' ASC' : ' DESC');
-  return {
-    layout,
-    where,
-    params,
-    order: ' ORDER BY ' + sort + ', ' + layout.pk + ' COLLATE BINARY ASC',
-  };
-}
-function canonicalRows<K extends LibraryKind>(
-  kind: K,
-  values: LibraryItems[K][],
-  canonical: CanonicalText,
-): LibraryItems[K][] {
-  if (kind === 'playlists')
-    for (const value of values) {
-      const row = value as LibraryItems['playlists'];
-      row.name = canonical(row.name || '');
-      row.description = canonical(row.description || '');
-    }
-  return values;
-}
+
 export function readLibraryPage<K extends LibraryKind>(
   db: Database | null,
   input: LibraryPageRequest<K>,
   canonical: CanonicalText,
 ): LibraryPage<K> {
-  const r = validateLibraryRequest(input);
+  const { request, rows, count } = planPage(input, 'page');
   if (!db) throw new Error('Database not initialized');
   prepare(db, canonical);
-  const { layout, where, params, order } = queryParts(r);
-  // sql.js operations are synchronous: count and rows share this invoke's DB snapshot.
-  const total = Number(
-    rows<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM ' + layout.table + where, params)[0]?.n || 0,
-  );
-  const items = canonicalRows(
-    input.kind,
-    rows<LibraryItems[K]>(
-      db,
-      'SELECT ' + layout.select + ' FROM ' + layout.table + where + order + ' LIMIT ? OFFSET ?',
-      [...params, r.limit, r.offset],
-    ),
-    canonical,
-  );
-  const end = r.offset + items.length;
-  return {
-    kind: input.kind,
-    items,
+  // Synchronous SQL uses the same connection state for the count and the page.
+  const total = Number(libraryRows<{ n: number }>(db, count)[0]?.n ?? 0);
+  const items = libraryRows<LibraryItems[K]>(db, rows);
+  if (input.kind === 'playlists') {
+    for (const value of items) {
+      const row = value as LibraryItems['playlists'];
+      row.name = canonical(row.name || '');
+      row.description = canonical(row.description || '');
+    }
+  }
+  const nextOffset = runJsonCompute<number | null>('library_policy', {
+    op: 'next_offset',
+    offset: request.offset,
     total,
-    offset: r.offset,
-    nextOffset: end < total && items.length ? end : null,
-  };
+    count: items.length,
+  });
+  return { kind: input.kind, items, total, offset: request.offset, nextOffset };
 }
+
 export function readLibraryPlaybackTracks(
   db: Database | null,
   input: LibraryPlaybackRequest,
   canonical: CanonicalText,
 ): LikedTrack[] {
-  const r = validateLibraryRequest({ ...input, kind: 'tracks', offset: 0, limit: 100 });
+  const { rows } = planPage({ ...input, kind: 'tracks', offset: 0, limit: 100 }, 'tracks');
   if (!db) throw new Error('Database not initialized');
   prepare(db, canonical);
-  const { layout, where, params, order } = queryParts(r);
-  // Deliberately unbounded only on an explicit play action, never on page mount.
-  return rows<LikedTrack>(
-    db,
-    'SELECT ' + layout.select + ' FROM ' + layout.table + where + order,
-    params,
-  );
+  return libraryRows<LikedTrack>(db, rows);
 }
+
 export function readLibraryPlaybackRows(
   db: Database | null,
   input: LibraryPlaybackRequest,
 ): LibraryPlaybackRow[] {
-  const r = validateLibraryRequest({ ...input, kind: 'tracks', offset: 0, limit: 100 });
+  const { rows } = planPage({ ...input, kind: 'tracks', offset: 0, limit: 100 }, 'compact');
   if (!db) throw new Error('Database not initialized');
   prepare(db, (text) => text);
-  const { layout, where, params, order } = queryParts(r);
-  const stmt = db.prepare(
-    'SELECT deezer_id,title,artist,album,album_id,cover_url,preview_url,duration FROM ' +
-      layout.table +
-      where +
-      order,
-  );
-  try {
-    stmt.bind(params);
-    const tracks: LibraryPlaybackRow[] = [];
-    while (stmt.step()) tracks.push(stmt.get() as LibraryPlaybackRow);
-    return tracks;
-  } finally {
-    stmt.free();
-  }
+  return libraryTuples<LibraryPlaybackRow>(db, rows);
 }
+
 export function readLibraryStats(db: Database | null): LibraryStats {
   if (!db) throw new Error('Database not initialized');
-  return rows<LibraryStats>(
-    db,
-    'SELECT (SELECT COUNT(*) FROM liked_tracks) AS tracks, (SELECT COUNT(*) FROM playlists) AS playlists, (SELECT COUNT(*) FROM saved_albums) AS albums, (SELECT COUNT(*) FROM followed_artists) AS artists, (SELECT COALESCE(SUM(CASE WHEN duration IS NULL OR duration = 0 THEN 180 ELSE duration END),0) FROM liked_tracks) AS durationSeconds',
-  )[0];
+  return libraryRows<LibraryStats>(db, libraryQuery('stats'))[0];
 }
+
 export function readSavedAlbumIds(db: Database | null): string[] {
   if (!db) throw new Error('Database not initialized');
-  return rows<{ album_id: string }>(db, 'SELECT album_id FROM saved_albums').map((row) =>
-    String(row.album_id),
-  );
+  return libraryTuples<[string]>(db, libraryQuery('album_ids')).map(([id]) => String(id));
 }
+
 export function readArtistMembership(db: Database | null): ArtistMembership[] {
   if (!db) throw new Error('Database not initialized');
-  return rows<ArtistMembership>(db, 'SELECT id,name FROM followed_artists').map((row) => ({
+  return libraryRows<ArtistMembership>(db, libraryQuery('artist_membership')).map((row) => ({
     id: String(row.id),
     name: row.name,
   }));

@@ -3,7 +3,7 @@
   <h1>SoSo Music</h1>
   <p>Любимая музыка, новые открытия и тексты песен в плеере для Windows и Linux.</p>
   <p><a href="https://github.com/CatJAM223/SoSo-Music/releases">Скачать</a> · <a href="README.md">English</a> · <a href="https://github.com/CatJAM223/SoSo-Music/issues">Сообщить об ошибке</a></p>
-  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/Linux-x64-444" alt="Linux x64"> <img src="https://img.shields.io/badge/version-4.2.6-eab308" alt="Версия 4.2.6"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="Лицензия MIT"></a></p>
+  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/version-5.0.0-eab308" alt="Версия 5.0.0"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="Лицензия MIT"></a></p>
 </div>
 
 Ищите музыку в SoundCloud и YouTube Music, собирайте медиатеку и находите следующий трек в **«Моей волне»**. Переключайтесь между прослушиванием, караоке и игрой на гитаре в одном приложении.
@@ -26,16 +26,15 @@
 
 ### Windows x64
 
-1. Откройте [GitHub Releases](https://github.com/CatJAM223/SoSo-Music/releases) и выберите ZIP или 7z для Windows x64.
-2. Распакуйте **весь архив** в папку с правом записи.
-3. Запустите **SoSo Music.exe** сразу в распакованной папке. Сохраните рядом ресурсы и DLL.
+1. Скачайте `SoSo-Music-5.0.0-windows-x64-setup.exe` со страницы [SoSo Music 5.0.0](https://github.com/CatJAM223/SoSo-Music/releases/tag/v5.0.0).
+2. Запустите установщик и выберите русский или английский язык. Файл SHA-256 рядом с установщиком позволяет проверить загрузку.
 
 ### Linux x64
 
-Скачайте файл `.deb` или `.AppImage` из [GitHub Releases](https://github.com/CatJAM223/SoSo-Music/releases). Выполните команды в папке загрузок.
+Скачайте файл `.deb` или `.AppImage` со страницы [SoSo Music 4.3.1](https://github.com/CatJAM223/SoSo-Music/releases/tag/v4.3.1). Выполните команды в папке загрузок.
 
-- **Ubuntu и Debian.** Установите пакет командой `sudo apt install ./SoSo-Music-4.2.6-linux-amd64.deb`, затем откройте **SoSo Music** из меню приложений.
-- **Переносимый AppImage.** Выполните `chmod +x SoSo-Music-4.2.6-linux-x86_64.AppImage` и запустите файл.
+- **Ubuntu и Debian.** Установите пакет командой `sudo apt install ./SoSo-Music-4.3.1-linux-amd64.deb`, затем откройте **SoSo Music** из меню приложений.
+- **Переносимый AppImage.** Выполните `chmod +x SoSo-Music-4.3.1-linux-x86_64.AppImage` и запустите файл.
 
 На Linux закрытие главного окна завершает плеер. Доступность трея и глобальных сочетаний зависит от рабочего окружения. Wayland может ограничивать позиционирование оверлея. Пакет `.deb` добавляет ярлык и поддержку ссылок `sosomusic://` в рабочее окружение.
 
@@ -69,18 +68,19 @@ YouTube может потребовать вход или проверку. По
 
 Функции SoSo Music реализованы независимо, с учётом собственной архитектуры приложения.
 
-В текущих исходниках внедрены отмена stream requests, ограниченные повторы с Retry-After, страницы медиатеки с поиском, виртуальные сетки карточек и обратимые исключения из вкусового профиля. Локальная Windows-сборка доступна в `release/win-unpacked/`.
+Перенос на Rust, изменения плеера и замеры описаны в [заметках к 5.0.0](docs/releases/v5.0.0.md).
 
 [Что внедрено и как проверено](docs/player-improvements.md).
 
 ### Требования
 
-- Windows или Linux x64. На Linux понадобится компилятор C, например из пакета `build-essential`, для сборки Rust-сервиса.
+- Windows x64 с WebView2, средствами сборки MSVC C++ и Windows SDK.
 - **Node.js 24+** и npm.
 - Стабильный Rust с целью **wasm32-unknown-unknown** для локального вычислительного модуля.
 
 ```powershell
-rustup target add wasm32-unknown-unknown
+rustup toolchain install stable-msvc --profile minimal
+rustup target add wasm32-unknown-unknown --toolchain stable-msvc
 npm ci
 npm run dev
 ```
@@ -90,13 +90,10 @@ npm run dev
 ### Сборка
 
 ```powershell
-npm run build
-npm run package:zip
+npm run tauri:build -- --bundles nsis
 ```
 
-Распакованное приложение появится в `release/win-unpacked/`. Упаковка ZIP проверяет версию приложения, создаёт контрольную сумму SHA-256 и отказывается перезаписывать существующий архив.
-
-На Linux x64 команда `npm run build:linux` создаёт `.deb`, `.AppImage` и файлы SHA-256 в `release/`. В WSL собирайте из копии в файловой системе Linux, чтобы сохранить права на запуск и использовать зависимости npm для Linux.
+Установщик появится в `src-tauri/target/release/bundle/nsis/`.
 
 ### Проверки
 
@@ -116,6 +113,7 @@ npm run package:zip
 | `npm run test:integration-sensitivity` | Пять поломок интерфейса, IPC, видео и CSP                            |
 | `npm run test:production`              | Нативные сбои собранных main/preload и YouTube-адаптер (после build) |
 | `npm run test:all`                     | Полный набор локальных проверок                                      |
+| `npm run tauri:test`                   | Проверки Tauri и нативной SQLite                                     |
 
 Перед изменениями прочитайте [CONTRIBUTING.md](CONTRIBUTING.md). Часть проверок запускает Electron и требует графической сессии. Результаты тестов и локальные сборки создаются в папках, исключённых из репозитория.
 
@@ -123,12 +121,13 @@ npm run package:zip
 
 GitHub Actions запускает полный набор `test:all`: форматирование, типы, архитектуру, Node, Electron UI и проверки чувствительности к намеренным поломкам. После сборки отдельно проверяются собранные main/preload и production-адаптер YouTube. Логи этапов сохраняются в `scratch/check-logs` и прикладываются к неудачному запуску CI. Пустые push и изменения только документации не запускают CI; устаревшие запуски отменяются.
 
-CI также собирает пакеты Linux и проверяет собранное приложение Electron на Ubuntu. Запустите **Desktop release** вручную, чтобы скачать артефакты Windows и Linux. Тег, совпадающий с версией пакета, например `v4.2.6`, публикует сборки обеих платформ с контрольными суммами SHA-256 и заметками к выпуску.
+Запустите **Desktop release** вручную, чтобы получить установщик Windows. Тег, совпадающий с версией пакета, например `v5.0.0`, публикует установщик, контрольную сумму SHA-256 и заметки к выпуску. Отдельный процесс CI проверяет существующую сборку Electron для Linux.
 
 ### Структура проекта
 
 ```text
-src/desktop/main/   Сервисы Electron, SQLite и обработчики IPC
+src-tauri/          Плеер Tauri, установщик Windows и нативные интеграции
+src/desktop/main/   Сервисы плеера и вспомогательный процесс Node
 src/desktop/ui/     Экраны и компоненты настольного приложения
 src/renderer/      Точка входа renderer и общие стили
 src/shared/        Логика плеера, компоненты, контракты и локализация
@@ -139,7 +138,7 @@ tests/             Регрессионные тесты и фикстуры
 docs/              Техническая документация
 ```
 
-Стек: Electron, React, TypeScript, Vite, SQLite (sql.js), Rust/WASM и hls.js. Тексты и метаданные зависят от внешних сервисов. Локальный модуль Rust обязателен. Если его подготовка завершается ошибкой или занимает больше 15 секунд, появляется экран с повтором запуска и перезагрузкой окна; данные не сбрасываются.
+Плеер для Windows использует Tauri, WebView2, React, TypeScript, Vite, Rust/WASM, SQLite и hls.js. Тексты и метаданные зависят от внешних сервисов. Если подготовка локального модуля Rust завершается ошибкой или занимает больше 15 секунд, появляется экран с повтором запуска и перезагрузкой окна.
 
 Локальный отчёт о запуске, буферизации и восстановлении воспроизведения: `npm run report:playback -- "путь/playback.log" "путь/playback.old.log"`. Логи доступны через настройки данных. Отчёт использует новые события `[Playback:Quality]`, не выводит названия песен и ссылки и отдельно считает отмены пользователем. Подробности и замеры Rust: [надёжность плеера](docs/reliability-2026-10-27.md).
 

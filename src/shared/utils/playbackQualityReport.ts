@@ -101,6 +101,7 @@ function safeReason(reason?: string): string {
     'sign-in-required',
     'verification-required',
     'age-restricted',
+    'account-stream-unavailable',
     'play-rejected',
   ].includes(reason || '')
     ? reason!

@@ -1,4 +1,4 @@
-import type { Database } from 'sql.js';
+import type { LibraryDatabase as Database } from '../db/libraryDatabase.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Track } from '../../../shared/types/index.ts';
 import type { LibraryTasteReport } from '../../../shared/types/libraryTaste.ts';

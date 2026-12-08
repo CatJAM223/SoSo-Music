@@ -6,44 +6,61 @@ import renderer from 'vite-plugin-electron-renderer';
 import react from '@vitejs/plugin-react';
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     devCspHashes(),
-    electron([
-      {
-        // Main process entry file of the Electron App.
-        entry: 'src/desktop/main/index.ts',
-        vite: {
-          build: {
-            outDir: 'dist-electron',
-            rolldownOptions: {
-              external: ['sql.js', 'path', 'fs', 'electron'],
-              output: {
-                entryFileNames: 'main.js',
-              },
+    ...(mode === 'tauri'
+      ? [
+          {
+            name: 'soso-tauri-content-policy',
+            transformIndexHtml(html: string) {
+              return html
+                .replace(
+                  "connect-src 'self'",
+                  "connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*",
+                )
+                .replace("media-src 'self'", "media-src 'self' http://127.0.0.1:*")
+                .replace("img-src 'self'", "img-src 'self' http://127.0.0.1:*");
             },
           },
-        },
-      },
-      {
-        entry: 'src/desktop/preload/index.ts',
-        onstart(options) {
-          options.reload();
-        },
-        vite: {
-          build: {
-            outDir: 'dist-electron',
-            rolldownOptions: {
-              output: {
-                entryFileNames: 'preload.js',
+        ]
+      : [
+          electron([
+            {
+              // Main process entry file of the Electron App.
+              entry: 'src/desktop/main/index.ts',
+              vite: {
+                build: {
+                  outDir: 'dist-electron',
+                  rolldownOptions: {
+                    external: ['sql.js', 'path', 'fs', 'electron'],
+                    output: {
+                      entryFileNames: 'main.js',
+                    },
+                  },
+                },
               },
             },
-          },
-        },
-      },
-    ]),
-    renderer(),
+            {
+              entry: 'src/desktop/preload/index.ts',
+              onstart(options) {
+                options.reload();
+              },
+              vite: {
+                build: {
+                  outDir: 'dist-electron',
+                  rolldownOptions: {
+                    output: {
+                      entryFileNames: 'preload.js',
+                    },
+                  },
+                },
+              },
+            },
+          ]),
+          renderer(),
+        ]),
   ],
   resolve: {
     alias: {
@@ -51,6 +68,7 @@ export default defineConfig({
     },
   },
   build: {
+    ...(mode === 'tauri' ? { outDir: 'dist-tauri' } : {}),
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -66,7 +84,12 @@ export default defineConfig({
       },
     },
   },
+  ...(mode === 'tauri' ? { optimizeDeps: { entries: ['index.html'] } } : {}),
   server: {
-    port: 5173,
+    port: mode === 'tauri' ? 5174 : 5173,
+    strictPort: mode === 'tauri',
+    ...(mode === 'tauri'
+      ? { watch: { ignored: ['**/scratch/**', '**/build/**', '**/src-tauri/target/**'] } }
+      : {}),
   },
-});
+}));

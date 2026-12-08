@@ -1,7 +1,12 @@
 import { useState, useRef, useEffect, useCallback, type SetStateAction } from 'react';
 import { RepeatMode, Track } from '../types';
 import { ShuffleCycle } from '../utils/shuffleCycle';
-import { createQueueEntry, ensureQueueEntries, queueEntryKey } from '../utils/queueEntry';
+import {
+  createQueueEntry,
+  ensureQueueEntries,
+  planQueueEdit,
+  queueEntryKey,
+} from '../utils/queueEntry';
 import type { PlaybackSession } from '../services/playbackSession';
 
 export function useQueueManager(initial: PlaybackSession | null = null) {
@@ -104,24 +109,22 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
     (track: Track, atIndex?: number) => {
       const entry = createQueueEntry({ ...track, queueEntryRole: 'manual' } satisfies Track);
       const copy = [...queueRef.current];
-      const target =
-        typeof atIndex === 'number' &&
-        Number.isInteger(atIndex) &&
-        atIndex >= 0 &&
-        atIndex <= copy.length
-          ? atIndex
-          : copy.length;
+      const current = queueIndexRef.current;
+      const { index: target, cursor } = planQueueEdit(copy.length, current, {
+        action: 'insert',
+        at: atIndex,
+      });
       if (isShuffleRef.current && copy[target]) {
         shuffleCycleRef.current.moveUpcoming(
           [...copy, entry],
-          queueEntryKey(copy[queueIndexRef.current]),
+          queueEntryKey(copy[current]),
           repeatModeRef.current === 'all',
           queueEntryKey(entry)!,
           queueEntryKey(copy[target])!,
         );
       }
       copy.splice(target, 0, entry);
-      if (target <= queueIndexRef.current) setQueueIndex((previous) => previous + 1);
+      if (cursor !== current) setQueueIndex(cursor);
       setQueue(copy);
     },
     [setQueue, setQueueIndex],
@@ -133,7 +136,9 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
         const entry = createQueueEntry({ ...track, queueEntryRole: 'manual' } satisfies Track);
         if (isShuffleRef.current) shuffleCycleRef.current.prioritize(queueEntryKey(entry)!);
         const copy = [...queueRef.current];
-        const insertAt = queueIndexRef.current + 1;
+        const { index: insertAt } = planQueueEdit(copy.length, queueIndexRef.current, {
+          action: 'play_next',
+        });
         copy.splice(insertAt, 0, entry);
         setQueue(copy);
       }),
@@ -143,11 +148,13 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
   const removeFromQueue = useCallback(
     (index: number) => {
       const previous = queueRef.current;
-      if (!Number.isInteger(index) || index < 0 || index >= previous.length) return;
+      const current = queueIndexRef.current;
+      const plan = planQueueEdit(previous.length, current, { action: 'remove', at: index });
+      if (!plan) return;
       return editWithUndo(() => {
-        const updated = previous.filter((_, position) => position !== index);
+        const updated = previous.filter((_, position) => position !== plan.index);
         // The current audio continues even when its queue entry is removed.
-        if (index <= queueIndexRef.current) setQueueIndex((position) => position - 1);
+        if (plan.cursor !== current) setQueueIndex(plan.cursor);
         setQueue(updated);
       });
     },
@@ -170,31 +177,25 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
   const reorderQueue = useCallback(
     (fromIndex: number, toIndex: number) => {
       const previous = queueRef.current;
-      if (
-        !Number.isInteger(fromIndex) ||
-        !Number.isInteger(toIndex) ||
-        fromIndex < 0 ||
-        fromIndex >= previous.length ||
-        toIndex < 0 ||
-        toIndex >= previous.length ||
-        fromIndex === toIndex
-      )
-        return;
+      const current = queueIndexRef.current;
+      const plan = planQueueEdit(previous.length, current, {
+        action: 'move',
+        from: fromIndex,
+        to: toIndex,
+      });
+      if (!plan) return;
       if (isShuffleRef.current)
         shuffleCycleRef.current.moveUpcoming(
           previous,
-          queueEntryKey(previous[queueIndexRef.current]),
+          queueEntryKey(previous[current]),
           repeatModeRef.current === 'all',
           queueEntryKey(previous[fromIndex])!,
           queueEntryKey(previous[toIndex])!,
         );
       const updated = [...previous];
       const [moved] = updated.splice(fromIndex, 1);
-      updated.splice(toIndex, 0, moved);
-      const current = queueIndexRef.current;
-      if (current === fromIndex) setQueueIndex(toIndex);
-      else if (fromIndex < current && toIndex >= current) setQueueIndex(current - 1);
-      else if (fromIndex > current && toIndex <= current) setQueueIndex(current + 1);
+      updated.splice(plan.index, 0, moved);
+      if (plan.cursor !== current) setQueueIndex(plan.cursor);
       setQueue(updated);
     },
     [setQueue, setQueueIndex],
@@ -206,15 +207,8 @@ export function useQueueManager(initial: PlaybackSession | null = null) {
       setQueue((previous) => [...previous]);
       return;
     }
-    const previous = queueRef.current,
-      current = queueIndexRef.current;
-    if (previous.length <= current + 2) return;
-    const upcoming = [...previous.slice(current + 1)];
-    for (let i = upcoming.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [upcoming[i], upcoming[j]] = [upcoming[j], upcoming[i]];
-    }
-    setQueue([...previous.slice(0, current + 1), ...upcoming]);
+    const shuffled = ShuffleCycle.shuffledTail(queueRef.current, queueIndexRef.current);
+    if (shuffled) setQueue(shuffled);
   }, [setQueue]);
 
   return {

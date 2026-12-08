@@ -20,7 +20,13 @@ type Binding = {
   normalization: GainNode;
   connected: boolean;
 };
-type Target = { start: () => void; stop: () => void; normalizationGain: number; binding?: Binding };
+type Target = {
+  start: () => void;
+  stop: () => void;
+  normalizationGain: number;
+  normalizationEnabled: boolean;
+  binding?: Binding;
+};
 export class AudioEqualizer {
   private settings: EqualizerSettings;
   private context: AudioContext | null = null;
@@ -83,21 +89,29 @@ export class AudioEqualizer {
     this.update({ ...this.settings, gains, presetId: equalizerPresetId(gains) });
   };
   /** Keep recording correction separate from the user's bounded volume/fade envelope. */
-  setNormalizationGain(audio: HTMLAudioElement, gain: number): boolean {
+  setNormalizationGain(
+    audio: HTMLAudioElement,
+    gain: number,
+    enabled = gain !== 1,
+    transition?: number,
+  ): boolean {
     const target = this.targets.get(audio);
     if (!target || !Number.isFinite(gain)) return false;
+    // Live measurements only adjust an existing graph, so they cannot reroute the decoder.
+    if (transition !== undefined && !target.binding?.connected) return false;
     gain = Math.max(0, Math.min(10 ** (18 / 20), gain));
+    target.normalizationEnabled = enabled;
     if (target.normalizationGain === gain && target.binding?.connected) return true;
     target.normalizationGain = gain;
     this.updateOutputGuard();
-    if (!target.binding && gain === 1) return true;
+    if (!target.binding && gain === 1 && !enabled) return true;
     this.connect(audio);
     if (!target.binding?.connected) {
       target.normalizationGain = 1;
       this.updateOutputGuard();
       return false;
     }
-    this.applyNormalization(target.binding, gain, audio.paused);
+    this.applyNormalization(target.binding, gain, audio.paused, transition);
     return true;
   }
   private updateOutputGuard(): void {
@@ -108,18 +122,24 @@ export class AudioEqualizer {
         ? 20
         : 1;
   }
-  private applyNormalization(binding: Binding, gain: number, immediate: boolean): void {
+  private applyNormalization(
+    binding: Binding,
+    gain: number,
+    immediate: boolean,
+    smoothing = 0.015,
+  ): void {
     if (!this.context) return;
     const param = binding.normalization.gain,
       time = this.context.currentTime;
     param.cancelAndHoldAtTime(time);
     if (immediate) param.setValueAtTime(gain, time);
-    else param.setTargetAtTime(gain, time, 0.015);
+    else param.setTargetAtTime(gain, time, smoothing);
   }
   attach(audio: HTMLAudioElement): void {
     if (this.targets.has(audio)) return;
     const target: Target = {
       normalizationGain: 1,
+      normalizationEnabled: false,
       start: () => {
         this.connect(audio);
         this.resume();
@@ -198,7 +218,7 @@ export class AudioEqualizer {
     const target = this.targets.get(audio);
     if (!target || target.binding?.connected) return;
     if (
-      target.normalizationGain === 1 &&
+      !target.normalizationEnabled &&
       (!this.settings.enabled || !this.settings.gains.some((gain) => gain !== 0))
     ) {
       // Reconnect an already captured element even when the equalizer is now flat.

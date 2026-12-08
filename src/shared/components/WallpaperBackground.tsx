@@ -41,6 +41,7 @@ export const WallpaperBackground: React.FC = () => {
   }, [src, isImage, isPaused, hasError, themePreset]);
 
   if (themePreset !== 'wallpaper' || !src || hasError || isPaused) return null;
+  const crossOrigin = src.startsWith('http://127.0.0.1:') ? 'anonymous' : undefined;
 
   const filterStyle = {
     filter: wallpaperBlur > 0 ? `blur(${wallpaperBlur}px)` : undefined,
@@ -57,6 +58,7 @@ export const WallpaperBackground: React.FC = () => {
         <img
           key={src}
           src={src}
+          crossOrigin={crossOrigin}
           alt=""
           onError={(e) => {
             console.warn('[WallpaperBackground] Failed to load image:', src, e);
@@ -70,6 +72,7 @@ export const WallpaperBackground: React.FC = () => {
           key={src}
           ref={videoRef}
           src={src}
+          crossOrigin={crossOrigin}
           autoPlay
           loop
           muted

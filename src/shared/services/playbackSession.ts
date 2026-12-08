@@ -1,11 +1,12 @@
 import { readWaveRecommendation } from './waveQuality.ts';
 import { normalizePlaybackOrigin } from '../utils/tastePolicy.ts';
 import type { RepeatMode, Track } from '../types/index.ts';
-import { ensureQueueEntries, readQueueEntryId } from '../utils/queueEntry.ts';
+import { ensureQueueEntries, queueEntryInput, readQueueEntryId } from '../utils/queueEntry.ts';
+import { runQueuePolicy } from '../compute/queuePolicy.ts';
+import { requireRustCompute } from '../compute/rustCore.ts';
 
 export const PLAYBACK_SESSION_KEY = 'soso_playback_session_v1';
 export const PLAYBACK_SAVE_INTERVAL_MS = 10000;
-const MAX_QUEUE = 500;
 const MAX_SESSION_BYTES = 2 * 1024 * 1024;
 export interface PlaybackSession {
   version: 1;
@@ -114,10 +115,9 @@ function cleanTrack(value: unknown, artworkCache: ArtworkCache): Track | null {
   };
 }
 export function clampPlaybackPosition(position: unknown, duration: number): number {
-  if (typeof position !== 'number' || !Number.isFinite(position)) return 0;
-  return Math.max(
-    0,
-    duration > 0 && Number.isFinite(duration) ? Math.min(position, duration) : position,
+  return requireRustCompute().playback_position(
+    typeof position === 'number' ? position : NaN,
+    duration,
   );
 }
 function normalize(value: unknown): PlaybackSession | null {
@@ -127,58 +127,40 @@ function normalize(value: unknown): PlaybackSession | null {
   const artworkCache: ArtworkCache = new Map();
   const track = cleanTrack(input.track, artworkCache);
   if (!track) return null;
-  let sourceQueue = Array.isArray(input.queue) ? input.queue : [];
-  const selectedUid = readQueueEntryId(track);
-  let occurrenceIndex = -1;
-  if (selectedUid) {
-    for (let index = 0; index < sourceQueue.length; index++) {
-      if (
-        readQueueEntryId(sourceQueue[index]) === selectedUid &&
-        String(sourceQueue[index]?.id) === String(track.id)
-      ) {
-        if (occurrenceIndex >= 0) {
-          occurrenceIndex = -1;
-          break;
-        }
-        occurrenceIndex = index;
-      }
-    }
-  }
-  let selectedIndex =
-    occurrenceIndex >= 0
-      ? occurrenceIndex
-      : Number.isInteger(input.queueIndex) &&
-          input.queueIndex >= 0 &&
-          String(sourceQueue[input.queueIndex]?.id) === String(track.id)
+  const sourceQueue = Array.isArray(input.queue) ? input.queue : [];
+  const window = runQueuePolicy<{
+    start: number;
+    end: number;
+    selected: number | null;
+    inserted: number | null;
+    limit: number;
+  }>({
+    op: 'session_window',
+    queue: Array.from(sourceQueue, queueEntryInput),
+    track: queueEntryInput(track),
+    cursor:
+      Number.isInteger(input.queueIndex) &&
+      input.queueIndex >= -1 &&
+      input.queueIndex < sourceQueue.length
         ? input.queueIndex
-        : sourceQueue.findIndex((t) => String(t?.id) === String(track.id));
-  if (selectedUid && !sourceQueue.some((item) => readQueueEntryId(item) === selectedUid))
-    selectedIndex = -1;
-  if (
-    selectedIndex < 0 &&
-    Number.isInteger(input.queueIndex) &&
-    input.queueIndex >= -1 &&
-    input.queueIndex < sourceQueue.length
-  ) {
-    // Removing the audible occurrence leaves the cursor immediately before its successor.
-    selectedIndex = input.queueIndex + 1;
-    sourceQueue = [...sourceQueue];
-    sourceQueue.splice(selectedIndex, 0, track);
-  }
-  // Keep the current item and its successors even in a very large queue.
-  const start = Math.max(0, selectedIndex - Math.floor(MAX_QUEUE / 2));
+        : undefined,
+  });
   const queue: Track[] = [];
   let queueIndex = -1;
-  for (let i = start; i < Math.min(sourceQueue.length, start + MAX_QUEUE); i++) {
-    const clean = cleanTrack(sourceQueue[i], artworkCache);
+  for (let i = window.start; i < window.end; i++) {
+    const sourceIndex = window.inserted !== null && i > window.inserted ? i - 1 : i;
+    const clean = cleanTrack(
+      i === window.inserted ? track : sourceQueue[sourceIndex],
+      artworkCache,
+    );
     if (clean) {
-      if (i === selectedIndex) queueIndex = queue.length;
+      if (i === window.selected) queueIndex = queue.length;
       queue.push(clean);
     }
   }
   if (queueIndex < 0) {
     queue.unshift(track);
-    if (queue.length > MAX_QUEUE) queue.pop();
+    if (queue.length > window.limit) queue.pop();
     queueIndex = 0;
   }
   // Legacy snapshots get deterministic migration IDs once, then retain them on every save.
