@@ -62,6 +62,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   return (
     <header
+      data-tauri-drag-region
       className="theme-title-bar h-11 w-full flex items-center justify-between px-6 md:px-8 select-none z-30 transition-colors duration-200 border-b shrink-0"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
@@ -89,7 +90,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       </div>
 
       {/* Center: Current Page Label */}
-      <div className="flex-1 h-full flex items-center justify-center pointer-events-none select-none">
+      <div
+        data-tauri-drag-region
+        className="flex-1 h-full flex items-center justify-center pointer-events-none select-none"
+      >
         {(currentPageLabel || (currentView && PAGE_LABELS[currentView])) && (
           <span className="theme-page-label text-[12px] font-semibold tracking-tight">
             {currentPageLabel || t(PAGE_LABELS[currentView!])}

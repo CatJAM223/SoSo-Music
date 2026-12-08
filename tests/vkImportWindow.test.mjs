@@ -14,6 +14,7 @@ import {
   PlaylistImportError,
 } from '../src/shared/services/externalPlaylist.ts';
 import { isVkImportUrl, isVkPlaylistPage } from '../src/desktop/main/services/vkImportPolicy.ts';
+import { playlistRequestHeaders } from '../src/desktop/main/services/publicPlaylistImport.ts';
 
 // Run the actual Electron service against an in-memory browser boundary. No login,
 // credentials, network or user library is touched by these lifecycle tests.
@@ -84,6 +85,7 @@ function harness(responseFactory) {
   const context = vm.createContext({
     BrowserWindow: Window,
     attachPlaylistCover,
+    playlistRequestHeaders,
     desktopFetch: () => {
       throw new Error('No anonymous transport allowed');
     },

@@ -6,6 +6,11 @@ import vm from 'node:vm';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 import { YouTubeMusicTransport } from '../src/desktop/main/services/youtubeMusicTransport.ts';
 import {
+  getYouTubeAudioAccessError,
+  YOUTUBE_AUDIO_AGE_RESTRICTED,
+  YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE,
+} from '../src/shared/utils/youtubeAudioAccessError.ts';
+import {
   VIDEO_AGE_RESTRICTED,
   getVideoPlaybackError,
   isAgeRestrictedVideo,
@@ -65,6 +70,77 @@ test('Clip resolver still selects a playable stream for an unrestricted clip', a
   );
 });
 
+test('An anonymous age prompt does not replace a confirmed signed-in format failure', async (t) => {
+  const unavailable = (kind) => async () => {
+    throw new Error('Unsupported signed media', { cause: new Error('no-supported-' + kind) });
+  };
+  YouTubeMusicService.setAccountResolver(unavailable('audio'));
+  YouTubeMusicService.setAccountVideoResolver(unavailable('video'));
+  t.after(() => {
+    YouTubeMusicService.setAccountResolver(null);
+    YouTubeMusicService.setAccountVideoResolver(null);
+  });
+  t.mock.method(YouTubeMusicService, 'getVisitorData', async () => '');
+  t.mock.method(YouTubeMusicTransport, 'postPlayer', async () =>
+    Response.json({ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Confirm your age' } }),
+  );
+  await assert.rejects(YouTubeMusicService.resolveDirectAudioStream('fixtureaud1'), {
+    message: YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE,
+  });
+  await assert.rejects(YouTubeMusicService.resolveDirectVideoStream('fixturevid1'), {
+    message: YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE,
+  });
+  assert.equal(
+    getYouTubeAudioAccessError(YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE),
+    'account-stream-unavailable',
+  );
+  assert.equal(
+    getVideoPlaybackError(YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE),
+    'account-stream-unavailable',
+  );
+});
+
+test('A failed YouTube delivery keeps the selected recording even when competing uploads exist', async (t) => {
+  const track = {
+    id: 'yt_original001',
+    source: 'youtube',
+    title: 'Fixture Song',
+    duration: 180,
+    artist: { name: 'Artist' },
+  };
+  const publicUpload = { ...track, id: 'yt_studioAlt01' };
+  let failure;
+  const resolved = [];
+  t.mock.method(YouTubeMusicService, 'resolveDirectAudioStream', async (id) => {
+    resolved.push(id);
+    assert.equal(id, 'original001');
+    if (failure) throw new Error(failure);
+    return resolved.length === 1 ? 'https://test.googlevideo.com/videoplayback' : '';
+  });
+  const search = t.mock.method(YouTubeMusicService, 'search', async () => ({
+    data: [publicUpload],
+  }));
+  assert.equal(
+    await YouTubeMusicService.getFullStreamUrl(track, { allowSessionRecovery: true }),
+    'https://test.googlevideo.com/videoplayback',
+  );
+  for (const code of [YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE, YOUTUBE_AUDIO_AGE_RESTRICTED]) {
+    failure = code;
+    await assert.rejects(
+      YouTubeMusicService.getFullStreamUrl(track, {
+        forceRefresh: true,
+        allowSessionRecovery: true,
+      }),
+      { message: code },
+    );
+  }
+  failure = undefined;
+  assert.equal(await YouTubeMusicService.getFullStreamUrl(track), '');
+  assert.deepEqual(resolved, ['original001', 'original001', 'original001', 'original001']);
+  assert.equal(track.id, 'yt_original001');
+  assert.equal(search.mock.callCount(), 0);
+});
+
 for (const platform of ['desktop']) {
   test(`${platform} clip UI: retry uses the found ID and age gate explains the failure`, () => {
     const entry = fs.readFileSync(
@@ -114,7 +190,7 @@ for (const platform of ['desktop']) {
     assert.match(toast, /подтверждения возраста для этого клипа/);
     assert.equal(attempt, 1, 'verified age gate should not repeat an anonymous request');
   });
-  test(`${platform} clip UI: iframe error and timeout preserve the found clip for retry`, () => {
+  test(`${platform} clip UI: a failed native clip returns to the cover`, async () => {
     const entry = fs.readFileSync(
       new URL(`../src/${platform}/ui/components/LyricsModal.tsx`, import.meta.url),
       'utf8',
@@ -131,43 +207,34 @@ for (const platform of ['desktop']) {
       ) +
       '\n' +
       fs.readFileSync(new URL('../src/shared/hooks/useLyricsVideo.ts', import.meta.url), 'utf8');
-    const playerWindow = {};
+    const { stripTypeScriptTypes } = await import('node:module');
+    assert.doesNotMatch(source, /youtube-nocookie\.com\/embed/);
+    assert.match(
+      source,
+      /crossOrigin=\{window\.__SOSO_MEDIA_ORIGIN__ \? 'anonymous' : undefined\}/,
+    );
     let show = true,
       error = null,
-      id = 'found-video',
-      status = 'found';
+      resolving = true,
+      url = 'https://rr1.googlevideo.com/old.mp4';
     const context = {
-      console: { warn() {} },
-      clearTimeout() {},
-      videoIframeRef: { current: { contentWindow: playerWindow } },
-      iframePlaybackTimerRef: { current: null },
-      sendVideoCommand() {},
+      useCallback: (handler) => handler,
       setShowVideo: (value) => (show = value),
       setClipPlaybackError: (value) => (error = value),
-      setActiveVideoId: (value) => (id = value),
-      setClipSearchStatus: (value) => (status = value),
+      setIsResolvingVideoStream: (value) => (resolving = value),
+      setVideoStreamUrl: (value) => (url = value),
     };
     const registration = extractStatement(source, (text) =>
-      text.startsWith("if (parsed.event === 'onError')"),
+      text.startsWith('const showCoverAfterClipFailure = useCallback'),
     );
-    vm.runInNewContext(registration, {
-      ...context,
-      parsed: { event: 'onError', info: 150 },
-    });
+    vm.runInNewContext(
+      stripTypeScriptTypes(registration) + "\nshowCoverAfterClipFailure('unavailable');",
+      context,
+    );
     assert.equal(show, false);
     assert.equal(error, 'unavailable');
-    assert.equal(id, 'found-video');
-    assert.equal(status, 'found');
-    show = true;
-    error = null;
-    const timerStart = source.indexOf('iframePlaybackTimerRef.current = setTimeout(() => {');
-    const timerEnd = source.indexOf('    }, 15000);', timerStart);
-    const body = source.slice(source.indexOf('{', timerStart) + 1, timerEnd);
-    vm.runInNewContext(body, context);
-    assert.equal(show, false);
-    assert.equal(error, 'unavailable');
-    assert.equal(id, 'found-video');
-    assert.equal(status, 'found');
+    assert.equal(resolving, false);
+    assert.equal(url, null);
   });
 }
 
@@ -295,38 +362,14 @@ test('A late failed attempt cannot overwrite a forced new clip or return stale U
   );
 });
 
-test('YouTube iframe readiness receives the latest audio position and playback state', () => {
-  const source = fs.readFileSync(
-    new URL('../src/shared/hooks/useLyricsVideo.ts', import.meta.url),
-    'utf8',
-  );
-  const registration = extractStatement(source, (text) =>
-    text.startsWith("if (parsed.event === 'onReady')"),
-  );
-  const commands = [];
-  const ref = { current: { time: 41, playing: true, enabled: true } };
-  const invoke = () =>
-    vm.runInNewContext(registration, {
-      parsed: { event: 'onReady' },
-      clipPlaybackStateRef: ref,
-      sendVideoCommand: (name, args) => commands.push({ name, args }),
-    });
-  invoke();
-  assert.equal(commands.find((c) => c.name === 'seekTo').args[0], 41);
-  assert.ok(commands.some((c) => c.name === 'playVideo'));
-  assert.ok(commands.some((c) => c.name === 'mute'));
-  commands.length = 0;
-  ref.current = { time: 55, playing: false, enabled: true };
-  invoke();
-  assert.ok(commands.some((c) => c.name === 'pauseVideo'));
-  assert.equal(commands.find((c) => c.name === 'seekTo').args[0], 55);
-});
-
 test('Actual preload and main video IPC pass force-refresh to the resolver', async () => {
   const { build } = await import('esbuild');
   const { fileURLToPath } = await import('node:url');
   const { stripTypeScriptTypes } = await import('node:module');
-  const main = fs.readFileSync(new URL('../src/desktop/main/index.ts', import.meta.url), 'utf8');
+  const main = fs.readFileSync(
+    new URL('../src/desktop/main/ipc/catalogHandlers.ts', import.meta.url),
+    'utf8',
+  );
   const registration = extractEventRegistration(main, 'music:getVideoStream');
   let listener;
   const resolved = [];

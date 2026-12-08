@@ -72,7 +72,11 @@ test('Yandex iOS liked-playlist link preserves lk prefix and ignores share track
 });
 
 function downloadHarness() {
-  const registration = extractEventRegistration(main, 'music:downloadAudioBuffer');
+  const handlers = readFileSync(
+    new URL('../src/desktop/main/ipc/audioFilesHandlers.ts', import.meta.url),
+    'utf8',
+  );
+  const registration = extractEventRegistration(handlers, 'music:downloadAudioBuffer');
   let handler;
   let time = 0;
   let requests = 0;
@@ -95,6 +99,7 @@ function downloadHarness() {
     Buffer,
     Date: { now: () => (time += 150) },
     console: { warn() {}, error() {} },
+    resolveUrl: (url) => url,
     downloadAudioBytes: (url, options) =>
       downloadAudioBytes(url, {
         ...options,

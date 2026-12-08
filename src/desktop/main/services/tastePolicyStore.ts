@@ -1,27 +1,10 @@
 import { requireRustCompute } from '../../../shared/compute/rustCore.ts';
-import type { Database } from 'sql.js';
+import type { LibraryDatabase as Database } from '../db/libraryDatabase.ts';
 import type {
   TasteExclusionChange,
   TastePolicySnapshot,
 } from '../../../shared/types/tastePolicy.ts';
-import {
-  normalizePlaybackOrigin,
-  tasteContextId,
-  tasteTrackId,
-} from '../../../shared/utils/tastePolicy.ts';
-export function createTastePolicySchema(db: Database): void {
-  db.run(
-    "CREATE TABLE IF NOT EXISTS taste_exclusions (scope TEXT NOT NULL CHECK(scope IN ('track','playlist')), id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', PRIMARY KEY(scope,id))",
-  );
-  db.run(
-    'CREATE TABLE IF NOT EXISTS taste_policy_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)',
-  );
-  db.run('INSERT OR IGNORE INTO taste_policy_revision(id,revision) VALUES(1,0)');
-  db.run('CREATE INDEX IF NOT EXISTS idx_playback_sessions_track ON playback_sessions(track_id)');
-  db.run(
-    'CREATE TABLE IF NOT EXISTS taste_playback_origins (session_id TEXT PRIMARY KEY, kind TEXT NOT NULL, context_id TEXT NOT NULL, FOREIGN KEY(session_id) REFERENCES playback_sessions(session_id) ON DELETE CASCADE)',
-  );
-}
+import { tasteContextId, tasteTrackId } from '../../../shared/utils/tastePolicy.ts';
 /** Expressions below are internal SQL identifiers, never IPC input. */
 export function tasteTrackAllowedSql(expression: string): string {
   const canonical =
@@ -67,10 +50,10 @@ export function tasteHistoryScoreSql(alias: string): string {
 }
 /** SQL retrieves facts. Rust applies recency and bounds unattributed legacy evidence. */
 export function registerTasteScoring(db: Database): void {
-  db.create_function('soso_taste_weight', (age) =>
+  db.create_function?.('soso_taste_weight', (age) =>
     requireRustCompute().taste_age_weight(Number(age)),
   );
-  db.create_function('soso_taste_score', (raw, known, weighted, age) =>
+  db.create_function?.('soso_taste_score', (raw, known, weighted, age) =>
     requireRustCompute().taste_history_score(
       Number(raw),
       Number(known),
@@ -169,13 +152,5 @@ export class TastePolicyStore {
     }
     this.save();
     return this.snapshot();
-  }
-  recordOrigin(sessionId: string, value: unknown): void {
-    const origin = normalizePlaybackOrigin(value);
-    if (origin)
-      this.database()?.run(
-        'INSERT OR IGNORE INTO taste_playback_origins(session_id,kind,context_id) VALUES(?,?,?)',
-        [sessionId, origin.kind, origin.id || ''],
-      );
   }
 }

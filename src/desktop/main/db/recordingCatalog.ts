@@ -1,17 +1,9 @@
-import type { Database, SqlValue } from 'sql.js';
+import type { SqlValue } from 'sql.js';
+import type { LibraryDatabase as Database } from './libraryDatabase.ts';
 import type { Track } from '../../../shared/types/index.ts';
 import { providerTrackRef, providerRecordingKey } from '../../../shared/types/musicDomain.ts';
 import { matchesCanonicalRecording } from '../../../shared/utils/recordingIdentity.ts';
 
-export function createRecordingSchema(db: Database): void {
-  db.run(
-    'CREATE TABLE IF NOT EXISTS recordings (id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL, duration REAL NOT NULL)',
-  );
-  db.run(
-    'CREATE TABLE IF NOT EXISTS provider_tracks (provider TEXT NOT NULL, provider_id TEXT NOT NULL, legacy_id TEXT NOT NULL, recording_id TEXT NOT NULL REFERENCES recordings(id), PRIMARY KEY(provider, provider_id))',
-  );
-  db.run('CREATE INDEX IF NOT EXISTS idx_provider_recording ON provider_tracks(recording_id)');
-}
 /** Provider aliases are durable; metadata alone never merges search results. */
 export class RecordingCatalog {
   private database: () => Database | null;

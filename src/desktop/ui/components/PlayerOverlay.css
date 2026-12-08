@@ -69,7 +69,6 @@
   color: #e1e1e5;
 }
 .player-overlay.is-editing .overlay-track {
-  background: #141619c9;
   outline: 1px dashed #eab308;
   pointer-events: auto;
 }

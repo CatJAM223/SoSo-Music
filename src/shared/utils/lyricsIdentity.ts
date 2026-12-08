@@ -1,3 +1,5 @@
+import { runJsonCompute } from '../compute/jsonCompute.ts';
+
 // Keep recording-specific timings separate, including versions with identical durations.
 // The namespace also refreshes timings cached before explicit pause markers were parsed.
 export function createLyricsCacheKey(title: string, artist: string, duration?: number): string {
@@ -12,17 +14,9 @@ export function createLyricsCacheKey(title: string, artist: string, duration?: n
 }
 
 export function getLyricsTitleMatchScore(candidateTitle: string, targetTitle: string): number {
-  const normalize = (title: string) => title.toLowerCase().replace(/[^a-z0-9а-яё]/gi, '');
-  const candidate = normalize(candidateTitle);
-  const target = normalize(targetTitle);
-  if (!candidate || !target) return 0;
-  if (candidate === target) return 500;
-  // Short names must match exactly: an artist/duration match cannot identify the song.
-  if (
-    candidate.length >= 4 &&
-    target.length >= 4 &&
-    (candidate.includes(target) || target.includes(candidate))
-  )
-    return 250;
-  return 0;
+  return runJsonCompute('lyrics', {
+    op: 'title_score',
+    candidate: candidateTitle,
+    target: targetTitle,
+  });
 }

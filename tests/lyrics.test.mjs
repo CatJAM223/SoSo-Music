@@ -33,6 +33,14 @@ test('LyricsService: Filter out LRC headers and metadata', () => {
   assert.equal(parsed[0].text, 'Вижу как из пепла восстаёт моя Родина');
 });
 
+test('LyricsService: LRC accepts timestamps past 59 minutes', () => {
+  assert.deepEqual(parseLrc('[60:02.5] Last verse'), [{ time: 3602.5, text: 'Last verse' }]);
+});
+
+test('LyricsService: numeric entities retain Unicode characters outside the BMP', () => {
+  assert.equal(cleanLyricText('Music &#127925; &amp; lyrics'), 'Music 🎵 & lyrics');
+});
+
 test('LyricsService: Parse plain lyrics with uniform spacing', () => {
   const plain = `
 Вижу — поднимается с колен моя Родина

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LoudnessProfiles,
+  analyzeRecordingLoudness,
   normalizationGain,
   recordingKey,
 } from '../src/shared/utils/recordingLoudness.ts';
@@ -80,6 +81,15 @@ test('recording profiles: corrupted or unavailable storage leaves normal playbac
   assert.equal(p.get('ok'), 2);
   assert.equal(recordingKey({ id: 'yt_demo' }), 'youtube:yt_demo');
   assert.equal(recordingKey({ id: 123, source: 'soundcloud' }), 'soundcloud:123');
+});
+test('recording profiles: existing gains are usable and eligible for a new background measurement', () => {
+  const st = storage();
+  const key = 'youtube:yt_old';
+  st.values.set(LoudnessProfiles.STORAGE_KEY, JSON.stringify([[key, { db: -6, at: 100 }]]));
+  const profile = new LoudnessProfiles(st, () => 101);
+  assert.deepEqual(profile.lookup(key), { db: -6, at: 100, validated: false });
+  assert.equal(profile.set(key, -4), -4);
+  assert.deepEqual(profile.lookup(key), { db: -4, at: 101, validated: true });
 });
 test('normalization: warm gain preserves 3% slider, mute and existing fade volumes', () => {
   const service = new TrackVolumeNormalization(storage(true)),
@@ -273,7 +283,7 @@ test('normalization: an unavailable output graph keeps the bounded native fallba
   service.release(a);
 });
 
-async function workletHarness(t) {
+async function workletHarness(t, outputGain) {
   const previous = {
     AudioContext: globalThis.AudioContext,
     AudioWorkletNode: globalThis.AudioWorkletNode,
@@ -315,7 +325,7 @@ async function workletHarness(t) {
     disconnect() {}
   };
   const st = storage(true),
-    service = new TrackVolumeNormalization(st),
+    service = new TrackVolumeNormalization(st, outputGain),
     audio = new FakeAudio();
   audio.captureStream = () => ({ getTracks: () => [{ stop: () => stopped++ }] });
   service.prepare(audio, { id: 'capture' });
@@ -332,6 +342,60 @@ test('normalization worklet: processor failure releases analysis and preserves t
   assert.equal(h.contexts[0].state, 'closed');
   assert.equal(h.stopped(), 1);
   near(h.audio.rawVolume, volume);
+});
+test('normalization policy distinguishes early attenuation, durable gain and final coverage', () => {
+  const measurement = (seconds, gainDb, blocks = 100) => ({
+    samples: seconds * 48000,
+    blocks,
+    gainDb,
+  });
+  const first = analyzeRecordingLoudness(measurement(5, -7), null, 180, 0);
+  const early = analyzeRecordingLoudness(measurement(6, -7), first.analysis, 180, 0);
+  assert.equal(first.liveDb, null);
+  assert.equal(early.liveDb, -6);
+  assert.equal(early.persistDb, null);
+  const prior = analyzeRecordingLoudness(measurement(11, -7), early.analysis, 180, -6);
+  assert.equal(
+    analyzeRecordingLoudness(measurement(12, -9), prior.analysis, 180, -6).persistDb,
+    null,
+  );
+  assert.equal(
+    analyzeRecordingLoudness(measurement(12, -7, 45), prior.analysis, 180, -6).persistDb,
+    null,
+  );
+  const stable = analyzeRecordingLoudness(measurement(12, -7), prior.analysis, 180, -6);
+  assert.equal(stable.liveDb, -7);
+  assert.equal(stable.persistDb, -7);
+  assert.equal(
+    analyzeRecordingLoudness(measurement(180, -9), stable.analysis, 180, -7, true).persistDb,
+    -9,
+  );
+  assert.equal(analyzeRecordingLoudness(measurement(5, 6), null, 5, 0, true).persistDb, 6);
+  assert.equal(analyzeRecordingLoudness(measurement(5, 6), null, 40, 0, true).persistDb, null);
+});
+test('normalization worklet: running playback receives smooth attenuation and caches only stable measurements', async (t) => {
+  const adjustments = [];
+  const h = await workletHarness(t, (_audio, gain, enabled, transition) => {
+    if (enabled && transition) adjustments.push([gain, transition]);
+    return true;
+  });
+  const report = (seconds, gainDb) =>
+    h.node.port.onmessage({
+      data: { type: 'stats', stats: { gainDb, blocks: seconds * 9, samples: seconds * 48000 } },
+    });
+  report(5, -8);
+  report(6, -8);
+  assert.deepEqual(adjustments, [[normalizationGain(-6), 0.35]]);
+  assert.equal(new LoudnessProfiles(h.st).get('soundcloud:capture'), null);
+  report(11, -8);
+  report(12, -8);
+  report(13, -8);
+  assert.deepEqual(adjustments, [
+    [normalizationGain(-6), 0.35],
+    [normalizationGain(-8), 0.35],
+  ]);
+  assert.equal(new LoudnessProfiles(h.st).get('soundcloud:capture'), -8);
+  assert.equal(h.audio.paused, false);
 });
 test('normalization worklet: stale results cannot write a profile for a new recording', async (t) => {
   const h = await workletHarness(t),

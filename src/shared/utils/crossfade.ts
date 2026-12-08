@@ -1,11 +1,11 @@
+import { requireRustCompute } from '../compute/rustCore.ts';
+
 export function calculateFadeInVolume(targetVol: number, progress: number): number {
-  const p = Math.max(0, Math.min(1, progress));
-  return targetVol * Math.sin(p * (Math.PI / 2));
+  return requireRustCompute().playback_fade_volume(targetVol, progress, 1);
 }
 
 export function calculateFadeOutVolume(startVol: number, progress: number): number {
-  const p = Math.max(0, Math.min(1, progress));
-  return startVol * Math.cos(p * (Math.PI / 2));
+  return requireRustCompute().playback_fade_volume(startVol, progress, 0);
 }
 
 export function shouldTriggerNearEndFade(
@@ -19,13 +19,15 @@ export function shouldTriggerNearEndFade(
     stopAtEnd: false,
   },
 ): boolean {
-  return (
-    playback.isPlaying &&
-    !playback.repeatOne &&
-    !playback.stopAtEnd &&
-    crossfadeSec > 0 &&
-    duration > 15 &&
-    currentTime >= duration - crossfadeSec &&
-    !isCrossfading
+  return Boolean(
+    requireRustCompute().playback_near_end_fade(
+      currentTime,
+      duration,
+      crossfadeSec,
+      Number(isCrossfading),
+      Number(playback.isPlaying),
+      Number(playback.repeatOne),
+      Number(playback.stopAtEnd),
+    ),
   );
 }

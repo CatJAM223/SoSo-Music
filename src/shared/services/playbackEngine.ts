@@ -43,7 +43,7 @@ import {
   releasePlayerAudio,
 } from '../services/createPlayerAudio';
 import { RepeatMode, Track, WaveMood, type StreamResolveOptions } from '../types';
-import { detectTrackSource } from '../utils/formatters';
+import { detectTrackSource, toDesktopMediaUrl } from '../utils/formatters';
 import { emitYouTubeAccessIssue } from '../utils/youtubeAccessHint';
 import {
   getYouTubeAudioAccessError,
@@ -1749,7 +1749,8 @@ function createPlaybackRuntime(engine: PlaybackEngine) {
       // HLS uses a blob MediaSource too; only cache-owned blobs are offline files.
       const isCachedBlob = Boolean(
         trk &&
-        (audio.src.startsWith('blob:') || audio.src.startsWith('media://offline/')) &&
+        (audio.src.startsWith('blob:') ||
+          audio.src.startsWith(toDesktopMediaUrl('media://offline/'))) &&
         (audioCacheService.getCachedBlobUrl(trk.id) === audio.src ||
           offlineCacheService.ownsBlobUrl(audio.src)),
       );

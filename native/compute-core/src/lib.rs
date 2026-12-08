@@ -1,18 +1,30 @@
 //! Batched song-family matching. No host imports, network, storage or account data.
 //! UTF-16 units intentionally preserve the reference JavaScript typo semantics.
 use std::cell::RefCell;
-mod app_release;
+pub mod app_release;
 mod daily;
 mod demux;
 mod discovery;
 mod import_match;
+mod library;
 mod loudness;
+mod lyrics;
 mod metadata;
+mod playback;
+mod queue;
 mod ranking;
 mod recommendations;
+mod recording_loudness;
+pub use library::{library_migrations, LIBRARY_SCHEMA};
+pub use recommendations::{taste_age_weight, taste_history_score};
 mod search;
 mod sequence;
+mod wave_learning;
+mod wave_memory;
 mod wave_pool;
+mod wave_preferences;
+mod wave_refresh;
+mod wave_scheduler;
 const MAX_INPUT: usize = 8 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 4096;
 const MAX_SONGS: usize = 8192;
@@ -385,7 +397,50 @@ fn calculate_job(mut job: Job) -> Option<Vec<u8>> {
 }
 #[no_mangle]
 pub extern "C" fn abi_version() -> u32 {
-    11
+    15
+}
+
+#[no_mangle]
+pub extern "C" fn lyrics(length: usize) -> i32 {
+    dispatch_packet(length, lyrics::run)
+}
+
+#[no_mangle]
+pub extern "C" fn loudness_profile(length: usize) -> i32 {
+    dispatch_packet(length, recording_loudness::run)
+}
+
+#[no_mangle]
+pub extern "C" fn loudness_multiplier(db: f64) -> f64 {
+    recording_loudness::multiplier(db)
+}
+
+#[no_mangle]
+pub extern "C" fn queue_policy(length: usize) -> i32 {
+    dispatch_packet(length, queue::run)
+}
+
+#[no_mangle]
+pub extern "C" fn queue_prefetch(
+    length: f64,
+    current: f64,
+    offset: f64,
+    wrap: u32,
+    shuffled: u32,
+    shuffled_index: f64,
+    accepted: f64,
+    count: u32,
+) -> f64 {
+    queue::prefetch(
+        length,
+        current,
+        offset,
+        wrap != 0,
+        shuffled != 0,
+        shuffled_index,
+        accepted,
+        count,
+    )
 }
 fn dispatch_packet(length: usize, run: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> i32 {
     OUTPUT.with(|output| output.borrow_mut().clear());

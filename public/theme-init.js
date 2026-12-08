@@ -1,4 +1,8 @@
 (() => {
+  if (location.hash === '#/overlay') {
+    document.documentElement.dataset.playerOverlay = '';
+    return;
+  }
   const accents = new Map([
     ['emerald', '#22c55e'],
     ['cyan', '#06b6d4'],

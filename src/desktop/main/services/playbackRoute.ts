@@ -1,4 +1,4 @@
-type YouTubeRoute = { via: 'account' | 'anonymous'; client: 'WEB' | 'VISIONOS' };
+type YouTubeRoute = { via: 'account' | 'anonymous'; client: 'WEB' | 'VISIONOS' | 'TVHTML5' };
 
 /** Logs the route only after the renderer's real playing event, never from prefetch. */
 export function playbackRouteLog(

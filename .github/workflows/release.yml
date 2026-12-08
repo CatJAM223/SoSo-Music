@@ -32,13 +32,27 @@ jobs:
             throw 'The tag must match the version in package.json.'
           }
       - name: Prepare Rust target
-        run: rustup target add wasm32-unknown-unknown
+        run: |
+          rustup toolchain install stable-msvc --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain stable-msvc
       - run: npm ci
       - run: npm run test:all
-      - run: npm run build
-      - run: npm run test:production
-      - run: npm run package:zip
-      - run: npm run package:7z
+      - run: npm run tauri:test
+      - run: npm run tauri:build -- --bundles nsis
+      - name: Verify and stage Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./package.json').version"
+          $name = "SoSo-Music-$version-windows-x64-setup.exe"
+          $bundle = "src-tauri/target/release/bundle/nsis/SoSo Music_${version}_x64-setup.exe"
+          $appVersion = (Get-Item 'src-tauri/target/release/soso-music.exe').VersionInfo.ProductVersion
+          if ($appVersion -notin @($version, "$version.0")) { throw "Unexpected application version $appVersion" }
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item -LiteralPath $bundle -Destination "release/$name"
+          $hash = (Get-FileHash -LiteralPath "release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath "release/$name.sha256" -Encoding ascii
+          if (-not (Test-Path -LiteralPath "docs/releases/v$version.md")) { throw 'Release notes are missing' }
       - name: Save failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
@@ -53,19 +67,14 @@ jobs:
         with:
           name: SoSo-Music-windows-x64
           path: |
-            release/*.zip
-            release/*.zip.sha256
-            release/*.7z
-            release/*.7z.sha256
+            release/*-windows-x64-setup.exe
+            release/*-windows-x64-setup.exe.sha256
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
-  linux:
-    uses: ./.github/workflows/linux.yml
-
   publish:
     if: github.ref_type == 'tag'
-    needs: [windows, linux]
+    needs: windows
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -75,9 +84,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          pattern: SoSo-Music-*-x64
+          name: SoSo-Music-windows-x64
           path: release
-          merge-multiple: true
       - name: Publish tagged release
         shell: bash
         env:
@@ -86,15 +94,10 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           notes="docs/releases/$GITHUB_REF_NAME.md"
           test -f "$notes"
-          assets=()
-          for suffix in windows-x64.zip windows-x64.7z linux-amd64.deb linux-x86_64.AppImage; do
-            file="SoSo-Music-$version-$suffix"
-            test -f "release/$file"
-            (cd release && sha256sum --strict --check -- "$file.sha256")
-            assets+=("release/$file" "release/$file.sha256")
-          done
+          file="SoSo-Music-$version-windows-x64-setup.exe"
+          (cd release && sha256sum --strict --check -- "$file.sha256")
           if gh release view "$GITHUB_REF_NAME" --json url >/dev/null 2>&1; then
             echo 'Release already exists; preserving its verified assets.'
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --notes-file "$notes" --title "SoSo Music $GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" "release/$file" "release/$file.sha256" --verify-tag --notes-file "$notes" --title "SoSo Music $version"

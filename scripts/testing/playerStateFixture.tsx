@@ -1,6 +1,8 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
+import wasm from './public/compute/soso-core.wasm';
+import { initializeRustCompute } from './src/shared/compute/rustCore';
 import { useQueueManager } from './src/shared/hooks/useQueueManager';
 import { useLibraryCaches } from './src/shared/hooks/useLibraryCaches';
 import { useMyMusicViewModel } from './src/shared/hooks/useMyMusicViewModel';
@@ -52,6 +54,7 @@ function command(callback: Function) {
   flushSync(() => document.getElementById('command-0')!.click());
 }
 w.verifyPlayerState = async () => {
+  ensure(await initializeRustCompute(wasm), 'Player state fixture could not load the Rust core');
   mount();
   await tick();
   ensure(w.offlineListeners.size === 1, 'Consumers duplicated the offline-change subscription');

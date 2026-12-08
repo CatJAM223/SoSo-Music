@@ -2,7 +2,7 @@ export {
   cleanLyricText,
   buildKaraokeLinesWithBreaks,
 } from '../../../shared/utils/karaokeProcessing.ts';
-import { cleanLyricText } from '../../../shared/utils/karaokeProcessing.ts';
+import { runJsonCompute } from '../../../shared/compute/jsonCompute.ts';
 import type { LyricsLine } from '../../../shared/types/index.ts';
 import { desktopFetch } from './desktopFetch.ts';
 import {
@@ -58,6 +58,8 @@ const ARTIST_ALIASES: Record<string, string[]> = {
   любе: ['Любэ', 'Любе'],
 };
 
+const MAX_SYNC_DURATION_DIFFERENCE = 12;
+
 export class LyricsService {
   private static cache = new Map<string, { lines: LyricsLine[]; synced: boolean } | null>();
   private static readonly MAX_CACHE_SIZE = 200;
@@ -79,32 +81,7 @@ export class LyricsService {
    * sped-up / slowed edits etc.) — their timings never match the studio track.
    */
   public static versionPenalty(name: string | undefined | null): number {
-    if (!name) return 0;
-    const n = String(name).toLowerCase();
-
-    // Latin tokens can use word boundaries safely
-    if (
-      /\b(live|unplugged|acoustic|cover|karaoke|instrumental|remix|bootleg|sped\s*up|speed\s*up|nightcore|daycore|slowed?)\b/.test(
-        n,
-      ) ||
-      /reverb\s*\+|slowed\s*\+/.test(n)
-    ) {
-      return 400;
-    }
-
-    // Cyrillic markers (substring match, \b is unreliable for non-latin)
-    if (
-      /концерт|в живую|наживую|акустик|кавер|караоке|инструментал|ремикс|замедлен|ускорен/.test(n)
-    ) {
-      return 400;
-    }
-
-    // Soft version markers — mild penalty, remasters are usually fine
-    if (/\b(remaster|version|vers|edit|deluxe|bonus|mono|stereo)\b/.test(n) || /версия/.test(n)) {
-      return 60;
-    }
-
-    return 0;
+    return runJsonCompute('lyrics', { op: 'version_penalty', name: name || '' });
   }
 
   public static scoreLyricsCandidate(
@@ -114,62 +91,19 @@ export class LyricsService {
     targetDuration?: number,
   ): number {
     if (!cand) return -999;
-
-    const candArtistNorm = (cand.artistName || '').toLowerCase().replace(/[^a-z0-9а-яё]/gi, '');
-    const targetArtistNorm = (targetArtist || '').toLowerCase().replace(/[^a-z0-9а-яё]/gi, '');
-
-    // Strict Title matching
-    const titleScore = getLyricsTitleMatchScore(cand.trackName || '', targetTitle || '');
-
-    // Strict Artist matching
-    let artistScore = 0;
-    if (candArtistNorm === targetArtistNorm) {
-      artistScore = 400;
-    } else if (
-      (candArtistNorm.includes(targetArtistNorm) || targetArtistNorm.includes(candArtistNorm)) &&
-      targetArtistNorm.length >= 3
-    ) {
-      artistScore = 200;
-    }
-
-    // STRICT REJECTION: Both title and artist MUST match!
-    if (titleScore === 0) {
-      return -999;
-    }
-    if (artistScore === 0) {
-      return -999;
-    }
-
-    let score = titleScore + artistScore;
-
-    // Duration difference scoring
-    const candDur = cand.duration || targetDuration || 0;
-    const durDiff = targetDuration && targetDuration > 0 ? Math.abs(candDur - targetDuration) : 0;
-    if (durDiff <= 3) {
-      score += 400;
-    } else if (durDiff <= 6) {
-      score += 250;
-    } else if (durDiff <= 10) {
-      score += 100;
-    } else if (durDiff > 15) {
-      score -= 300;
-    }
-
-    // Synced lyrics bonus
-    if (cand.syncedLyrics) {
-      if (durDiff <= 10) {
-        score += 400;
-      } else {
-        score += 50;
-      }
-    } else if (cand.plainLyrics) {
-      score += 50;
-    }
-
-    // Wrong-version penalty
-    score -= LyricsService.versionPenalty(cand.trackName);
-
-    return score;
+    return runJsonCompute('lyrics', {
+      op: 'score',
+      candidate: {
+        title: String(cand.trackName || ''),
+        artist: String(cand.artistName || ''),
+        duration: cand.duration ? Number(cand.duration) : null,
+        synced: Boolean(cand.syncedLyrics),
+        plain: Boolean(cand.plainLyrics),
+      },
+      title: targetTitle || '',
+      artist: targetArtist || '',
+      duration: targetDuration ?? null,
+    });
   }
 
   private static async fetchJson(url: string, timeoutMs: number = 3500): Promise<any> {
@@ -194,70 +128,9 @@ export class LyricsService {
    * Parse LRC format: [mm:ss.xx] Lyric text
    */
   public static parseLrc(lrcContent: string): LyricsLine[] {
-    if (!lrcContent) return [];
-    const lines = lrcContent.split('\n');
-    const result: LyricsLine[] = [];
-    const timeRegex = /\[([0-5]?\d):([0-5]\d)(?:[.:](\d{1,3}))?\]/g;
-
-    let globalOffsetSec = 0;
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      const offsetMatch = /^\[offset:\s*([+-]?\d+)\s*\]/i.exec(line);
-      if (offsetMatch) {
-        globalOffsetSec = parseInt(offsetMatch[1], 10) / 1000;
-      }
-    }
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) continue;
-
-      // Skip metadata headers
-      if (/^\[(ar|ti|al|by|offset|length|re|ve|encoding|tool):/i.test(line)) {
-        continue;
-      }
-
-      const rawText = line.replace(timeRegex, '').trim();
-      let text = cleanLyricText(rawText);
-      text = text.replace(/\s*\/\/\s*|\s*\/\s*/g, ' ').trim();
-      if (!text && rawText) continue;
-
-      let match;
-      timeRegex.lastIndex = 0;
-      while ((match = timeRegex.exec(line)) !== null) {
-        const minutes = parseInt(match[1], 10);
-        const seconds = parseInt(match[2], 10);
-        let fraction = 0;
-        if (match[3]) {
-          if (match[3].length === 2) {
-            fraction = parseInt(match[3], 10) / 100;
-          } else if (match[3].length === 3) {
-            fraction = parseInt(match[3], 10) / 1000;
-          } else {
-            fraction = parseFloat(`0.${match[3]}`);
-          }
-        }
-        const time = Math.max(0, minutes * 60 + seconds + fraction + globalOffsetSec);
-        result.push({ time, text });
-      }
-    }
-
-    const lyrics: LyricsLine[] = [];
-    for (const line of result.sort((a, b) => a.time - b.time)) {
-      if (line.text) lyrics.push(line);
-      else {
-        const previous = lyrics[lyrics.length - 1];
-        // A timestamp without text explicitly ends the preceding vocal line.
-        if (previous && previous.endTime === undefined && line.time > previous.time)
-          previous.endTime = line.time;
-      }
-    }
-    return lyrics;
+    return runJsonCompute('lyrics', { op: 'parse_lrc', content: lrcContent || '' });
   }
 
-  /**
-   * Parse plain text into evenly spaced lyrics lines if no synced timestamps exist
-   */
   /**
    * Auto-alignment: shift the whole timing grid when the recording the LRC was
    * synced to differs from the actually playing track by a constant (e.g. a
@@ -269,46 +142,18 @@ export class LyricsService {
     sourceDuration?: number | null,
     trackDuration?: number | null,
   ): LyricsLine[] {
-    if (!lines || lines.length < 4) return lines;
-    const src = Number(sourceDuration) || 0;
-    const track = Number(trackDuration) || 0;
-    if (src <= 0 || track <= 0) return lines;
-
-    const diff = track - src; // >0 — наш трек длиннее (вступление растянули), <0 — короче (интро порезано)
-    // Trust near-exact matches; ignore absurd mismatches (likely wrong version entirely)
-    if (Math.abs(diff) < 2 || Math.abs(diff) > 15) return lines;
-
-    return lines.map((line) => ({
-      ...line,
-      time: Math.max(0, line.time + diff),
-      ...(line.endTime !== undefined ? { endTime: Math.max(0, line.endTime + diff) } : {}),
-    }));
+    if (!lines?.length) return lines;
+    const timings = runJsonCompute<Pick<LyricsLine, 'time' | 'endTime'>[] | null>('lyrics', {
+      op: 'align',
+      lines: lines.map(({ time, endTime }) => ({ time, endTime })),
+      source: Number(sourceDuration) || null,
+      track: Number(trackDuration) || null,
+    });
+    return timings ? lines.map((line, index) => ({ ...line, ...timings[index] })) : lines;
   }
 
   public static parsePlainLyrics(plain: string, _duration: number = 180): LyricsLine[] {
-    if (!plain) return [];
-    const rawLines = plain.split('\n');
-    const lines: string[] = [];
-
-    for (const raw of rawLines) {
-      const cleaned = cleanLyricText(raw);
-      if (
-        cleaned.length > 0 &&
-        !/^\[(ar|ti|al|by|offset|length|re|ve):/i.test(cleaned) &&
-        !/^\[(?:verse|chorus|bridge|intro|outro|hook|pre-chorus|куплет|припев|интро|аутро)/i.test(
-          cleaned,
-        ) &&
-        !cleaned.startsWith('---')
-      ) {
-        lines.push(cleaned);
-      }
-    }
-
-    if (lines.length === 0) return [];
-    return lines.map((text) => ({
-      time: -1,
-      text,
-    }));
+    return runJsonCompute('lyrics', { op: 'parse_plain', content: plain || '' });
   }
 
   /**
@@ -426,7 +271,7 @@ export class LyricsService {
               directRes.duration,
               duration,
             );
-            if (parsed.length >= 4 && durDiff <= 12) {
+            if (parsed.length >= 4 && durDiff <= MAX_SYNC_DURATION_DIFFERENCE) {
               const result = { lines: parsed, synced: true };
               this.setCache(cacheKey, result);
               return result;
@@ -517,7 +362,7 @@ export class LyricsService {
 
           const best = scoredCandidates[0];
           if (best && best.score >= 500) {
-            if (best.cand?.syncedLyrics && best.durDiff <= 12) {
+            if (best.cand?.syncedLyrics && best.durDiff <= MAX_SYNC_DURATION_DIFFERENCE) {
               const parsed = this.applyAutoAlignment(
                 this.parseLrc(best.cand.syncedLyrics),
                 best.cand.duration,
@@ -550,7 +395,11 @@ export class LyricsService {
     fallbackPool.sort((a, b) => b.score - a.score);
 
     for (const entry of fallbackPool) {
-      if (entry.score >= 500 && entry.cand?.syncedLyrics) {
+      if (
+        entry.score >= 500 &&
+        entry.durDiff <= MAX_SYNC_DURATION_DIFFERENCE &&
+        entry.cand?.syncedLyrics
+      ) {
         const parsed = this.applyAutoAlignment(
           this.parseLrc(entry.cand.syncedLyrics),
           entry.cand.duration,
@@ -592,8 +441,16 @@ export class LyricsService {
     // 4. Provider 3: LRCMux Fallback (from GooseOb/music_plr)
     try {
       const lrcMuxRes = await this.fetchLrcMux(cleanArtist, cleanTitle, duration);
-      if (lrcMuxRes?.syncedLyrics) {
-        const parsed = this.parseLrc(lrcMuxRes.syncedLyrics);
+      const durDiff =
+        duration && duration > 0 && lrcMuxRes?.duration
+          ? Math.abs(lrcMuxRes.duration - duration)
+          : 0;
+      if (lrcMuxRes?.syncedLyrics && durDiff <= MAX_SYNC_DURATION_DIFFERENCE) {
+        const parsed = this.applyAutoAlignment(
+          this.parseLrc(lrcMuxRes.syncedLyrics),
+          lrcMuxRes.duration,
+          duration,
+        );
         if (parsed.length >= 4) {
           const result = { lines: parsed, synced: true };
           this.setCache(cacheKey, result);
@@ -711,15 +568,18 @@ export class LyricsService {
     artist: string,
     title: string,
     duration?: number,
-  ): Promise<{ syncedLyrics?: string; plainLyrics?: string } | null> {
+  ): Promise<{ syncedLyrics?: string; plainLyrics?: string; duration?: number } | null> {
     try {
       const durParam = duration && duration > 0 ? `&duration=${Math.round(duration)}` : '';
       const url = `https://lrcmux.dev/api/get?artist=${encodeURIComponent(artist)}&title=${encodeURIComponent(title)}${durParam}`;
       const res = await this.fetchJson(url, 4000);
       if (res?.syncedLyrics || res?.plainLyrics) {
+        const sourceDuration = Number(res.duration);
         return {
           syncedLyrics: res.syncedLyrics,
           plainLyrics: res.plainLyrics,
+          duration:
+            Number.isFinite(sourceDuration) && sourceDuration > 0 ? sourceDuration : undefined,
         };
       }
     } catch (e) {

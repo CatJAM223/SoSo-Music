@@ -1,19 +1,10 @@
-import type { Database } from 'sql.js';
+import type { LibraryDatabase as Database } from '../db/libraryDatabase.ts';
 import { tasteTrackAllowedSql, tastePlaylistAllowedSql } from './tastePolicyStore.ts';
 import { libraryTasteKey, type LibraryTasteTrack } from '../../../shared/utils/libraryTaste.ts';
 
 export interface LibraryTagEntry {
   genres: string[];
   updatedAt: number;
-}
-
-export function createLibraryTasteSchema(db: Database): void {
-  db.run(
-    'CREATE TABLE IF NOT EXISTS library_genre_tags (cache_key TEXT PRIMARY KEY, genres TEXT NOT NULL, updated_at INTEGER NOT NULL)',
-  );
-  db.run(
-    'CREATE TABLE IF NOT EXISTS library_taste_preferences (id INTEGER PRIMARY KEY CHECK (id = 1), auto_analyze INTEGER NOT NULL)',
-  );
 }
 
 export interface LibraryTasteSnapshot {

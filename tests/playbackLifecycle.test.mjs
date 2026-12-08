@@ -264,7 +264,11 @@ function fixture({
       detectTrackSource: (t) =>
         t.source || (String(t.id).startsWith('yt_') ? 'youtube' : 'soundcloud'),
     },
-    '../utils/formatters': { detectTrackSource: (t) => t.source, resolveTrackCover: () => '' },
+    '../utils/formatters': {
+      detectTrackSource: (t) => t.source,
+      resolveTrackCover: () => '',
+      toDesktopMediaUrl: (url) => url,
+    },
     '../utils/youtubeAccessHint': { emitYouTubeAccessIssue: () => false },
     '../utils/youtubeAudioAccessError': access,
     '../bridge/platformBridge': {

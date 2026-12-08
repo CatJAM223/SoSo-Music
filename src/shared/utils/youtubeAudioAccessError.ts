@@ -2,9 +2,10 @@
 export const YOUTUBE_AUDIO_BOT_CHECK = 'YOUTUBE_AUDIO_BOT_CHECK';
 export const YOUTUBE_AUDIO_LOGIN_REQUIRED = 'YOUTUBE_AUDIO_LOGIN_REQUIRED';
 export const YOUTUBE_AUDIO_AGE_RESTRICTED = 'YOUTUBE_AUDIO_AGE_RESTRICTED';
+export const YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE = 'YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE';
 
 export type YouTubeAudioAccessError =
-  'verification-required' | 'sign-in-required' | 'age-restricted';
+  'verification-required' | 'sign-in-required' | 'age-restricted' | 'account-stream-unavailable';
 
 export function classifyYouTubeAudioAccessError(
   status:
@@ -27,6 +28,7 @@ export function classifyYouTubeAudioAccessError(
 
 export function getYouTubeAudioAccessError(error: unknown): YouTubeAudioAccessError | null {
   const message = error instanceof Error ? error.message : String(error);
+  if (message.includes(YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE)) return 'account-stream-unavailable';
   if (message.includes(YOUTUBE_AUDIO_BOT_CHECK)) return 'verification-required';
   if (message.includes(YOUTUBE_AUDIO_AGE_RESTRICTED)) return 'age-restricted';
   if (message.includes(YOUTUBE_AUDIO_LOGIN_REQUIRED)) return 'sign-in-required';
@@ -37,6 +39,9 @@ export function youtubeAudioAccessMessage(
   error: YouTubeAudioAccessError,
   canConnectAccount = false,
 ): string {
+  if (error === 'account-stream-unavailable') {
+    return 'YouTube не предоставил плееру совместимый поток для подключённого аккаунта.';
+  }
   if (canConnectAccount && error !== 'age-restricted') {
     return 'YouTube требует входа. Подключите аккаунт в Настройках → Интеграции → YouTube Music.';
   }

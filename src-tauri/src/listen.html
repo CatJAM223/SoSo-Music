@@ -1,0 +1,47 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Слушать в SoSo Music</title>
+<style nonce="@@nonce@@">
+body{margin:0;background:#121212;color:#eee;font:16px system-ui;display:grid;min-height:100dvh;place-items:center}
+main{width:min(420px,80vw);padding:32px}h1{font-size:28px;margin:24px 0 8px;overflow-wrap:anywhere}
+p{color:#aaa;overflow-wrap:anywhere}button{font:600 16px system-ui;background:#eab900;color:#141414;border:0;border-radius:24px;padding:14px 24px;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}small,a{color:#888}a{font-size:13px}[hidden]{display:none}
+</style>
+<main><small>SoSo Music</small><h1>@@title@@</h1><p>@@artist@@</p>
+<button id="play"@@hidden@@>Слушать в SoSo Music</button>
+<p id="status" role="status">@@status@@</p>
+<a id="direct" href="@@direct@@">Открыть приложение</a></main>
+<script nonce="@@nonce@@">
+const button=document.getElementById("play"),status=document.getElementById("status");
+let busy=false,attemptedAutomatic=false;
+async function play(){
+  if(busy)return;
+  busy=true;button.disabled=true;
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+  try{
+    const response=await fetch("/play/@@token@@",{method:"POST",headers:{"X-SoSo-Listen":"1"},signal:controller.signal});
+    if(!response.ok){
+      if(response.status===410){
+        button.onclick=()=>location.reload();
+        throw new Error("Ссылка устарела. Нажмите «Повторить».");
+      }
+      throw new Error("Не удалось передать трек в плеер. Попробуйте ещё раз.");
+    }
+    button.hidden=true;
+    status.textContent="Трек передан в SoSo Music. Эту вкладку можно закрыть.";
+  }catch(error){
+    button.hidden=false;button.disabled=false;button.textContent="Повторить";
+    status.textContent=error?.message==="Ссылка устарела. Нажмите «Повторить»."?error.message:"Не удалось открыть трек. Нажмите «Повторить».";
+  }finally{busy=false;clearTimeout(timeout);}
+}
+button.onclick=play;
+function automaticPlay(){
+  if(!@@automatic@@||attemptedAutomatic||window.top!==window.self||document.prerendering||document.visibilityState!=="visible")return;
+  attemptedAutomatic=true;
+  document.removeEventListener("visibilitychange",automaticPlay);
+  document.removeEventListener("prerenderingchange",automaticPlay);
+  void play();
+}
+document.addEventListener("visibilitychange",automaticPlay);
+document.addEventListener("prerenderingchange",automaticPlay);
+automaticPlay();
+</script></html>

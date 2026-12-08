@@ -179,3 +179,21 @@ test('A unique saved occurrence ID takes priority over a stale numeric cursor', 
   assert.equal(restored.queueIndex, 2);
   assert.equal(key(restored.track), key(q[2]));
 });
+
+test('Rust preserves legacy UTF-16 occurrence IDs and keeps shuffle undo snapshots independent', () => {
+  const q = entries.ensureQueueEntries([
+    { ...track('a'), queueEntryId: '\uD800' },
+    { ...track('a'), queueEntryId: '\uFFFD' },
+    track('b'),
+  ]);
+  assert.equal(selectPlayerQueue(q, 0, q[1]).index, 1);
+  const cycle = new ShuffleCycle();
+  assert.deepEqual(
+    cycle.upcoming(q, key(q[0]), false, () => 0),
+    [1, 2],
+  );
+  const snapshot = cycle.copy();
+  cycle.prioritize(key(q[2]));
+  assert.equal(cycle.next(q, key(q[0]), false), 2);
+  assert.equal(snapshot.next(q, key(q[0]), false), 1);
+});

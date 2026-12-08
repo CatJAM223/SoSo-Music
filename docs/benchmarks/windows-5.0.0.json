@@ -1,0 +1,131 @@
+{
+  "date": "2026-12-09",
+  "platform": {
+    "os": "Windows x64",
+    "build": 26300,
+    "processor": "AMD Ryzen 5 3600",
+    "logicalProcessors": 12,
+    "webview2": "158.0.4370.61"
+  },
+  "workload": {
+    "warmupSeconds": 12,
+    "sampleSeconds": 30,
+    "intervalSeconds": 1,
+    "normalizationEnabled": true,
+    "input": "Synthetic local 22,050 Hz WAV",
+    "karaoke": "Synthetic synchronized lyrics, with video disabled",
+    "memory": "Sum of private working sets of the Windows process tree",
+    "cpu": "Process-tree CPU time as percentage of total logical-processor time",
+    "startup": "Separate clean profile for each exact unpacked installer; normal background requests enabled"
+  },
+  "installers": {
+    "before": {
+      "version": "5.0.0",
+      "sha256": "4b367bf0cedb41cf22bff52ed1603d90553cefc1fb67bcd8a496b34e7b1abed9"
+    },
+    "after": {
+      "version": "5.0.0",
+      "sha256": "fced814c847b410748828aef973086aa49157745212b95184854188f90f99d37"
+    }
+  },
+  "samples": {
+    "before": {
+      "idle": {
+        "observedSeconds": 28.89,
+        "cpuMeanPctTotal": 0.09,
+        "cpuPeakPctTotal": 0.66,
+        "cpuMeanPctOneCore": 1.03,
+        "ramMeanMiB": 187.18,
+        "ramPeakMiB": 196.89,
+        "committedMeanMiB": 403.24,
+        "processes": [10, 10],
+        "processNames": ["soso-music", "node", "conhost", "msedgewebview2"]
+      },
+      "playing": {
+        "observedSeconds": 30.36,
+        "cpuMeanPctTotal": 0.81,
+        "cpuPeakPctTotal": 2.99,
+        "cpuMeanPctOneCore": 9.73,
+        "ramMeanMiB": 203.3,
+        "ramPeakMiB": 217.42,
+        "committedMeanMiB": 404.35,
+        "processes": [10, 10],
+        "processNames": ["soso-music", "node", "conhost", "msedgewebview2"],
+        "audioClockSeconds": 30.97
+      },
+      "karaoke": {
+        "observedSeconds": 29.78,
+        "cpuMeanPctTotal": 2.84,
+        "cpuPeakPctTotal": 5.21,
+        "cpuMeanPctOneCore": 34.05,
+        "ramMeanMiB": 242.36,
+        "ramPeakMiB": 244.45,
+        "committedMeanMiB": 430.26,
+        "processes": [10, 10],
+        "processNames": ["soso-music", "node", "conhost", "msedgewebview2"],
+        "audioClockSeconds": 30.44
+      }
+    },
+    "after": {
+      "idle": {
+        "observedSeconds": 29.31,
+        "cpuMeanPctTotal": 0.4,
+        "cpuPeakPctTotal": 8.79,
+        "cpuMeanPctOneCore": 4.8,
+        "ramMeanMiB": 177.94,
+        "ramPeakMiB": 184.68,
+        "committedMeanMiB": 396.85,
+        "processes": [10, 10],
+        "processNames": ["soso-music", "node", "conhost", "msedgewebview2"]
+      },
+      "playing": {
+        "observedSeconds": 29.91,
+        "cpuMeanPctTotal": 0.81,
+        "cpuPeakPctTotal": 3.06,
+        "cpuMeanPctOneCore": 9.77,
+        "ramMeanMiB": 216.37,
+        "ramPeakMiB": 227.37,
+        "committedMeanMiB": 400.65,
+        "processes": [10, 10],
+        "processNames": ["soso-music", "node", "conhost", "msedgewebview2"],
+        "audioClockSeconds": 30.3
+      },
+      "karaoke": {
+        "observedSeconds": 29.87,
+        "cpuMeanPctTotal": 2.72,
+        "cpuPeakPctTotal": 5.01,
+        "cpuMeanPctOneCore": 32.64,
+        "ramMeanMiB": 241.88,
+        "ramPeakMiB": 249.94,
+        "committedMeanMiB": 413.29,
+        "processes": [10, 11],
+        "processNames": ["soso-music", "node", "conhost", "msedgewebview2"],
+        "audioClockSeconds": 30.4
+      }
+    }
+  },
+  "idleRepeat": {
+    "before": {
+      "observedSeconds": 29.9,
+      "cpuMeanPctTotal": 0.23,
+      "cpuPeakPctTotal": 2.43,
+      "cpuMeanPctOneCore": 2.77,
+      "ramMeanMiB": 179.09,
+      "ramPeakMiB": 186.3,
+      "committedMeanMiB": 392.7,
+      "processes": [10, 10],
+      "processNames": ["soso-music", "node", "conhost", "msedgewebview2"]
+    },
+    "after": {
+      "observedSeconds": 29.91,
+      "cpuMeanPctTotal": 0.03,
+      "cpuPeakPctTotal": 0.65,
+      "cpuMeanPctOneCore": 0.42,
+      "ramMeanMiB": 181.22,
+      "ramPeakMiB": 187.46,
+      "committedMeanMiB": 401.86,
+      "processes": [10, 10],
+      "processNames": ["soso-music", "node", "conhost", "msedgewebview2"]
+    }
+  }
+}

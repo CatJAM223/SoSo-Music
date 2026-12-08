@@ -31,8 +31,8 @@ const mutationsPlugin = {
         from = "'sync:start': () => lanSyncServer.start(),";
         to = "'sync:start': () => ({active:false,addresses:[]}),";
       } else if (mutation === 'wallpaper-src' && args.path.includes('shared')) {
-        from = '          src={src}\n          autoPlay';
-        to = '          src={undefined}\n          autoPlay';
+        from = '          src={src}\n          crossOrigin={crossOrigin}\n          autoPlay';
+        to = '          src={undefined}\n          crossOrigin={crossOrigin}\n          autoPlay';
       }
       if (!from) return;
       if (contents.split(from).length !== 2)

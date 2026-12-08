@@ -6,7 +6,12 @@ export type YouTubeAccessIssue = {
   source: 'track' | 'clip';
   trackId: string | number;
 };
-const reasons = ['age-restricted', 'verification-required', 'sign-in-required'];
+const reasons = [
+  'age-restricted',
+  'verification-required',
+  'sign-in-required',
+  'account-stream-unavailable',
+];
 const preferenceKey = (reason: YouTubeAudioAccessError) =>
   'soso_youtube_access_hint_hidden_' + reason;
 
@@ -46,6 +51,12 @@ export function emitYouTubeAccessIssue(issue: YouTubeAccessIssue): boolean {
 }
 export function youtubeAccessHintCopy(issue: YouTubeAccessIssue) {
   const clip = issue.source === 'clip';
+  if (issue.reason === 'account-stream-unavailable') {
+    return {
+      title: 'Поток YouTube недоступен в плеере',
+      description: 'YouTube не предоставил плееру совместимый поток для подключённого аккаунта.',
+    };
+  }
   if (issue.reason === 'age-restricted')
     return {
       title: clip ? 'Клип с ограничением 18+' : 'Трек с ограничением 18+',

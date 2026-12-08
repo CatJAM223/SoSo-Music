@@ -518,8 +518,8 @@ export interface ElectronAPI {
   onYouTubeAccountConnected?: (callback: () => void) => () => void;
   onYouTubeAccountChanged?: (callback: (status: YouTubeAccountStatus) => void) => () => void;
   readExternalPlaylist: (url: string) => Promise<PlaylistReadResult>;
-  readVkPlaylistInWindow: (url: string) => Promise<PlaylistReadResult>;
-  cancelVkPlaylistRead: () => Promise<void>;
+  readVkPlaylistInWindow?: (url: string) => Promise<PlaylistReadResult>;
+  cancelVkPlaylistRead?: () => Promise<void>;
   // Window controls
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<boolean>;

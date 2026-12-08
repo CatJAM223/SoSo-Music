@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import { dialog } from 'electron';
 import type { ZapretCheckResult, ZapretApplyResult } from '../../../shared/types';
 
 export class ZapretService {
@@ -247,39 +246,15 @@ export class ZapretService {
     }
   }
 
-  /**
-   * Opens native file dialog to manually select list-general.txt
-   */
-  public static async selectCustomFile(): Promise<{
+  /** Assign a text list selected by the native file picker. */
+  public static selectCustomFile(selected: string | undefined): {
     canceled: boolean;
     filePath?: string;
     checkResult?: ZapretCheckResult;
-  }> {
-    try {
-      const res = await dialog.showOpenDialog({
-        title: 'Выберите файл list-general.txt утилиты Zapret',
-        filters: [
-          { name: 'Текстовые списки Zapret', extensions: ['txt'] },
-          { name: 'Все файлы', extensions: ['*'] },
-        ],
-        properties: ['openFile'],
-      });
-
-      if (res.canceled || res.filePaths.length === 0) {
-        return { canceled: true };
-      }
-
-      const selected = res.filePaths[0];
-      this.cachedPath = selected;
-      const check = this.inspectFile(selected);
-      return {
-        canceled: false,
-        filePath: selected,
-        checkResult: check,
-      };
-    } catch (e) {
-      console.error('[ZapretService] selectCustomFile error:', e);
-      return { canceled: true };
-    }
+  } {
+    if (!selected) return { canceled: true };
+    const check = this.inspectFile(selected);
+    if (check.found) this.cachedPath = selected;
+    return { canceled: false, filePath: selected, checkResult: check };
   }
 }

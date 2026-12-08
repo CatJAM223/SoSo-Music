@@ -19,6 +19,7 @@ try {
     },
     bundle: true,
     platform: 'browser',
+    loader: { '.wasm': 'binary' },
     jsx: 'automatic',
     outfile: path.join(output, 'fixture.js'),
     define: { 'process.env.NODE_ENV': '"development"' },

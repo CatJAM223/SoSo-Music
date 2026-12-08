@@ -1,3 +1,4 @@
+import './tauriDesktop';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { PlayerOverlay } from '../desktop/ui/components/PlayerOverlay';
@@ -11,6 +12,7 @@ const DesktopWidget = React.lazy(() =>
 const rootElement = document.getElementById('root');
 if (rootElement) {
   if (window.location.hash === '#/overlay') {
+    document.title = 'Overlay | SoSo Music';
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
     document.body.style.overflow = 'hidden';
@@ -24,6 +26,7 @@ if (rootElement) {
       </React.StrictMode>,
     );
   } else if (window.location.hash === '#/widget') {
+    document.title = 'Widget | SoSo Music';
     document.getElementById('app-preloader')?.remove();
     ReactDOM.createRoot(rootElement).render(
       <React.StrictMode>

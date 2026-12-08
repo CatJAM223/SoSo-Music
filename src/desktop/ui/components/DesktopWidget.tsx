@@ -106,6 +106,7 @@ const WidgetContents: React.FC = () => {
     <div
       onWheel={handleWheel}
       className="w-full h-full p-2.5 flex flex-col justify-between select-none overflow-hidden rounded-3xl bg-zinc-950/92 backdrop-blur-2xl border border-white/20 shadow-2xl text-white ring-1 ring-black/60 relative group"
+      data-tauri-drag-region="deep"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Top Track Info Row */}
@@ -138,6 +139,7 @@ const WidgetContents: React.FC = () => {
         {/* Action Controls in Header */}
         <div
           className="flex items-center gap-0.5 shrink-0"
+          data-tauri-drag-region="false"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           {/* Volume Button / Slider Toggle */}
@@ -201,6 +203,7 @@ const WidgetContents: React.FC = () => {
       {/* Bottom Controls & Progress Bar */}
       <div
         className="flex items-center justify-between gap-2.5 pt-1"
+        data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         {/* Playback Buttons */}

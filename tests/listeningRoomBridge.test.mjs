@@ -40,7 +40,8 @@ function fixture() {
     },
     clearTimeout: (id) => timers.delete(id),
     require(name) {
-      if (name === 'electron') return { app: { isPackaged: false, getAppPath: () => '/fixture' } };
+      if (name === './electronRuntime')
+        return { getElectronApp: () => ({ isPackaged: false, getAppPath: () => '/fixture' }) };
       if (name === 'node:path') return path;
       if (name === './playbackLogger') return { PlaybackLogger: { warn() {} } };
       if (name.includes('mainWindowHandlers')) return { assertMainWindowSender: () => {} };

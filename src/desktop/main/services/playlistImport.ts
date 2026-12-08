@@ -1,6 +1,7 @@
 import { BrowserWindow, nativeImage } from 'electron';
 import { attachPlaylistCover } from './playlistImportCover.ts';
 import { desktopFetch } from './desktopFetch.ts';
+import { playlistRequestHeaders, readPublicPlaylist } from './publicPlaylistImport.ts';
 import {
   decodePlaylistResponse,
   parsePlaylistLink,
@@ -11,29 +12,6 @@ import {
 } from '../../../shared/services/externalPlaylist.ts';
 import type { PlaylistReadResult } from '../../../shared/types/playlistImport.ts';
 import { isVkImportUrl, isVkPlaylistPage } from './vkImportPolicy.ts';
-
-const headers = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
-};
-const request: PlaylistTransport = async (url, options) => {
-  const response = await desktopFetch(url, {
-    method: options?.body ? 'POST' : 'GET',
-    headers: {
-      ...headers,
-      ...(options?.body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
-      ...options?.headers,
-    },
-    body: options?.body,
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return decodePlaylistResponse(
-    await response.arrayBuffer(),
-    response.headers.get('content-type') || '',
-    isVkImportUrl(url),
-  );
-};
 
 let vkWindow: BrowserWindow | null = null;
 function prepareImportedCover(bytes: Buffer): string {
@@ -50,7 +28,7 @@ function prepareImportedCover(bytes: Buffer): string {
   return `data:image/jpeg;base64,${square.resize({ width: 512, height: 512, quality: 'best' }).toJPEG(80).toString('base64')}`;
 }
 export const loadExternalPlaylist = async (url: string) =>
-  attachPlaylistCover(await readExternalPlaylist(url, request), desktopFetch, prepareImportedCover);
+  attachPlaylistCover(await readPublicPlaylist(url), desktopFetch, prepareImportedCover);
 export function cancelVkPlaylistRead(): void {
   vkWindow?.destroy();
 }
@@ -144,7 +122,7 @@ export async function loadVkPlaylistInWindow(
     const response = await vkSession.fetch(url, {
       method: 'POST',
       headers: {
-        ...headers,
+        ...playlistRequestHeaders,
         'Content-Type': 'application/x-www-form-urlencoded',
         Origin: new URL(url).origin,
         Referer: url.startsWith('https://vk.ru/') ? link.url : 'https://m.vk.ru/audio',

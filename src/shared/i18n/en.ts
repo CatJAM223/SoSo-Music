@@ -173,8 +173,8 @@ export const english: Record<string, string> = {
   'Все домены SoundCloud уже добавлены.': 'All SoundCloud domains have been added.',
   'Нужны soundcloud.com, sndcdn.com и soundcloud.cloud.':
     'Requires soundcloud.com, sndcdn.com and soundcloud.cloud.',
-  'Вход сохранён, но плеер не смог подготовить воспроизведение YouTube. Откройте трек в окне YouTube и повторите попытку.':
-    'You are still signed in, but the player could not prepare YouTube playback. Open the track in the YouTube window and try again.',
+  'Вход сохранён, но плеер не смог подготовить воспроизведение YouTube. Повторите попытку позже.':
+    'You are still signed in, but the player could not prepare YouTube playback. Try again later.',
   'Настройки вкуса': 'Taste settings',
   'Действия с текущим треком': 'Current track actions',
   'Микс по треку': 'Mix from this track',
@@ -631,6 +631,11 @@ export const english: Record<string, string> = {
   'Не показывать снова': "Don't show again",
   'Без YouTube': 'Without YouTube',
   'Открыть настройки': 'Open settings',
+  'Поток YouTube недоступен в плеере': 'YouTube stream unavailable in the player',
+  'YouTube не предоставил плееру совместимый поток для подключённого аккаунта.':
+    'YouTube did not provide a compatible stream for your connected account.',
+  'YouTube требует подтвердить возраст для подключённого аккаунта.':
+    'YouTube requires age verification for the connected account.',
   Плейлист: 'Playlist',
   'Загрузка…': 'Loading…',
   'Не удалось проверить подключение YouTube.': "Couldn't check your YouTube connection.",
@@ -872,6 +877,7 @@ export const english: Record<string, string> = {
   'Показать обложку альбома': 'Show album artwork',
   'Показать видеоклип': 'Show music video',
   'Клип 18+': 'Age-restricted video',
+  'Клип недоступен': 'Video unavailable',
   'Проверка YouTube': 'YouTube verification',
   'Войти в YouTube': 'Sign in to YouTube',
   Клип: 'Video',

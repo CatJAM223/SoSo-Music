@@ -1,4 +1,5 @@
-import { requireRustCompute } from '../compute/rustCore.ts';
+import { openWaveModel } from '../compute/jsonCompute.ts';
+import { encodeQueueId } from '../compute/queuePolicy.ts';
 import { waveMusicMetadata } from '../utils/waveMusicProfile.ts';
 import type { Track } from '../types/index.ts';
 import { normalizeWaveSeed } from '../utils/waveRecommendations.ts';
@@ -40,119 +41,71 @@ export function waveMemoryTrack(value: unknown): Track | null {
 export function createWaveMemory(storage?: StorageLike, now: () => number = Date.now) {
   if (!storage) {
     try {
-      if (typeof localStorage !== 'undefined') storage = localStorage;
+      storage = globalThis.localStorage;
     } catch {
       /* Memory-only fallback. */
     }
   }
-  let played: Entry[] = [],
-    offered: Entry[] = [];
-  const readEntries = (entries: unknown, ttl: number, limit: number): Entry[] => {
-    if (!Array.isArray(entries)) return [];
-    const stamp = now();
-    const valid: Entry[] = [];
-    for (const entry of entries.slice(-limit)) {
-      const track = waveMemoryTrack(entry?.track);
-      if (
-        !track ||
-        !Number.isFinite(entry.at) ||
-        entry.at > stamp + 60000 ||
-        stamp - entry.at >
-          (ttl === WAVE_PLAYED_TTL
-            ? requireRustCompute().wave_memory_ttl(entry.seconds, track.duration)
-            : ttl)
-      )
-        continue;
-      if (
-        ttl === WAVE_PLAYED_TTL &&
-        (!Number.isFinite(entry.seconds) ||
-          !requireRustCompute().wave_memory_ttl(entry.seconds, track.duration))
-      )
-        continue;
-      valid.push({ track, at: entry.at, seconds: entry.seconds });
-    }
-    return valid;
+  const offerLimit = 80;
+  const prepare = (value: unknown) => {
+    const track = waveMemoryTrack(value);
+    return track && { track, id: encodeQueueId(String(track.id)) };
   };
-  try {
-    const saved = JSON.parse(storage?.getItem(WAVE_MEMORY_KEY) || 'null');
-    if (saved?.version === 1) {
-      played = readEntries(saved.played, WAVE_PLAYED_TTL, WAVE_HISTORY_LIMIT);
-      offered = readEntries(saved.offered, WAVE_OFFERED_TTL, 80);
-    }
-  } catch {
-    /* A broken cache must not stop playback. */
-  }
-  const prune = () => {
-    const stamp = now();
-    played = played
-      .filter(
-        (entry) =>
-          stamp - entry.at <=
-          requireRustCompute().wave_memory_ttl(entry.seconds || 0, entry.track.duration),
-      )
-      .slice(-WAVE_HISTORY_LIMIT);
-    offered = offered.filter((entry) => stamp - entry.at <= WAVE_OFFERED_TTL).slice(-80);
-  };
-  const save = () => {
-    prune();
+  const load = () => {
     try {
-      storage?.setItem(WAVE_MEMORY_KEY, JSON.stringify({ version: 1, played, offered }));
+      const saved = JSON.parse(storage?.getItem(WAVE_MEMORY_KEY) || 'null');
+      if (saved?.version !== 1) return {};
+      const read = (rows: unknown, limit: number) =>
+        Array.isArray(rows)
+          ? rows.slice(-limit).map((entry: Entry) => {
+              const track = prepare(entry?.track);
+              return track && { ...track, at: entry.at, seconds: entry.seconds };
+            })
+          : [];
+      return {
+        played: read(saved.played, WAVE_HISTORY_LIMIT),
+        offered: read(saved.offered, offerLimit),
+      };
+    } catch {
+      /* A broken cache must not stop playback. */
+      return {};
+    }
+  };
+  const model = openWaveModel('wave_memory', {
+    ...load(),
+    now: now(),
+    playedLimit: WAVE_HISTORY_LIMIT,
+    offeredLimit: offerLimit,
+    offerTtl: WAVE_OFFERED_TTL,
+  });
+  const save = (snapshot: object) => {
+    try {
+      storage?.setItem(WAVE_MEMORY_KEY, JSON.stringify(snapshot));
     } catch {
       /* Full/disabled storage still retains this session. */
     }
   };
-  let lastObservation: { id: string; at: number; seconds: number } | undefined;
   return {
     playedTracks() {
-      prune();
-      return played.map((entry) => entry.track);
+      return model<Track[]>('played', { now: now() });
     },
     offeredTracks() {
-      prune();
-      return offered.map((entry) => entry.track);
+      return model<Track[]>('offered', { now: now() });
     },
     recordPlayback(value: Track, seconds: number, force = false): boolean {
-      const compute = requireRustCompute();
-      const ttl = compute.wave_memory_ttl(seconds, value.duration);
-      if (!ttl) return false;
-      const id = String(value.id),
-        stamp = now();
-      if (
-        !force &&
-        lastObservation?.id === id &&
-        stamp - lastObservation.at < 10000 &&
-        seconds >= lastObservation.seconds
-      )
-        return false;
-      const track = waveMemoryTrack(value);
-      if (!track) return false;
-      lastObservation = { id, at: stamp, seconds };
-      const previous = played.find((entry) => String(entry.track.id) === id);
-      // Update recency for the history cap while retaining the later expiry.
-      const remembered =
-        previous &&
-        previous.at + compute.wave_memory_ttl(previous.seconds || 0, previous.track.duration) >
-          stamp + ttl
-          ? previous
-          : { track, at: stamp, seconds };
-      played = [...played.filter((entry) => String(entry.track.id) !== id), remembered];
-      offered = offered.filter((entry) => String(entry.track.id) !== id);
-      save();
+      const snapshot = model<object | null>('record', {
+        entry: prepare(value),
+        duration: value.duration,
+        seconds,
+        force,
+        now: now(),
+      });
+      if (!snapshot) return false;
+      save(snapshot);
       return true;
     },
     recordOffered(tracks: readonly Track[]) {
-      prune();
-      const heard = new Set(played.map((entry) => String(entry.track.id)));
-      const stamp = now();
-      for (const value of tracks.slice(0, 25)) {
-        const track = waveMemoryTrack(value);
-        if (!track || heard.has(String(track.id))) continue;
-        offered = [
-          ...offered.filter((entry) => String(entry.track.id) !== String(track.id)),
-          { track, at: stamp },
-        ];
-      }
-      save();
+      save(model<object>('offer', { tracks: tracks.map(prepare), now: now() }));
     },
   };
 }

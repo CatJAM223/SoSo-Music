@@ -30,7 +30,12 @@ export function useLyricsVideo({
   isMobileLayout,
 }: Options) {
   // Video Clip State
-  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [clipSelection, setClipSelection] = useState<{
+    trackId: Track['id'];
+    videoId: string;
+  } | null>(null);
+  const activeVideoId =
+    clipSelection?.trackId === currentTrack?.id ? (clipSelection?.videoId ?? null) : null;
   const youtubeDisabled = useYouTubeAvailability();
   useEffect(() => {
     if (youtubeDisabled) setShowVideo(false);
@@ -43,10 +48,7 @@ export function useLyricsVideo({
   const [videoResolveAttempt, setVideoResolveAttempt] = useState(0);
   const [isResolvingVideoStream, setIsResolvingVideoStream] = useState(false);
   const [showVideo, setShowVideo] = useState<boolean>(true);
-  const videoIframeRef = useRef<HTMLIFrameElement | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
-  const iframePlaybackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSyncedTimeRef = useRef<number>(currentTime);
 
   const videoRecoveryRef = useRef(0);
   const videoFreshRequestRef = useRef(false);
@@ -76,12 +78,16 @@ export function useLyricsVideo({
     return true;
   }, []);
 
-  const handleDirectVideoFailure = useCallback(() => {
-    if (retryVideoStream()) return;
-    // The direct route failed twice. The embedded player gets one chance, then shows the cover.
+  const showCoverAfterClipFailure = useCallback((error: VideoPlaybackError) => {
     setVideoStreamUrl(null);
     setIsResolvingVideoStream(false);
-  }, [retryVideoStream]);
+    setClipPlaybackError(error);
+    setShowVideo(false);
+  }, []);
+
+  const handleDirectVideoFailure = useCallback(() => {
+    if (!retryVideoStream()) showCoverAfterClipFailure('unavailable');
+  }, [retryVideoStream, showCoverAfterClipFailure]);
 
   useEffect(
     () =>
@@ -138,17 +144,6 @@ export function useLyricsVideo({
     youtubeDisabled,
   ]);
 
-  const sendVideoCommand = useCallback((func: string, args: any[] = []) => {
-    try {
-      if (videoIframeRef.current?.contentWindow) {
-        videoIframeRef.current.contentWindow.postMessage(
-          JSON.stringify({ event: 'command', func, args }),
-          '*',
-        );
-      }
-    } catch {}
-  }, []);
-
   // Fetch direct video MP4 stream when activeVideoId changes
   useEffect(() => {
     let isCancelled = false;
@@ -165,23 +160,20 @@ export function useLyricsVideo({
         .getVideoStream(activeVideoId, { forceRefresh: videoFreshRequestRef.current })
         .then((url) => {
           if (!isCancelled) {
-            if (!url && retryVideoStream()) return;
-            setVideoStreamUrl(url || null);
+            if (!url) {
+              handleDirectVideoFailure();
+              return;
+            }
+            setVideoStreamUrl(url);
             setIsResolvingVideoStream(false);
           }
         })
         .catch((err) => {
           console.warn('[LyricsModal] Direct video resolution notice:', err);
           if (!isCancelled) {
-            setIsResolvingVideoStream(false);
-            // A verified age gate cannot be fixed by retrying an anonymous iframe.
             const access = getVideoPlaybackError(err);
-            if (access !== 'unavailable') {
-              setClipPlaybackError(access);
-              setShowVideo(false);
-            } else {
-              retryVideoStream();
-            }
+            if (access === 'unavailable') handleDirectVideoFailure();
+            else showCoverAfterClipFailure(access);
           }
         });
       videoFreshRequestRef.current = false;
@@ -197,124 +189,20 @@ export function useLyricsVideo({
     activeVideoId,
     currentTrack?.id,
     videoResolveAttempt,
-    retryVideoStream,
+    handleDirectVideoFailure,
+    showCoverAfterClipFailure,
     youtubeDisabled,
   ]);
 
-  // Sync native video and iframe play / pause with audio state
   useEffect(() => {
-    if (!isOpen || viewMode !== 'lyrics' || !showVideo) {
-      videoElementRef.current?.pause();
-      sendVideoCommand('pauseVideo');
-      return;
+    const video = videoElementRef.current;
+    if (!video) return;
+    if (isOpen && viewMode === 'lyrics' && showVideo) {
+      syncVideoPlayback(video, currentTime, isPlaying);
+    } else {
+      video.pause();
     }
-    if (videoElementRef.current) {
-      if (isPlaying) {
-        videoElementRef.current.play().catch(() => {});
-      } else {
-        videoElementRef.current.pause();
-      }
-    }
-    if (activeVideoId && !videoStreamUrl && !isResolvingVideoStream) {
-      if (isPlaying) {
-        sendVideoCommand('playVideo');
-        sendVideoCommand('mute');
-      } else {
-        sendVideoCommand('pauseVideo');
-      }
-    }
-  }, [
-    isOpen,
-    viewMode,
-    isPlaying,
-    showVideo,
-    activeVideoId,
-    videoStreamUrl,
-    isResolvingVideoStream,
-    sendVideoCommand,
-  ]);
-
-  // Sync video seek with audio currentTime
-  useEffect(() => {
-    if (!isOpen || viewMode !== 'lyrics' || !showVideo) return;
-    if (videoElementRef.current) {
-      syncVideoPlayback(videoElementRef.current, currentTime, isPlaying);
-    }
-    if (activeVideoId && !videoStreamUrl && !isResolvingVideoStream) {
-      if (Math.abs(currentTime - lastSyncedTimeRef.current) > 1.5) {
-        sendVideoCommand('seekTo', [currentTime, true]);
-        sendVideoCommand('mute');
-      }
-    }
-    lastSyncedTimeRef.current = currentTime;
-  }, [
-    isOpen,
-    viewMode,
-    currentTime,
-    isPlaying,
-    showVideo,
-    activeVideoId,
-    videoStreamUrl,
-    isResolvingVideoStream,
-    sendVideoCommand,
-  ]);
-
-  // A loaded iframe can still display YouTube's own error page. Listen for player
-  // errors and return to the cover instead of leaving that error on screen.
-  useEffect(() => {
-    const handleYouTubeMessage = (e: MessageEvent) => {
-      if (e.source !== videoIframeRef.current?.contentWindow) return;
-      try {
-        if (typeof e.data !== 'string') return;
-        const parsed = JSON.parse(e.data);
-        if (parsed.event === 'onReady') {
-          sendVideoCommand('addEventListener', ['onError']);
-          sendVideoCommand('addEventListener', ['onStateChange']);
-          const playback = clipPlaybackStateRef.current;
-          sendVideoCommand('mute');
-          sendVideoCommand('seekTo', [playback.time, true]);
-          sendVideoCommand(playback.enabled && playback.playing ? 'playVideo' : 'pauseVideo');
-        }
-        if (
-          parsed.event === 'onStateChange' &&
-          [1, 2, 5].includes(Number(parsed.info ?? parsed.data))
-        ) {
-          if (iframePlaybackTimerRef.current) clearTimeout(iframePlaybackTimerRef.current);
-          iframePlaybackTimerRef.current = null;
-        }
-        if (parsed.event === 'onError') {
-          console.warn('[LyricsModal] YouTube video playback failed:', parsed.info ?? parsed.data);
-          if (iframePlaybackTimerRef.current) clearTimeout(iframePlaybackTimerRef.current);
-          iframePlaybackTimerRef.current = null;
-          setShowVideo(false);
-          setClipPlaybackError('unavailable');
-        }
-      } catch {}
-    };
-    window.addEventListener('message', handleYouTubeMessage);
-    return () => window.removeEventListener('message', handleYouTubeMessage);
-  }, [sendVideoCommand]);
-
-  useEffect(() => {
-    if (
-      !isOpen ||
-      viewMode !== 'lyrics' ||
-      !showVideo ||
-      !activeVideoId ||
-      isResolvingVideoStream ||
-      videoStreamUrl
-    )
-      return;
-    iframePlaybackTimerRef.current = setTimeout(() => {
-      console.warn('[LyricsModal] YouTube video did not become playable, switching to cover');
-      setShowVideo(false);
-      setClipPlaybackError('unavailable');
-    }, 15000);
-    return () => {
-      if (iframePlaybackTimerRef.current) clearTimeout(iframePlaybackTimerRef.current);
-      iframePlaybackTimerRef.current = null;
-    };
-  }, [isOpen, viewMode, showVideo, activeVideoId, isResolvingVideoStream, videoStreamUrl]);
+  }, [isOpen, viewMode, showVideo, videoStreamUrl, currentTime, isPlaying]);
 
   const [isClipSearchEnabled, setIsClipSearchEnabled] = useState<boolean>(() => {
     try {
@@ -331,7 +219,7 @@ export function useLyricsVideo({
         setIsClipSearchEnabled(val);
         if (!val) {
           setShowVideo(false);
-          setActiveVideoId(null);
+          setClipSelection(null);
         }
       }
     };
@@ -343,14 +231,14 @@ export function useLyricsVideo({
   useEffect(() => {
     let isCancelled = false;
     if (!isOpen || !currentTrack || !isClipSearchEnabled) {
-      setActiveVideoId(null);
+      setClipSelection(null);
       setShowVideo(false);
       setClipSearchStatus('idle');
       setClipPlaybackError(null);
       return;
     }
 
-    setActiveVideoId(null);
+    setClipSelection(null);
     setVideoStreamUrl(null);
     setShowVideo(false);
     setClipSearchStatus('searching');
@@ -372,7 +260,7 @@ export function useLyricsVideo({
 
         if (officialVid && /^[a-zA-Z0-9_-]{11}$/.test(officialVid)) {
           setIsResolvingVideoStream(!isMobileLayout);
-          setActiveVideoId(officialVid);
+          setClipSelection({ trackId: currentTrack.id, videoId: officialVid });
           setShowVideo(!isMobileLayout);
           setClipSearchStatus('found');
           return;
@@ -382,7 +270,7 @@ export function useLyricsVideo({
       }
 
       if (!isCancelled) {
-        setActiveVideoId(null);
+        setClipSelection(null);
         setShowVideo(false);
         setClipSearchStatus('missing');
       }
@@ -401,9 +289,11 @@ export function useLyricsVideo({
       emitToast(
         clipPlaybackError === 'age-restricted'
           ? 'YouTube требует подтверждения возраста для этого клипа.'
-          : clipPlaybackError === 'verification-required'
-            ? 'YouTube требует проверки на бота для этого клипа.'
-            : 'YouTube требует входа для этого клипа.',
+          : clipPlaybackError === 'account-stream-unavailable'
+            ? 'YouTube не предоставил плееру совместимый поток для подключённого аккаунта.'
+            : clipPlaybackError === 'verification-required'
+              ? 'YouTube требует проверки на бота для этого клипа.'
+              : 'YouTube требует входа для этого клипа.',
         'info',
       );
       return;
@@ -440,12 +330,9 @@ export function useLyricsVideo({
       youtubeDisabled,
     },
     controls: {
-      sendVideoCommand,
       handleDirectVideoFailure,
-      setShowVideo,
-      setClipPlaybackError,
       handleVideoToggle,
     },
-    elements: { videoIframeRef, videoElementRef },
+    elements: { videoElementRef },
   };
 }

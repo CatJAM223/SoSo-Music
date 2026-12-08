@@ -12,6 +12,7 @@ export interface YouTubeAccountStream {
   audioItag?: number;
   /** Delivery was checked using the same network route as the player. */
   deliveryVerified?: boolean;
+  client?: 'TVHTML5';
 }
 
 export function isYouTubeStreamUrl(value: string): boolean {

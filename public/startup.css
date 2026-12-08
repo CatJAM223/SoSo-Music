@@ -6,6 +6,18 @@ html.dark {
   color-scheme: dark;
 }
 
+html[data-player-overlay],
+html[data-player-overlay] body,
+html[data-player-overlay] #root {
+  color-scheme: normal;
+  background: transparent !important;
+  transition: none;
+}
+
+html[data-player-overlay] #app-preloader {
+  display: none;
+}
+
 html,
 body,
 #root {

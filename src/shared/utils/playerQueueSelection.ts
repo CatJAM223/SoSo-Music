@@ -1,6 +1,13 @@
+import { runQueuePolicy } from '../compute/queuePolicy.ts';
 import type { Track } from '../types/index.ts';
-import { sameShuffleCollection } from './shuffleCycle.ts';
-import { createQueueEntry, ensureQueueEntries, readQueueEntryId } from './queueEntry.ts';
+import {
+  applyQueueEntryChanges,
+  createQueueEntry,
+  newQueueEntryId,
+  queueEntryInput,
+  readQueueEntryId,
+  type QueueEntryChanges,
+} from './queueEntry.ts';
 
 interface QueueSelection {
   queue: Track[];
@@ -8,7 +15,7 @@ interface QueueSelection {
   resetShuffle: boolean;
 }
 
-/** Queue rows select an occurrence; a library track without an entry ID selects its first match. */
+/** Apply the core's selection to the original track objects and their display metadata. */
 export function selectPlayerQueue(
   queue: Track[],
   currentIndex: number,
@@ -16,27 +23,28 @@ export function selectPlayerQueue(
   newQueue?: Track[],
   restoringPosition = false,
 ): QueueSelection {
-  const source = newQueue ?? queue;
-  const entries = ensureQueueEntries(source, queue);
-  const entryId = readQueueEntryId(track);
-  let index = entryId
-    ? entries.findIndex(
-        (candidate) =>
-          readQueueEntryId(candidate) === entryId && String(candidate.id) === String(track.id),
-      )
-    : -1;
-  if (index < 0 && restoringPosition && String(entries[currentIndex]?.id) === String(track.id))
-    index = currentIndex;
-  if (index < 0)
-    index = entries.findIndex((candidate) => String(candidate.id) === String(track.id));
-  const resetShuffle = !!newQueue && !sameShuffleCollection(queue, newQueue);
-  if (index >= 0) {
-    const selected = entries[index];
-    if (selected === track) return { queue: entries, index, resetShuffle };
-    // The caller may have fresher stream/artwork metadata than the queued recording.
-    const updated = [...entries];
-    updated[index] = { ...selected, ...track, ...{ queueEntryId: readQueueEntryId(selected)! } };
-    return { queue: updated, index, resetShuffle };
-  }
-  return { queue: [...entries, createQueueEntry(track)], index: entries.length, resetShuffle };
+  const { changes, index, resetShuffle } = runQueuePolicy<{
+    changes: QueueEntryChanges;
+    index: number | null;
+    resetShuffle: boolean;
+  }>({
+    op: 'select',
+    queue: queue.map(queueEntryInput),
+    replacement: newQueue?.map(queueEntryInput),
+    track: queueEntryInput(track),
+    restore:
+      restoringPosition && Number.isSafeInteger(currentIndex) && currentIndex >= 0
+        ? currentIndex
+        : undefined,
+    nonce: newQueueEntryId(),
+  });
+  const entries = applyQueueEntryChanges(newQueue ?? queue, changes);
+  if (index === null)
+    return { queue: [...entries, createQueueEntry(track)], index: entries.length, resetShuffle };
+
+  const selected = entries[index];
+  if (selected === track) return { queue: entries, index, resetShuffle };
+  const updated = entries.slice();
+  updated[index] = { ...selected, ...track, queueEntryId: readQueueEntryId(selected)! };
+  return { queue: updated, index, resetShuffle };
 }

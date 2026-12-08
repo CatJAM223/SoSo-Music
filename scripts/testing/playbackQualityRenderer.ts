@@ -47,8 +47,10 @@ export async function runPlaybackQuality() {
         values.set(key, value);
       },
     },
-    (audio, gain) =>
-      variants.find((row) => row.audio === audio)?.eq.setNormalizationGain(audio, gain) ?? false,
+    (audio, gain, enabled, transition) =>
+      variants
+        .find((row) => row.audio === audio)
+        ?.eq.setNormalizationGain(audio, gain, enabled, transition) ?? false,
   );
   const flat = new AudioEqualizer(),
     colored = new AudioEqualizer();
@@ -63,64 +65,17 @@ export async function runPlaybackQuality() {
   ].map((row) => ({ ...row, audio: new Audio(row.url) }));
   const transition = new AudioCrossfade();
   try {
+    let analysisPauses = 0;
     for (const row of variants) {
       row.audio.loop = true;
+      row.eq.attach(row.audio);
       service.prepare(row.audio, { id: row.id });
       row.audio.volume = row.volume;
-      row.eq.attach(row.audio);
+      row.audio.addEventListener('pause', () => analysisPauses++);
       await row.audio.play();
     }
-    const deadline = performance.now() + 23000;
-    let rows: any[] = [];
-    while (true) {
-      rows = JSON.parse(values.get(LoudnessProfiles.STORAGE_KEY) ?? '[]');
-      if (variants.every((row) => rows.some((saved) => saved[0] === 'soundcloud:' + row.id))) break;
-      if (performance.now() > deadline)
-        throw Error('Profile capture timed out: ' + JSON.stringify(rows));
-      await sleep(200);
-    }
-    const profiles = Object.fromEntries(rows.map((row) => [row[0].split(':')[1], row[1].db]));
-    const checks: Record<string, boolean> = {};
-    checks.sliderIndependent = Math.abs(profiles.base - profiles['low-slider']) < 0.15;
-    checks.equalizerIndependent = Math.abs(profiles.base - profiles.equalized) < 0.25;
-    checks.amplitudeDifference =
-      Math.abs(profiles.base - profiles.loud - 20 * Math.log10(8)) < 0.15;
-    const controllers = Reflect.get(service, 'controllers') as Map<HTMLAudioElement, any>;
-    const active = controllers.get(variants[0].audio).capture;
-    const originalSamples = active.stats.samples;
-    variants[0].audio.pause();
-    await sleep(100);
-    checks.analysisSuspendsOnPause = active.context.state === 'suspended';
-    await variants[0].audio.play();
-    await sleep(1200);
-    checks.analysisResumes =
-      controllers.get(variants[0].audio).capture === active &&
-      active.stats.samples > originalSamples;
-    variants[0].audio.currentTime = 8;
-    await sleep(1200);
-    checks.analysisSurvivesSeek =
-      controllers.get(variants[0].audio).capture === active &&
-      active.stats.samples > originalSamples;
-    checks.firstPlayGainFixed = variants.every((row) => service.getGain(row.audio) === 1);
-    const captureContexts = variants.map(
-      (row) => controllers.get(row.audio).capture.context as AudioContext,
-    );
-    for (const row of variants) {
-      row.audio.pause();
-      service.prepare(row.audio, { id: row.id });
-    }
-    await sleep(100);
-    checks.previousAnalysisReleased = captureContexts.every(
-      (context) => context.state === 'closed',
-    );
-    flat.setBandGain(0, 0.5);
-    flat.setBandGain(0, 0);
     const a = variants[0].audio,
       b = variants[3].audio;
-    a.volume = 0.8;
-    b.volume = 0.8;
-    await a.play();
-    await b.play();
     const context = Reflect.get(flat, 'context') as AudioContext;
     const bindings = Reflect.get(flat, 'bindings') as WeakMap<
       HTMLAudioElement,
@@ -149,6 +104,68 @@ export async function runPlaybackQuality() {
       }
       return powers.map(Math.sqrt);
     };
+    await sleep(300);
+    const initial = await average(),
+      firstPlayInitialDifferenceDb = 20 * Math.log10(initial[0] / initial[1]);
+    const deadline = performance.now() + 23000;
+    let rows: any[] = [];
+    while (true) {
+      rows = JSON.parse(values.get(LoudnessProfiles.STORAGE_KEY) ?? '[]');
+      if (variants.every((row) => rows.some((saved) => saved[0] === 'soundcloud:' + row.id))) break;
+      if (performance.now() > deadline)
+        throw Error('Profile capture timed out: ' + JSON.stringify(rows));
+      await sleep(200);
+    }
+    const profiles = Object.fromEntries(rows.map((row) => [row[0].split(':')[1], row[1].db]));
+    const checks: Record<string, boolean> = {};
+    checks.sliderIndependent = Math.abs(profiles.base - profiles['low-slider']) < 0.15;
+    checks.equalizerIndependent = Math.abs(profiles.base - profiles.equalized) < 0.25;
+    checks.amplitudeDifference =
+      Math.abs(profiles.base - profiles.loud - 20 * Math.log10(8)) < 0.15;
+    const position = variants[0].audio.currentTime;
+    await sleep(2000);
+    const adjusted = await average(),
+      firstPlayDifferenceDb = 20 * Math.log10(adjusted[0] / adjusted[1]);
+    checks.firstPlayLevelsMatched =
+      Math.abs(firstPlayInitialDifferenceDb + 20 * Math.log10(8)) < 0.25 &&
+      Math.abs(firstPlayDifferenceDb) < 0.4;
+    checks.firstPlayAdjustedWithoutPause =
+      analysisPauses === 0 &&
+      variants[0].audio.currentTime > position + 0.8 &&
+      variants.every((row) => !row.audio.paused && service.getGain(row.audio) !== 1);
+    const controllers = Reflect.get(service, 'controllers') as Map<HTMLAudioElement, any>;
+    const active = controllers.get(variants[0].audio).capture;
+    const originalSamples = active.stats.samples;
+    variants[0].audio.pause();
+    await sleep(100);
+    checks.analysisSuspendsOnPause = active.context.state === 'suspended';
+    await variants[0].audio.play();
+    await sleep(1200);
+    checks.analysisResumes =
+      controllers.get(variants[0].audio).capture === active &&
+      active.stats.samples > originalSamples;
+    variants[0].audio.currentTime = 8;
+    await sleep(1200);
+    checks.analysisSurvivesSeek =
+      controllers.get(variants[0].audio).capture === active &&
+      active.stats.samples > originalSamples;
+    const captureContexts = variants.map(
+      (row) => controllers.get(row.audio).capture.context as AudioContext,
+    );
+    for (const row of variants) {
+      row.audio.pause();
+      service.prepare(row.audio, { id: row.id });
+    }
+    await sleep(100);
+    checks.previousAnalysisReleased = captureContexts.every(
+      (context) => context.state === 'closed',
+    );
+    flat.setBandGain(0, 0.5);
+    flat.setBandGain(0, 0);
+    a.volume = 0.8;
+    b.volume = 0.8;
+    await a.play();
+    await b.play();
     await sleep(1000);
     const high = await average(),
       highDifferenceDb = 20 * Math.log10(high[0] / high[1]);
@@ -238,6 +255,8 @@ export async function runPlaybackQuality() {
       profiles,
       crossfadePower,
       limitedPeak,
+      firstPlayInitialDifferenceDb,
+      firstPlayDifferenceDb,
       highDifferenceDb,
       lowDifferenceDb,
       high,

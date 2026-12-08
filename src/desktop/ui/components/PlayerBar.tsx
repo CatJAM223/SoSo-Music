@@ -163,7 +163,7 @@ const PlayerProgressBar: React.FC<{
   };
 
   return (
-    <div className="w-full flex items-center gap-3 text-xs text-slate-600 dark:text-zinc-400 font-sans tabular-nums">
+    <div className="w-full flex items-center gap-3 text-xs text-[var(--text-secondary)] font-sans tabular-nums">
       <span className="w-10 text-right select-none font-medium">
         {formatTime(currentDisplayTime)}
       </span>
@@ -192,7 +192,7 @@ const PlayerProgressBar: React.FC<{
         data-seeking={isSeeking || undefined}
         className={`soso-timeline relative flex-1 group flex items-center h-6 touch-none select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-soso-brand rounded-full ${isActive ? 'cursor-pointer' : 'cursor-default opacity-60'}`}
       >
-        <div className="soso-timeline-rail relative w-full h-1.5 bg-slate-200 dark:bg-zinc-700/80 rounded-full overflow-hidden shadow-inner pointer-events-none">
+        <div className="soso-timeline-rail relative w-full bg-slate-200 dark:bg-zinc-700/80 rounded-full overflow-hidden pointer-events-none">
           {bufferedPercentRanges(isActive ? bufferedRanges : [], effectiveDuration).map((range) => (
             <div
               key={range.start}

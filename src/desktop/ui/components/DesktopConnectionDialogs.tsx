@@ -99,7 +99,6 @@ function ConnectionDialog({ request, onRespond, onCloseSuccess }: Props) {
         if (event.key === 'Escape') event.stopPropagation();
       }}
     >
-      <span className="soso-connection-brand">SoSo Music</span>
       {request ? (
         <div className="soso-connection-icon">
           <Smartphone size={30} strokeWidth={1.6} />

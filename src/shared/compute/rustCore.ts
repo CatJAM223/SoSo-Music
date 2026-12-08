@@ -1,7 +1,48 @@
 import { logger } from '../utils/logger.ts';
 export const MAX_COMPUTE_INPUT = 8 * 1024 * 1024;
-export const COMPUTE_ABI = 11;
+export const COMPUTE_ABI = 15;
 interface ComputeExports {
+  lyrics: (size: number) => number;
+  loudness_profile: (size: number) => number;
+  loudness_multiplier: (db: number) => number;
+  library_policy: (size: number) => number;
+  wave_learning: (size: number) => number;
+  wave_memory: (size: number) => number;
+  wave_preferences: (size: number) => number;
+  wave_refresh: (size: number) => number;
+  wave_scheduler: (size: number) => number;
+  app_update_backoff: (failures: number, interval: number, retryAfter: number) => number;
+  audio_watchdog: (size: number) => number;
+  playback_fade_volume: (volume: number, progress: number, fadeIn: number) => number;
+  playback_near_end_fade: (
+    position: number,
+    duration: number,
+    seconds: number,
+    fading: number,
+    playing: number,
+    repeatOne: number,
+    stopAtEnd: number,
+  ) => number;
+  playback_listened: (
+    previous: number,
+    position: number,
+    elapsed: number,
+    rate: number,
+    playing: number,
+    seeking: number,
+  ) => number;
+  playback_position: (position: number, duration: number) => number;
+  queue_policy: (size: number) => number;
+  queue_prefetch: (
+    length: number,
+    current: number,
+    offset: number,
+    wrap: number,
+    shuffled: number,
+    shuffledIndex: number,
+    accepted: number,
+    count: number,
+  ) => number;
   song_metadata: (size: number) => number;
   wave_pool: (size: number) => number;
   wave_offers: (size: number) => number;
@@ -69,6 +110,20 @@ export function initializeRustCompute(bytes: BufferSource): Promise<boolean> {
         exports.abi_version?.() !== COMPUTE_ABI ||
         !(exports.memory instanceof WebAssembly.Memory) ||
         [
+          'library_policy',
+          'wave_learning',
+          'wave_memory',
+          'wave_preferences',
+          'wave_refresh',
+          'wave_scheduler',
+          'app_update_backoff',
+          'audio_watchdog',
+          'playback_fade_volume',
+          'playback_near_end_fade',
+          'playback_listened',
+          'playback_position',
+          'queue_policy',
+          'queue_prefetch',
           'app_release',
           'wave_session_affinity',
           'wave_search_limit',
@@ -100,6 +155,9 @@ export function initializeRustCompute(bytes: BufferSource): Promise<boolean> {
           'loudness_push',
           'loudness_read',
           'loudness_gap',
+          'loudness_profile',
+          'loudness_multiplier',
+          'lyrics',
           'reserve',
           'output_ptr',
           'calculate',
@@ -142,6 +200,16 @@ export function rustComputeBytes(): Uint8Array<ArrayBuffer> {
 }
 export function runRustCompute(
   operation:
+    | 'library_policy'
+    | 'wave_learning'
+    | 'wave_memory'
+    | 'wave_preferences'
+    | 'wave_refresh'
+    | 'wave_scheduler'
+    | 'audio_watchdog'
+    | 'loudness_profile'
+    | 'lyrics'
+    | 'queue_policy'
     | 'app_release'
     | 'daily_blocked'
     | 'daily_select'

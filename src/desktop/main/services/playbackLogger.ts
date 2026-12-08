@@ -13,6 +13,7 @@ export interface LogEntry {
 }
 
 export class PlaybackLogger {
+  private static profile: string | undefined;
   private static logFilePath: string | null = null;
   private static workspaceLogPath: string | null = null;
   private static recentLogs: string[] = [];
@@ -23,6 +24,10 @@ export class PlaybackLogger {
   private static shutdownRegistered = false;
   private static MAX_FILE_SIZE_BYTES = 1 * 1024 * 1024; // 1MB per file (max 2MB total with .old.log)
 
+  public static useProfile(directory: string): void {
+    this.profile = directory;
+  }
+
   private static initPaths(): void {
     if (this.logFilePath) return;
 
@@ -30,7 +35,9 @@ export class PlaybackLogger {
       // 1. User Data Directory (standard production log location)
       let userData = '';
       const electronApp = getElectronApp();
-      if (electronApp && typeof electronApp.getPath === 'function') {
+      if (this.profile) {
+        userData = this.profile;
+      } else if (electronApp && typeof electronApp.getPath === 'function') {
         userData = electronApp.getPath('userData');
       } else {
         userData = process.env.APPDATA
@@ -44,7 +51,7 @@ export class PlaybackLogger {
       this.logFilePath = path.join(logsDir, 'playback.log');
 
       // Packaged apps write only to their private user-data folder.
-      if (!electronApp?.isPackaged) {
+      if (!this.profile && !electronApp?.isPackaged) {
         const cwdLogsDir = path.join(process.cwd(), 'logs');
         if (!fs.existsSync(cwdLogsDir)) fs.mkdirSync(cwdLogsDir, { recursive: true });
         this.workspaceLogPath = path.join(cwdLogsDir, 'playback.log');

@@ -5,6 +5,10 @@ import vm from 'node:vm';
 import { stripTypeScriptTypes } from 'node:module';
 import * as context from '../src/desktop/main/services/streamResolveContext.ts';
 import { timeYouTubeResolve } from '../src/desktop/main/services/youtubeResolveTiming.ts';
+import {
+  YOUTUBE_TV_USER_AGENT,
+  youtubeAccountMediaUserAgent,
+} from '../src/desktop/main/services/youtubeWatchPage.ts';
 const deferred = () => {
   let resolve;
   const promise = new Promise((r) => (resolve = r));
@@ -180,13 +184,14 @@ test('SoundCloud refresh-key wait is detached and cancellation prevents recursiv
   assert.equal(calls, 1);
 });
 function account(transport) {
-  const Service = load('youtubeAccount.ts', 'YouTubeAccountService', {
+  const Service = load('youtubeAccountResolver.ts', 'YouTubeAccountResolver', {
     YOUTUBE_ACCOUNT_USER_AGENT: 'test-agent',
+    YOUTUBE_TV_USER_AGENT,
+    youtubeAccountMediaUserAgent,
     getYouTubeAudioAccessError: () => null,
     YOUTUBE_AUDIO_LOGIN_REQUIRED: 'LOGIN',
     isYouTubeStreamUrl: (url) => url.startsWith('https://rr1.googlevideo.com/'),
     desktopProviderFetch: (url, init, fetcher) => fetcher(url, init),
-    electronFetch: transport,
     discardYouTubeResponse: async (response) => {
       await response.body?.cancel();
     },
@@ -195,7 +200,7 @@ function account(transport) {
   Object.assign(service, {
     cookieHeader: 'synthetic',
     epoch: 1,
-    accountSession: {},
+    fetchForAccount: transport,
     preferredWatchUntil: 0,
     lastFailedMedia: null,
     sessionError: '',
@@ -408,10 +413,13 @@ test('actual bridge/main handler/pool/aggregator/SoundCloud transport chain abor
   const handlers = new Map(),
     registry = new StreamRequestRegistry(),
     pool = new SharedStreamResolver();
-  const main = fs.readFileSync(new URL('../src/desktop/main/index.ts', import.meta.url), 'utf8');
+  const main = fs.readFileSync(
+    new URL('../src/desktop/main/ipc/catalogHandlers.ts', import.meta.url),
+    'utf8',
+  );
   const fragment = main.slice(
     main.indexOf("  ipcMain.handle('music:cancelStreamResolve'"),
-    main.indexOf("  ipcMain.handle('playlist:readExternal'"),
+    main.lastIndexOf('\n}'),
   );
   assert.match(fragment, /sharedStreamResolver\.resolve/);
   vm.runInNewContext(stripTypeScriptTypes(fragment, { mode: 'strip' }), {

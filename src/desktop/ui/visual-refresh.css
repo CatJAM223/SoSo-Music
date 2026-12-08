@@ -169,10 +169,6 @@ html.dark[data-theme='default'] {
   .soso-player-bar [data-tour='lyrics-guitar'] {
     filter: none;
   }
-  .soso-player-bar .soso-timeline-rail {
-    height: 4px;
-    box-shadow: none;
-  }
 }
 @media (min-width: 768px) and (max-width: 1150px) {
   .soso-player-bar {

@@ -182,7 +182,10 @@ test('Five daily songs exclude known recordings and unavailable songs, with arti
   );
 });
 test('Daily IPC uses taste and dislikes, excludes recent/previous songs, and leaves wave session untouched', async () => {
-  const source = readFileSync(new URL('../src/desktop/main/index.ts', import.meta.url), 'utf8');
+  const source = readFileSync(
+    new URL('../src/desktop/main/ipc/catalogHandlers.ts', import.meta.url),
+    'utf8',
+  );
   const tree = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true);
   let handlerSource;
   const visit = (node) => {

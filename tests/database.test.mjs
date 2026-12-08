@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { loadNativeLibrary } from '../src/desktop/main/db/nativeLibrary.ts';
+
+const nativeRuntime = process.env.SOSO_TEST_NATIVE_RUNTIME;
+const driver = nativeRuntime ? loadNativeLibrary(path.resolve(nativeRuntime)) : undefined;
 
 function createTestDb() {
-  return new DatabaseManager(':memory:');
+  return new DatabaseManager(':memory:', driver);
 }
 
 test('Wave taste favors completed plays and ignores repeatedly skipped tracks', async () => {
@@ -327,6 +332,21 @@ test('SQLite DB Import: Empty backup object returns error', async () => {
   const res = db.importData(JSON.stringify({ version: 1, data: {} }));
   assert.equal(res.success, false);
   assert.equal(res.error, 'EMPTY_BACKUP');
+});
+
+test('SQLite DB restores a large backup and rolls back an invalid record in a later batch', async () => {
+  const db = createTestDb();
+  await db.init();
+  const cover = 'data:image/png;base64,' + 'A'.repeat(700_000);
+  const playlists = Array.from({ length: 13 }, (_, index) => ({
+    id: 'large-' + index,
+    name: 'Плейлист ' + index,
+    cover_url: cover,
+  }));
+  assert.equal(db.importData({ data: { playlists: [...playlists, null] } }).success, false);
+  assert.equal(db.getPlaylists().length, 0);
+  assert.equal(db.importData({ data: { playlists } }).stats.playlists, playlists.length);
+  assert.equal(db.getPlaylists('large-12')[0].cover_url, cover);
 });
 
 test('SQLite DB Import: Duplicate and Merge Idempotency', async () => {
