@@ -1,32 +1,15 @@
 import { useLocale } from '../../../shared/i18n/useLocale';
 import { t } from '../../../shared/i18n/locale';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
-import {
-  Check,
-  Coffee,
-  Compass,
-  Flame,
-  Loader2,
-  Pause,
-  Play,
-  RotateCcw,
-  Settings,
-  Shuffle,
-  Waves,
-  X,
-} from 'lucide-react';
+import { ArrowLeftRight, RotateCcw } from 'lucide-react';
 import type { MusicSource, WaveMood } from '../../../shared/types';
-import { readWaveNovelty, type WaveNovelty } from '../../../shared/types/wavePolicy.ts';
-import soundcloudSymbol from '../assets/soundcloud-symbol.webp';
 import './WaveControl.css';
 
 type Props = {
   mood: WaveMood;
   source: MusicSource;
   onSelectSource: (source: MusicSource) => void;
-  novelty?: WaveNovelty;
-  onSelectNovelty?: (value: WaveNovelty) => void;
   isActive: boolean;
   isPlaying: boolean;
   isLoading: boolean;
@@ -36,396 +19,346 @@ type Props = {
   onReset: () => void;
 };
 
-const slices = [
+// Shelf order also determines which illustration is used from the cover sheet.
+const records = [
   {
     id: 'default',
     label: 'Поток',
-    icon: Waves,
-    description: 'Любимые треки и новые находки в балансе.',
-    action: 'Слушать поток',
+    description: 'Поровну твоих треков и новых артистов в твоих жанрах.',
+    color: '#ffc260',
+    ink: '#192b2d',
   },
   {
     id: 'energy',
     label: 'Бодрое',
-    icon: Flame,
-    description: 'Больше энергии и драйва в рамках твоего вкуса.',
-    action: 'Добавить энергии',
-  },
-  {
-    id: 'discover',
-    label: 'Открытия',
-    icon: Compass,
-    description: 'Новые исполнители и музыка, которую стоит услышать.',
-    action: 'Открывать новое',
-  },
-  {
-    id: 'reset',
-    label: 'Сброс',
-    icon: RotateCcw,
-    description: 'Заново собрать подборку. Избранное сохранится.',
-    action: 'Собрать заново',
-  },
-  {
-    id: 'mix',
-    label: 'Микс',
-    icon: Shuffle,
-    description: 'Больше разнообразия: знакомая музыка и открытия.',
-    action: 'Перемешать волну',
+    description: 'Самые энергичные жанры из твоей музыки.',
+    color: '#f47d59',
+    ink: '#491a1b',
   },
   {
     id: 'chill',
     label: 'Спокойное',
-    icon: Coffee,
-    description: 'Мягкое звучание и спокойный ритм под твой вкус.',
-    action: 'Замедлить ритм',
+    description: 'Твои треки и находки в самых спокойных жанрах.',
+    color: '#83d4c6',
+    ink: '#113d44',
+  },
+  {
+    id: 'discover',
+    label: 'Открытия',
+    description: '20% знакомого и 80% музыки в близких жанрах.',
+    color: '#c0a5ec',
+    ink: '#362054',
+  },
+  {
+    id: 'mix',
+    label: 'Микс',
+    description: 'Половина «Потока», половина «Открытий».',
+    color: '#f1a4b7',
+    ink: '#682c41',
   },
 ] as const;
+const sources = [
+  { id: 'all', label: 'Все источники' },
+  { id: 'soundcloud', label: 'SoundCloud' },
+  { id: 'youtube', label: 'YouTube Music' },
+] as const;
+type Album = (typeof records)[number];
 
-// Equal vertex counts let CSS interpolate a wedge into a square.
-function sliceStyle(index: number): CSSProperties {
-  const angle = -90 + index * 60;
-  const radians = (angle * Math.PI) / 180;
-  const x = Math.cos(radians),
-    y = Math.sin(radians);
-  const points: number[][] = [[50, 50]];
-  const closedPoints: number[][] = [[50, 50]];
-  for (let step = 0; step <= 12; step++) {
-    const arc = ((angle - 29 + (step * 58) / 12) * Math.PI) / 180;
-    points.push([50 + Math.cos(arc) * 49.5, 50 + Math.sin(arc) * 49.5]);
-    const closedArc = ((angle - 30 + (step * 60) / 12) * Math.PI) / 180;
-    closedPoints.push([50 + Math.cos(closedArc) * 50, 50 + Math.sin(closedArc) * 50]);
-  }
-  const cx = 50 + x * 23,
-    cy = 50 + y * 23,
-    half = 37;
-  const square = [[cx - half, cy - half]];
-  for (let edge = 0; edge < 4; edge++) {
-    for (let step = 1; step <= 3; step++) {
-      const t = step / 3;
-      square.push(
-        edge === 0
-          ? [cx - half + t * half * 2, cy - half]
-          : edge === 1
-            ? [cx + half, cy - half + t * half * 2]
-            : edge === 2
-              ? [cx + half - t * half * 2, cy + half]
-              : [cx - half, cy + half - t * half * 2],
-      );
-    }
-  }
-  square.push(square[0]);
-  const polygon = (vertices: number[][]) =>
-    'polygon(' +
-    vertices.map(([px, py]) => px.toFixed(3) + '% ' + py.toFixed(3) + '%').join(', ') +
-    ')';
+function recordStyle(record: Album): CSSProperties {
+  const row = records.indexOf(record);
   return {
-    '--slice-clip': polygon(points),
-    '--slice-closed': polygon(closedPoints),
-    '--slice-square': polygon(square),
-    '--slice-label-x': 50 + x * 34 + '%',
-    '--slice-label-y': 50 + y * 34 + '%',
-    '--slice-card-x': cx + '%',
-    '--slice-card-y': cy + '%',
-    '--slice-shift-x': x * 12 + '%',
-    '--slice-shift-y': y * 12 + '%',
+    '--row': row,
+    '--paper': record.color,
+    '--ink': record.ink,
+    '--art-position': row * 25 + '%',
   } as CSSProperties;
 }
-const sliceStyles = slices.map((_, index) => sliceStyle(index));
 
 export function WaveControl({
   mood,
   source,
   onSelectSource,
-  novelty,
-  onSelectNovelty,
   isActive,
   isPlaying,
   isLoading,
+  isStarting,
   onToggle,
   onSelectMood,
   onReset,
 }: Props) {
   useLocale();
-  const [isOpen, setIsOpen] = useState(false);
-  const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
-  const [focusedSlice, setFocusedSlice] = useState<string | null>(null);
-  const rootRef = useRef<HTMLElement>(null);
-  const settingsRef = useRef<HTMLButtonElement>(null);
-  const sliceRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const focusOnOpen = useRef(false);
   const id = useId();
-  const preview = hoveredSlice ?? focusedSlice;
+  const root = useRef<HTMLElement>(null);
+  const door = useRef<HTMLButtonElement>(null);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const focusOnOpen = useRef(false);
+  const [isOpen, setOpen] = useState(false);
+  const [swapped, setSwapped] = useState(false);
+  const [exchange, setExchange] = useState<{ record: Album; incoming: boolean } | null>(null);
+  const current = records.find((record) => record.id === mood) ?? records[0];
+  // The audio engine accepts the latest choice immediately. If its predecessor
+  // has already left the shelf, rewind that same case before fetching another.
+  useLayoutEffect(() => {
+    if (!exchange?.incoming || !root.current) return;
+    const direction = current === exchange.record ? 1 : -1;
+    for (const animation of root.current.getAnimations({ subtree: true })) {
+      if (
+        animation instanceof CSSAnimation &&
+        (animation.animationName === 'wave-move-cover' ||
+          animation.animationName === 'wave-move-record')
+      ) {
+        animation.updatePlaybackRate(direction);
+      }
+    }
+  }, [current, exchange]);
+  const currentLabel = mood === 'favorites' ? t('Избранное') : t(current.label);
+  const playing = isActive && isPlaying;
   const toggleLabel = isLoading
     ? t('Отменить загрузку волны')
-    : isPlaying
+    : playing
       ? t('Приостановить волну')
       : t('Включить волну');
-  const closeSettings = () => {
-    setIsOpen(false);
-    setHoveredSlice(null);
-    setFocusedSlice(null);
-    settingsRef.current?.focus();
+  const doorLabel = isOpen ? t('Закрыть шкафчик') : t('Открыть шкафчик с режимами волны');
+  const swapLabel = t('Поменять местами проигрыватель и шкафчик');
+  const resetLabel = t('Сбросить волну: новая подборка');
+  const close = () => {
+    setOpen(false);
+    setExchange(null);
+    door.current?.focus({ preventScroll: true });
   };
 
   useLayoutEffect(() => {
     if (isOpen && focusOnOpen.current) {
       focusOnOpen.current = false;
-      sliceRefs.current[slices.findIndex((slice) => slice.id === mood)]?.focus();
+      buttons.current[records.indexOf(current)]?.focus({ preventScroll: true });
     }
-  }, [isOpen, mood]);
+  }, [isOpen, current]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const handleOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
-        setIsOpen(false);
-        setHoveredSlice(null);
-        setFocusedSlice(null);
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) {
+        setOpen(false);
+        setExchange(null);
       }
     };
-    const handleEscape = (event: globalThis.KeyboardEvent) => {
+    const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      setIsOpen(false);
-      setHoveredSlice(null);
-      setFocusedSlice(null);
-      settingsRef.current?.focus();
+      close();
     };
-    document.addEventListener('pointerdown', handleOutside);
-    document.addEventListener('keydown', handleEscape);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
     return () => {
-      document.removeEventListener('pointerdown', handleOutside);
-      document.removeEventListener('keydown', handleEscape);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
     };
   }, [isOpen]);
 
-  const handleSliceKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let direction = 1,
-      next = index;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % slices.length;
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      direction = -1;
-      next = (index + slices.length - 1) % slices.length;
-    } else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = slices.length - 1;
-    else return;
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, i: number) {
+    const count = records.length;
+    const next = {
+      ArrowDown: (i + 1) % count,
+      ArrowRight: (i + 1) % count,
+      ArrowUp: (i + count - 1) % count,
+      ArrowLeft: (i + count - 1) % count,
+      Home: 0,
+      End: count - 1,
+    }[event.key];
+    if (next === undefined) return;
     event.preventDefault();
-    if (sliceRefs.current[next]?.disabled)
-      next = (next + direction + slices.length) % slices.length;
-    sliceRefs.current[next]?.focus();
-  };
+    event.stopPropagation();
+    buttons.current[next]?.focus();
+  }
+
+  function choose(record: Album) {
+    if (record.id === mood) {
+      if (!playing && !isLoading) onToggle();
+      return;
+    }
+    if (
+      !exchange &&
+      current !== record &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      setExchange({ record: current, incoming: false });
+    }
+    onSelectMood(record.id);
+    if (isActive && !isPlaying && !isLoading) onToggle();
+  }
 
   return (
     <section
-      ref={rootRef}
+      ref={root}
       className="wave-control"
-      data-settings-open={isOpen}
-      data-playing={isActive && isPlaying}
-      data-loading={isLoading}
-      data-mood={mood}
       aria-labelledby={id + '-title'}
+      data-settings-open={isOpen}
+      data-swapped={swapped}
+      data-playing={playing}
+      data-changing={!!exchange}
+      data-mood={mood}
+      style={recordStyle(current)}
     >
-      <header className="wave-control-heading">
-        <h1 id={id + '-title'}>{t('Моя волна')}</h1>
-      </header>
-      <div className="wave-control-stage">
-        <button
-          type="button"
-          className="wave-launch"
-          onClick={onToggle}
-          aria-label={toggleLabel}
-          aria-busy={isLoading}
-          aria-hidden={isOpen}
-          tabIndex={isOpen ? -1 : 0}
-        >
-          {isLoading ? (
-            <Loader2 className="wave-launch-icon animate-spin" aria-hidden="true" />
-          ) : isPlaying ? (
-            <Pause className="wave-launch-icon" fill="currentColor" aria-hidden="true" />
-          ) : (
-            <Play
-              className="wave-launch-icon wave-launch-play"
-              fill="currentColor"
-              aria-hidden="true"
-            />
-          )}
-          {isLoading && (
-            <span className="wave-launch-caption" role="status">
-              {t('Подбираю трек…')}
-            </span>
-          )}
-        </button>
-        <div
-          id={id + '-modes'}
-          className="wave-pizza"
-          role="group"
-          aria-label={t('Режимы моей волны')}
-          aria-hidden={!isOpen}
-        >
-          {slices.map((slice, index) => {
-            const Icon = slice.icon;
-            const selected = slice.id === mood;
-            return (
+      <h1 className="wave-control-heading" id={id + '-title'}>
+        {t('Моя волна')}
+      </h1>
+      <div className="wave-scene">
+        <div className="wave-control-stage">
+          <div className="wave-turntable">
+            <button
+              className="wave-deck"
+              type="button"
+              onClick={onToggle}
+              aria-label={toggleLabel}
+              aria-description={currentLabel}
+              aria-busy={isLoading}
+            >
+              {!exchange && <span className="wave-record" aria-hidden="true" />}
+              <span className="wave-spindle" aria-hidden="true" />
+              <span className="wave-arm" aria-hidden="true" />
+            </button>
+            <div className="wave-deck-controls">
               <button
-                key={slice.id}
-                ref={(element) => {
-                  sliceRefs.current[index] = element;
-                }}
                 type="button"
-                className="wave-slice"
-                style={sliceStyles[index]}
-                data-wave-slice={slice.id}
-                data-selected={selected}
-                data-preview={preview === slice.id}
-                aria-label={
-                  slice.id === 'reset' ? t('Сбросить волну: новая подборка') : t(slice.label)
-                }
-                aria-pressed={slice.id === 'reset' ? undefined : selected}
-                aria-describedby={id + '-' + slice.id + '-description'}
-                tabIndex={isOpen ? 0 : -1}
-                disabled={slice.id === 'reset' && isLoading}
-                onMouseEnter={() => setHoveredSlice(slice.id)}
-                onMouseLeave={() => setHoveredSlice(null)}
-                onFocus={() => setFocusedSlice(slice.id)}
-                onBlur={() => setFocusedSlice(null)}
-                onKeyDown={(event) => handleSliceKey(event, index)}
-                onClick={() => {
-                  closeSettings();
-                  if (slice.id === 'reset') onReset();
-                  else onSelectMood(slice.id);
-                }}
+                className="wave-reset"
+                title={resetLabel}
+                aria-label={resetLabel}
+                disabled={isLoading || !!exchange}
+                onClick={onReset}
               >
-                {/* Preserve the original hit area while the visible piece moves outwards. */}
-                <span className="wave-slice-hit" aria-hidden="true" />
-                <span className="wave-slice-shape">
-                  <span className="wave-slice-copy">
-                    <Icon className="wave-slice-icon" aria-hidden="true" />
-                    <span className="wave-slice-label">{t(slice.label)}</span>
-                    {selected && <Check className="wave-slice-check" aria-hidden="true" />}
-                    <span
-                      id={id + '-' + slice.id + '-description'}
-                      className="wave-slice-description"
-                    >
-                      {t(slice.description)}
-                    </span>
-                    <span className="wave-slice-action" aria-hidden="true">
-                      {t(slice.action)} <span>↗</span>
-                    </span>
-                  </span>
-                </span>
+                <RotateCcw aria-hidden="true" />
               </button>
-            );
-          })}
-          <button
-            type="button"
-            className="wave-pizza-close"
-            onClick={closeSettings}
-            tabIndex={isOpen ? 0 : -1}
-            aria-label={t('Закрыть режимы волны')}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
-        <aside
-          id={id + '-sources'}
-          className="wave-sources"
-          aria-labelledby={id + '-sources-title'}
-          aria-hidden={!isOpen}
-        >
-          <h2 id={id + '-sources-title'}>{t('Источники музыки')}</h2>
-          <div className="wave-source-options" role="group" aria-label={t('Источник моей волны')}>
-            {(
-              [
-                { value: 'all', label: t('Микс') },
-                {
-                  value: 'youtube',
-                  label: 'YouTube Music',
-                },
-                {
-                  value: 'soundcloud',
-                  label: 'SoundCloud',
-                },
-              ] as const
-            ).map((option) => {
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  className="wave-source-option"
-                  data-wave-source={option.value}
-                  aria-pressed={source === option.value}
-                  tabIndex={isOpen ? 0 : -1}
-                  onClick={() => onSelectSource(option.value)}
-                >
-                  <span className="wave-source-icon" aria-hidden="true">
-                    {option.value === 'all' ? (
-                      <Shuffle size={21} />
-                    ) : option.value === 'youtube' ? (
-                      <svg viewBox="0 0 24 24" width="23" height="23" data-brand="youtube">
-                        <circle cx="12" cy="12" r="12" fill="#ff0033" />
-                        <circle cx="12" cy="12" r="8" fill="none" stroke="white" strokeWidth="1" />
-                        <path d="M 10 7.5 L 17 12 L 10 16.5 Z" fill="white" />
-                      </svg>
-                    ) : (
-                      <img
-                        src={soundcloudSymbol}
-                        width="23"
-                        height="23"
-                        alt=""
-                        data-brand="soundcloud"
-                      />
-                    )}
-                  </span>
-                  <span className="wave-source-label">{t(option.label)}</span>
-                  {source === option.value && (
-                    <Check size={15} className="wave-source-check" aria-hidden="true" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          {novelty && onSelectNovelty && (
-            <div className="wave-novelty">
-              <label htmlFor={id + '-novelty'}>{t('Доля новой музыки')}</label>
-              <select
-                id={id + '-novelty'}
-                value={novelty}
-                tabIndex={isOpen ? 0 : -1}
-                onChange={(event) => {
-                  const value = readWaveNovelty(event.currentTarget.value);
-                  if (value) onSelectNovelty(value);
-                }}
+              <button
+                type="button"
+                className="wave-swap"
+                title={swapLabel}
+                aria-label={swapLabel}
+                aria-pressed={swapped}
+                disabled={!!exchange}
+                onClick={() => setSwapped(!swapped)}
               >
-                <option value="familiar">{t('Больше знакомого')}</option>
-                <option value="balanced">{t('Баланс')}</option>
-                <option value="fresh">{t('Больше нового')}</option>
-              </select>
+                <ArrowLeftRight aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <span role="status" className="sr-only">
+            {isStarting || isLoading
+              ? t('Подбираю трек…')
+              : exchange
+                ? t('Меняем пластинку…')
+                : currentLabel}
+          </span>
+          <div className="wave-cabinet">
+            <div className="wave-door-track">
+              <div className="wave-door">
+                <button
+                  ref={door}
+                  type="button"
+                  className="wave-settings"
+                  aria-label={doorLabel}
+                  aria-expanded={isOpen}
+                  aria-controls={id + '-modes ' + id + '-sources'}
+                  onClick={(event) => {
+                    if (isOpen) close();
+                    else {
+                      focusOnOpen.current = event.detail === 0;
+                      setOpen(true);
+                    }
+                  }}
+                >
+                  <span>{t('режимы волны')}</span>
+                </button>
+              </div>
+            </div>
+            <div
+              id={id + '-modes'}
+              className="wave-modes"
+              role="group"
+              aria-label={t('Режимы моей волны')}
+              inert={!isOpen}
+            >
+              {records.map((record, i) => (
+                <Fragment key={record.id}>
+                  <button
+                    ref={(el) => {
+                      buttons.current[i] = el;
+                    }}
+                    type="button"
+                    className="wave-sleeve"
+                    data-wave-mode={record.id}
+                    data-moving={
+                      exchange?.record === record ? (exchange.incoming ? 'in' : 'out') : undefined
+                    }
+                    aria-pressed={record.id === mood}
+                    aria-label={t(record.label)}
+                    aria-describedby={id + '-' + record.id}
+                    style={recordStyle(record)}
+                    onKeyDown={(event) => navigate(event, i)}
+                    onClick={() => choose(record)}
+                  >
+                    <span>{t(record.label)}</span>
+                  </button>
+                  <div
+                    className="wave-mode-tip"
+                    role="tooltip"
+                    id={id + '-' + record.id}
+                    style={recordStyle(record)}
+                  >
+                    {t(record.description)}
+                  </div>
+                </Fragment>
+              ))}
+            </div>
+            <div
+              className="wave-sources"
+              id={id + '-sources'}
+              role="group"
+              aria-label={t('Источник моей волны')}
+              inert={!isOpen}
+            >
+              {sources.map((option) => (
+                <button
+                  type="button"
+                  key={option.id}
+                  data-wave-source={option.id}
+                  aria-label={t(option.label)}
+                  aria-pressed={source === option.id}
+                  onClick={() => onSelectSource(option.id)}
+                >
+                  {option.id === 'all' ? t('Все') : option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {exchange && (
+            <div
+              key={exchange.incoming ? 'incoming-' + exchange.record.id : 'outgoing'}
+              aria-hidden="true"
+              className="wave-transfer"
+              data-incoming={exchange.incoming}
+              style={recordStyle(exchange.record)}
+            >
+              <div className="wave-jacket">
+                <div className="wave-jacket-face">{t(exchange.record.label)}</div>
+                <div className="wave-jacket-spine">{t(exchange.record.label)}</div>
+                <div className="wave-jacket-side" />
+                <div className="wave-jacket-side wave-jacket-side-right" />
+              </div>
+              <div
+                className="wave-record"
+                onAnimationEnd={(event) => {
+                  if (event.animationName !== 'wave-move-record') return;
+                  setExchange(
+                    exchange.incoming && current === exchange.record
+                      ? null
+                      : { record: current, incoming: true },
+                  );
+                }}
+              />
             </div>
           )}
-        </aside>
+        </div>
       </div>
-      <footer className="wave-control-footer">
-        <button
-          ref={settingsRef}
-          type="button"
-          className="wave-settings"
-          aria-label={isOpen ? t('Закрыть настройки волны') : t('Настроить волну')}
-          aria-expanded={isOpen}
-          aria-controls={id + '-modes ' + id + '-sources'}
-          onClick={(event) => {
-            if (isOpen) closeSettings();
-            else {
-              focusOnOpen.current = event.detail === 0;
-              setHoveredSlice(null);
-              setFocusedSlice(null);
-              setIsOpen(true);
-            }
-          }}
-        >
-          <Settings size={19} aria-hidden="true" />
-          <span>{isOpen ? t('Закрыть настройки волны') : t('Настроить волну')}</span>
-        </button>
-      </footer>
     </section>
   );
 }

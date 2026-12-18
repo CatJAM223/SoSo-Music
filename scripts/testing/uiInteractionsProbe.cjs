@@ -1,55 +1,37 @@
-const { app, BrowserWindow, session } = require('electron');
+const { fixture, ChromiumPage, network } = require('./browserFixture.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
 // Use a reduced-motion baseline to catch accidental resets of explicit media emulation.
-app.commandLine.appendSwitch('force-prefers-reduced-motion', 'reduce');
 const output = path.resolve(process.argv[2]);
-app.setPath('userData', path.join(output, 'profile'));
-app.setPath('sessionData', path.join(output, 'profile'));
 let activeStage = 'startup';
 const deadline = setTimeout(() => {
   console.error('UI interactions timed out during ' + activeStage);
-  app.exit(1);
+  fixture.exit(1);
 }, 55000);
-app.on('window-all-closed', () => {});
-app.whenReady().then(async () => {
+fixture.start().then(async () => {
   const external = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, reply) => {
+  network.onBeforeRequest((details, reply) => {
     const allowed = /^(file|data|blob|devtools):/.test(details.url);
     if (!allowed) external.push(details.url);
     reply({ cancel: !allowed });
   });
-  const win = new BrowserWindow({
-    show: false,
+  const win = new ChromiumPage({
     width: 1100,
     height: 800,
-    useContentSize: true,
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      offscreen: true,
-      backgroundThrottling: false,
-    },
   });
-  // An idle offscreen compositor may not schedule a second RAF. Keep real
-  // frames flowing only while the renderer test asks for them, and bound hangs.
   for (const [method, budgetMs] of [
-    ['executeJavaScript', 10000],
+    ['evaluate', 10000],
     ['capturePage', 5000],
   ]) {
-    const invoke = win.webContents[method].bind(win.webContents);
-    win.webContents[method] = async (...args) => {
+    const invoke = win[method].bind(win);
+    win[method] = async (...args) => {
       activeStage =
         method +
         ' ' +
         (typeof args[0] === 'string' ? args[0].replace(/\s+/g, ' ').slice(0, 100) : 'snapshot');
-      let timer, frames;
+      let timer;
       try {
-        if (method === 'executeJavaScript' && args[0].includes('requestAnimationFrame'))
-          frames = setInterval(() => win.webContents.invalidate(), 16);
-        win.webContents.invalidate();
         return await Promise.race([
           invoke(...args),
           new Promise((_, reject) => {
@@ -62,19 +44,18 @@ app.whenReady().then(async () => {
         ]);
       } finally {
         clearTimeout(timer);
-        clearInterval(frames);
       }
     };
   }
   const errors = [];
-  win.webContents.on('console-message', (_, level, message) => {
+  win.on('console-message', (_, level, message) => {
     if (level === 3) errors.push(message);
   });
   const checkSearch = async () => {
-    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+    await win.devtools.sendCommand('Emulation.setFocusEmulationEnabled', {
       enabled: true,
     });
-    await win.webContents.executeJavaScript(`(async()=>{
+    await win.evaluate(`(async()=>{
       function check(condition,message) {if(!condition)throw Error(message);}
       async function wait(predicate) {
         for(let i=0;i<100;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,15));}
@@ -158,19 +139,17 @@ app.whenReady().then(async () => {
   };
   try {
     await win.loadFile(path.join(output, 'index.html'));
-    assert.equal(await win.webContents.executeJavaScript('window.fixtureComputeReady'), true);
+    assert.equal(await win.evaluate('window.fixtureComputeReady'), true);
     if (process.argv.includes('--search-only')) {
-      win.webContents.debugger.attach('1.3');
       await checkSearch();
-      win.webContents.debugger.detach();
       assert.deepEqual(errors, []);
       assert.deepEqual(external, []);
-      win.destroy();
+      await win.close();
       clearTimeout(deadline);
-      app.exit(0);
+      fixture.exit(0);
       return;
     }
-    const roomLayout = await win.webContents.executeJavaScript(`(async()=>{
+    const roomLayout = await win.evaluate(`(async()=>{
       for(let i=0;i<100&&!window.setRoomSession;i++) await new Promise(r=>setTimeout(r,10));
       window.setRoomSession({status:'connected',role:'host',selfId:'layout-test',playback:{track:null,playing:false,position:0,queue:[window.tracks[0]]}});
       for(let i=0;i<100&&!document.querySelector('[data-room-state="queued"]');i++) await new Promise(r=>setTimeout(r,10));
@@ -192,18 +171,15 @@ app.whenReady().then(async () => {
     assert.equal(roomLayout.aligned, true, JSON.stringify(roomLayout));
     console.log('ROOM_TRACK_DURATION_ALIGNMENT_OK');
 
-    win.webContents.debugger.attach('1.3');
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    await win.devtools.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
     });
     assert.equal(
-      await win.webContents.executeJavaScript(
-        'matchMedia("(prefers-reduced-motion: reduce)").matches',
-      ),
+      await win.evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches'),
       false,
       'Animation checks require the explicitly selected no-preference mode',
     );
-    await win.webContents.executeJavaScript(`(async () => {
+    await win.evaluate(`(async () => {
       const ensure = (condition, message) => { if (!condition) throw Error(message); };
       const wait = async (test) => {
         for (let i = 0; i < 100; i++) {
@@ -221,8 +197,32 @@ app.whenReady().then(async () => {
       const fill = getComputedStyle(pencil, '::before');
       ensure(fill.transformOrigin === '0px 0px' && fill.transitionProperty === 'transform' &&
         new DOMMatrixReadOnly(fill.transform).a === 0, 'Corner fill does not start from the top left');
-      pencil.click();
-      const editor = await wait(() => document.querySelector('.edit-playlist-dialog:modal'));
+    })()`);
+    const page = await win.page;
+    const editButton = page.locator('.playlist-cover-edit');
+    await editButton.hover();
+    const checkFill = () =>
+      editButton.evaluate(async (button) => {
+        await Promise.all(
+          button.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})),
+        );
+        const corner = button.getBoundingClientRect();
+        const art = button.parentElement.getBoundingClientRect();
+        return (
+          Math.abs(corner.top - art.top) < 0.1 &&
+          Math.abs(corner.left - art.left) < 0.1 &&
+          new DOMMatrixReadOnly(getComputedStyle(button, '::before').transform).a === 1
+        );
+      });
+    assert.ok(await checkFill(), 'Pencil hover leaves a gap at the cover edge');
+    await page.mouse.down();
+    assert.ok(await checkFill(), 'Pencil press shrinks the corner fill');
+    await page.mouse.up();
+    await page.locator('.edit-playlist-dialog:modal').waitFor();
+    assert.ok(await checkFill(), 'Pencil fill disappears while editing');
+    await win.evaluate(`(async () => {
+      const ensure = (condition, message) => { if (!condition) throw Error(message); };
+      const editor = document.querySelector('.edit-playlist-dialog:modal');
       const file = editor.querySelector('input[type=file]');
       const field = editor.querySelector('input[required]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Edited draft');
@@ -231,18 +231,16 @@ app.whenReady().then(async () => {
       await new Promise(resolve => setTimeout(resolve, 30));
       ensure(editor.open && field.value === 'Edited draft', 'Cancelling the file picker closed or reset the playlist editor');
       editor.requestClose();
-      await wait(() => !document.querySelector('.edit-playlist-dialog'));
-      window.showFixture('desktop');
     })()`);
+    await page.locator('.edit-playlist-dialog').waitFor({ state: 'detached' });
+    assert.equal(await editButton.getAttribute('aria-expanded'), 'false');
+    await win.evaluate("window.showFixture('desktop')");
     console.log('PLAYLIST_EDITOR_AND_TITLE_BAR_OK');
-    for (const [width, selector] of [
-      [1100, '.soso-player-bar'],
-      [620, '.soso-mini-player'],
-    ]) {
+    for (const width of [1100, 620]) {
       win.setContentSize(width, 800);
-      const positions = await win.webContents.executeJavaScript(`(async () => {
+      const positions = await win.evaluate(`(async () => {
         const tick = () => new Promise(resolve => setTimeout(resolve, 30));
-        const visibleTrack = () => document.querySelector(${JSON.stringify(selector)} + ' .soso-track-switch');
+        const visibleTrack = () => document.querySelector('.soso-player-bar .soso-track-switch');
         window.updateFixture({ currentTrack: window.tracks[0], trackChangeDirection: undefined });
         await tick();
         const rail = document.querySelector('.soso-player-bar .soso-transport');
@@ -264,23 +262,23 @@ app.whenReady().then(async () => {
       })()`);
       assert.deepEqual(positions, [28, -28]);
     }
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    await win.devtools.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
     });
-    const reducedSlide = await win.webContents.executeJavaScript(
-      'getComputedStyle(document.querySelector(".soso-mini-player .soso-track-switch")).animationName',
+    const reducedSlide = await win.evaluate(
+      'getComputedStyle(document.querySelector(".soso-player-bar .soso-track-switch")).animationName',
     );
     assert.equal(reducedSlide, 'none');
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    await win.devtools.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
     });
     console.log('DIRECTIONAL_TRACK_SWITCH_OK');
-    await win.webContents.executeJavaScript(
+    await win.evaluate(
       'document.documentElement.classList.add("dark");document.documentElement.dataset.theme="default";document.documentElement.style.setProperty("--theme-accent","#eab308");document.documentElement.style.setProperty("--theme-accent-rgb","234, 179, 8");',
     );
     for (const [layout, width, height] of [['desktop', 1100, 800]]) {
       win.setContentSize(width, height);
-      const result = await win.webContents.executeJavaScript(
+      const result = await win.evaluate(
         '(' +
           async function (layout) {
             const tick = () =>
@@ -309,6 +307,20 @@ app.whenReady().then(async () => {
               row('sc_1').getAttribute('aria-busy') === 'true' &&
               !!row('sc_1').querySelector('.animate-spin');
             await until(hasLoadingState, 'Loading is not visible on selected row');
+            window.setAnimationSleep(true);
+            await tick();
+            const spinner = row('sc_1').querySelector('.animate-spin');
+            if (getComputedStyle(spinner).animationPlayState !== 'paused')
+              throw Error('Background spinner is still running');
+            const bar = document.querySelector('.soso-player-bar');
+            if (getComputedStyle(bar).opacity !== '1' || getComputedStyle(bar).transform !== 'none')
+              throw Error('Player controls must be visible without focus');
+            const view = document.querySelector('main');
+            view.classList.add('soso-view-enter');
+            await until(() => getComputedStyle(view).opacity === '1', 'Page frozen before focus');
+            view.classList.remove('soso-view-enter');
+            window.setAnimationSleep(false);
+            await tick();
             if (!hasLoadingState()) throw Error('Loading is not visible on selected row');
             await until(
               () => getComputedStyle(row('sc_1')).backgroundColor !== 'rgba(0, 0, 0, 0)',
@@ -418,8 +430,15 @@ app.whenReady().then(async () => {
             const pending = document.querySelector('button[aria-label="Отменить загрузку волны"]');
             if (!pending || pending.disabled || pending.getAttribute('aria-busy') !== 'true')
               throw Error('Wave has no cancellable immediate loading response');
-            if (!pending.textContent.includes('Подбираю трек'))
-              throw Error('Wave state is not explained');
+            if (
+              !document
+                .querySelector('.wave-control [role="status"]')
+                .textContent.includes('Подбираю трек') ||
+              pending.querySelector('svg') ||
+              getComputedStyle(pending.querySelector('.wave-record'), '::before')
+                .animationPlayState !== 'paused, running'
+            )
+              throw Error('Missing Wave loading indication on the deck');
             pending.click();
             await tick();
             if (window.actions.join(',') !== 'wave:default,stop-wave')
@@ -468,16 +487,14 @@ app.whenReady().then(async () => {
           ')',
       );
       console.log('UI_INTERACTIONS_OK ' + JSON.stringify(result));
-      await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+      await win.devtools.sendCommand('Emulation.setFocusEmulationEnabled', {
         enabled: true,
       });
-      await win.webContents.executeJavaScript(
-        'document.querySelector(".soso-transport-play").focus()',
-      );
-      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
-      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+      await win.evaluate('document.querySelector(".soso-transport-play").focus()');
+      win.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+      win.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
       assert.ok(
-        await win.webContents.executeJavaScript(`
+        await win.evaluate(`
         new Promise(resolve=>requestAnimationFrame(()=>resolve(
           !!document.querySelector('.soso-transport-forward:focus-visible') &&
           !document.querySelector('.soso-transport-forward .soso-transport-hint')
@@ -485,20 +502,18 @@ app.whenReady().then(async () => {
       `),
         'Next track should be focusable without revealing a title',
       );
-      await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+      await win.devtools.sendCommand('Emulation.setFocusEmulationEnabled', {
         enabled: false,
       });
-      await win.webContents.executeJavaScript(
+      await win.evaluate(
         'window.updateFixture({currentTrack:window.tracks[1],isLoadingTrack:true});new Promise(done=>setTimeout(done,200));',
       );
       fs.writeFileSync(
         path.join(path.dirname(output), 'ui-response-' + layout + '.png'),
-        (
-          await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await win.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
     }
-    const motion = await win.webContents.executeJavaScript(`(async()=>{
+    const motion = await win.evaluate(`(async()=>{
       const frame=()=>new Promise(requestAnimationFrame), wait=ms=>new Promise(r=>setTimeout(r,ms));
       window.showFixture('desktop','motion');
       await frame(); await wait(300); await frame();
@@ -528,42 +543,42 @@ app.whenReady().then(async () => {
       return {navigationTravels:true,queueEnterAndExit:true,quickReopen:true};
     })()`);
     console.log('UI_MOTION_OK ' + JSON.stringify(motion));
-    const cardPoint = await win.webContents.executeJavaScript(
+    const cardPoint = await win.evaluate(
       '(()=>{const r=document.querySelector(".soso-music-card").getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2};})()',
     );
-    win.webContents.sendInputEvent({
+    win.sendInputEvent({
       type: 'mouseMove',
       x: Math.round(cardPoint.x),
       y: Math.round(cardPoint.y),
     });
-    const cardMotion = await win.webContents.executeJavaScript(
+    const cardMotion = await win.evaluate(
       '(async()=>{await new Promise(r=>setTimeout(r,260));await new Promise(requestAnimationFrame);return getComputedStyle(document.querySelector(".soso-music-card")).translate;})()',
     );
     assert.equal(cardMotion, '0px -3px');
     fs.writeFileSync(
       path.join(path.dirname(output), 'ui-motion-navigation.png'),
-      (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
+      (await win.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
     );
-    await win.webContents.executeJavaScript(
+    await win.evaluate(
       'window.showFixture("desktop");window.updateFixture({currentTrack:window.tracks[0],isPlaying:false});new Promise(r=>setTimeout(r,300))',
     );
-    const seekRect = await win.webContents.executeJavaScript(
+    const seekRect = await win.evaluate(
       '(()=>{const r=document.querySelector(".soso-timeline").getBoundingClientRect();return{x:r.x,y:r.y+r.height/2,width:r.width,railHeight:document.querySelector(".soso-timeline-rail").getBoundingClientRect().height};})()',
     );
     assert.equal(seekRect.railHeight, 5);
     const seekInput = (type, fraction, button = 'left') =>
-      win.webContents.sendInputEvent({
+      win.sendInputEvent({
         type,
         x: Math.round(seekRect.x + seekRect.width * fraction),
         y: Math.round(seekRect.y),
         ...(type === 'mouseMove' ? {} : { button, clickCount: 1 }),
       });
     seekInput('mouseMove', 0.6);
-    const preview = await win.webContents.executeJavaScript(
+    const preview = await win.evaluate(
       '(async()=>{for(let i=0;i<20&&!document.querySelector("[data-seek-preview]");i++)await new Promise(r=>setTimeout(r,10));return document.querySelector("[data-seek-preview]")?.textContent ?? JSON.stringify({rect:document.querySelector(".soso-timeline").getBoundingClientRect().toJSON(),active:document.querySelector(".soso-timeline").getAttribute("aria-disabled")});})()',
     );
     assert.match(preview, /1:4[78]/);
-    const previewLayout = await win.webContents.executeJavaScript(`(async () => {
+    const previewLayout = await win.evaluate(`(async () => {
       await new Promise(resolve => setTimeout(resolve, 180));
       const label = document.querySelector('[data-seek-preview]');
       const bounds = label.getBoundingClientRect();
@@ -598,470 +613,442 @@ app.whenReady().then(async () => {
     assert.deepEqual([previewLayout.background, previewLayout.color], previewLayout.themeColors);
     assert.equal(previewLayout.opacity, '1');
     seekInput('mouseDown', 0.6);
-    await win.webContents.executeJavaScript(
+    await win.evaluate(
       '(async()=>{for(let i=0;i<20&&!document.querySelector("[data-seeking]");i++)await new Promise(r=>setTimeout(r,10));})()',
     );
     seekInput('mouseMove', 0.75);
-    const dragging = await win.webContents.executeJavaScript(
+    const dragging = await win.evaluate(
       '(async()=>{for(let i=0;i<20&&Math.abs(Number(document.querySelector(".soso-timeline").getAttribute("aria-valuenow"))-135)>1;i++)await new Promise(r=>setTimeout(r,10));return {value:document.querySelector(".soso-timeline").getAttribute("aria-valuenow"),actions:window.actions};})()',
     );
     assert.ok(Math.abs(Number(dragging.value) - 135) <= 1, JSON.stringify(dragging));
     assert.deepEqual(dragging.actions, [], 'Dragging should preview without repeatedly seeking');
     fs.writeFileSync(
       path.join(path.dirname(output), 'ui-motion-seek.png'),
-      (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
+      (await win.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
     );
     seekInput('mouseUp', 0.75);
-    const committed = await win.webContents.executeJavaScript(
+    const committed = await win.evaluate(
       '(async()=>{for(let i=0;i<20&&!window.actions.length;i++)await new Promise(r=>setTimeout(r,10));return {actions:window.actions,value:document.querySelector(".soso-timeline").getAttribute("aria-valuenow")};})()',
     );
     assert.equal(committed.actions.length, 1);
     assert.ok(Math.abs(Number(committed.value) - 135) <= 1);
     seekInput('mouseDown', 0.2);
-    await win.webContents.executeJavaScript(
+    await win.evaluate(
       '(async()=>{for(let i=0;i<20&&!document.querySelector("[data-seeking]");i++)await new Promise(r=>setTimeout(r,10));})()',
     );
-    await win.webContents.executeJavaScript(
+    await win.evaluate(
       '(()=>{const s=document.querySelector(".soso-timeline");s.dispatchEvent(new PointerEvent("pointercancel",{pointerId:1,bubbles:true}));})()',
     );
     seekInput('mouseUp', 0.2);
-    assert.equal(
-      await win.webContents.executeJavaScript('window.actions.length'),
-      1,
-      'Cancelled scrub must not commit',
-    );
+    assert.equal(await win.evaluate('window.actions.length'), 1, 'Cancelled scrub must not commit');
     console.log(
       'UI_SEEK_PREVIEW_OK ' +
         JSON.stringify({ hover: true, dragPreview: true, singleCommit: true, cancel: true }),
     );
-    // Leave the upcoming wave disc clear of the real mouse so its independent
-    // keyboard-focus checks are not overridden by a hovered slice.
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
-    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+    // Keep the pointer clear of the cabinet during keyboard checks.
+    win.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+    win.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    win.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await win.devtools.sendCommand('Emulation.setFocusEmulationEnabled', {
       enabled: true,
     });
-    // Exercise the actual Discover view and real pointer hit-testing of the morphing slices.
-    await win.webContents.executeJavaScript(
-      '(async()=>{window.showFixture("desktop","wave");for(let i=0;i<150&&!document.querySelector(".wave-settings");i++)await new Promise(r=>setTimeout(r,10));await new Promise(r=>setTimeout(r,450));})()',
+    // Exercise the real Discover view. Hit the door away from the handle.
+    await win.evaluate('window.showFixture("desktop","wave")');
+    const door = page.locator('.wave-settings');
+    const modes = page.locator('[data-wave-mode]');
+    const stage = page.locator('.wave-control-stage');
+    await door.waitFor();
+    assert.equal(await modes.count(), 5);
+    assert.equal(await page.locator('.wave-modes').evaluate((el) => el.inert), true);
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .querySelector('main')
+          .getAnimations()
+          .map((a) => a.finished),
+      ),
     );
-    fs.writeFileSync(
-      path.join(path.dirname(output), 'wave-redesign-closed.png'),
-      (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
+    const before = await stage.boundingBox();
+    await page.evaluate(() =>
+      window.updateFixture({ isWaveActive: true, currentTrack: window.tracks[0], isPlaying: true }),
     );
-    const morphChecks = await win.webContents.executeJavaScript(
-      '(' +
-        async function () {
-          const frame = () => new Promise(requestAnimationFrame),
-            wait = (ms) => new Promise((r) => setTimeout(r, ms));
-          const circle = document.querySelector('.wave-pizza'),
-            gear = document.querySelector('.wave-settings'),
-            hero = document.querySelector('.wave-hero');
-          const rect = () => circle.getBoundingClientRect(),
-            before = rect();
-          const stage = document.querySelector('.wave-control-stage'),
-            beforeStage = stage.getBoundingClientRect();
-          const title = document.querySelector('.wave-control-heading').getBoundingClientRect();
-          if (document.querySelector('.wave-launch-caption'))
-            throw Error('Idle wave still has a caption');
+    await page.locator('.wave-control[data-playing=true]').waitFor();
+    const deck = page.locator('.wave-deck');
+    await deck.hover();
+    assert.equal(await deck.locator('svg').count(), 0);
+    const motor = () =>
+      deck
+        .locator('.wave-record')
+        .evaluate((el) => getComputedStyle(el, '::before').animationPlayState);
+    assert.equal(await motor(), 'running, paused');
+    const tip = page.locator('.wave-mode-tip:visible');
+    await door.hover();
+    assert.equal(await tip.count(), 0, 'Closed cabinet must not show a mode description');
+    await door.click({ position: { x: 80, y: 42 } });
+    const sliding = await page.locator('.wave-door').evaluate(async (el) => {
+      const animation = el.getAnimations().find((a) => a.transitionProperty === 'transform');
+      if (!animation) return false;
+      await animation.ready;
+      animation.pause();
+      animation.currentTime = animation.effect.getTiming().duration / 2;
+      const matrix = new DOMMatrix(getComputedStyle(el).transform);
+      const width = el.offsetWidth;
+      const box = el.getBoundingClientRect();
+      const y = box.top + box.height / 2;
+      const doorAt = (x) => document.elementFromPoint(x, y)?.closest('.wave-settings');
+      if (!doorAt(box.left + 5) || doorAt(box.left - 5))
+        throw Error('Door and pointer target separated during the slide');
+      animation.play();
+      await animation.finished;
+      return matrix.m41 > 0 && matrix.m41 < width * 0.88 && matrix.m42 === 0 && matrix.m11 === 1;
+    });
+    assert.ok(sliding, 'The cabinet must slide sideways');
+    assert.deepEqual(await stage.boundingBox(), before);
+    const handle = await page.locator('.wave-door-track').boundingBox();
+    const handleX = handle.x + handle.width * 0.945;
+    const handleY = handle.y + handle.height / 2;
+    await page.mouse.click(handleX, handleY);
+    assert.equal(await door.getAttribute('aria-expanded'), 'false');
+    await page.mouse.click(handleX, handleY);
+    assert.equal(await door.getAttribute('aria-expanded'), 'true');
+    await page
+      .locator('.wave-door')
+      .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    await page.locator('[data-wave-mode=chill]').hover();
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /спокойных жанрах/);
+    await page.mouse.move(1, 1);
+    await tip.waitFor({ state: 'hidden' });
+    await page.locator('[data-wave-mode=chill]').hover();
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector('[data-wave-mode=chill]')).transform !== 'none',
+    );
+    await page.keyboard.press('Escape');
+    assert.equal(await door.getAttribute('aria-expanded'), 'false');
+    assert.ok(await door.evaluate((el) => document.activeElement === el));
+    assert.equal(await tip.count(), 0, 'Returning focus to the door must hide mode descriptions');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.dataset.waveMode === 'default');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.waveMode), 'energy');
+    await page.mouse.move(1, 1);
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /энергичные жанры/);
+    await page.locator('[data-wave-mode=energy]').click();
+    const inspectTransfer = async (incoming) => {
+      const transfer = stage.locator('.wave-transfer[data-incoming=' + incoming + ']');
+      await transfer.waitFor();
+      const seek = async (fraction) =>
+        transfer.evaluate((el, fraction) => {
+          for (const a of el.getAnimations({ subtree: true })) {
+            if (!['wave-move-cover', 'wave-move-record'].includes(a.animationName)) continue;
+            a.pause();
+            a.currentTime = a.effect.getTiming().duration * fraction;
+          }
+          const scene = el.closest('.wave-control-stage');
           if (
-            beforeStage.height > 241 ||
-            before.top - title.bottom > 35 ||
-            gear.getBoundingClientRect().top - before.bottom > 40
+            scene.querySelectorAll('.wave-jacket').length !== 1 ||
+            scene.querySelectorAll('.wave-record').length !== 1 ||
+            getComputedStyle(scene.querySelector('[data-moving]')).opacity !== '0'
           )
-            throw Error('Closed wave has excessive empty space');
-          window.updateFixture({
-            isWaveActive: true,
-            currentTrack: window.tracks[0],
-            isPlaying: true,
+            throw Error('Overlapping sleeves or discs');
+          const cover = el.querySelector('.wave-jacket-face');
+          if (fraction === 0.25 && el.dataset.incoming === 'false') {
+            const next = scene.querySelector('[data-wave-mode=energy]').getBoundingClientRect();
+            cover.style.pointerEvents = 'auto';
+            const front = document.elementFromPoint(
+              next.x + next.width / 2,
+              next.y + next.height / 2,
+            );
+            cover.style.removeProperty('pointer-events');
+            if (front !== cover) throw Error('Next sleeve appears over the outgoing cover');
+          }
+          const face = cover.getBoundingClientRect();
+          return {
+            height: face.height,
+            width: face.width,
+            depth: el.querySelector('.wave-jacket-spine').getBoundingClientRect().height,
+          };
+        }, fraction);
+      const side = await seek(0.06);
+      const tilt = await seek(0.25);
+      // Check the actual composite, including pseudo-elements that a DOM hit test misses.
+      // The centre of the second slot is under the yellow cover. Once the disc
+      // leaves, a point to the left of the spindle should be bare metal.
+      if (incoming) await seek(0.44);
+      const shot = await stage.screenshot({
+        path: path.join(
+          path.dirname(output),
+          incoming ? 'wave-bare-deck.png' : 'wave-front-cover.png',
+        ),
+      });
+      const [red, green, blue] = await page.evaluate(
+        async ({ png, x, y }) => {
+          const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+          const frame = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+          ctx.drawImage(
+            frame,
+            Math.round(frame.width * x) - 3,
+            Math.round(frame.height * y) - 3,
+            6,
+            6,
+            0,
+            0,
+            1,
+            1,
+          );
+          frame.close();
+          return [...ctx.getImageData(0, 0, 1, 1).data];
+        },
+        { png: shot.toString('base64'), x: incoming ? 0.16 : 0.68, y: incoming ? 0.44 : 0.32 },
+      );
+      if (incoming)
+        assert.ok(Math.min(red, green, blue) > 90, 'Second vinyl visible on empty deck');
+      else assert.ok(red > 200 && green > 155 && blue < 150, 'Shelf painted over yellow cover');
+      const face = await seek(0.5);
+      assert.ok(side.depth > side.height && side.height < tilt.height && tilt.height < face.height);
+      assert.ok(face.height > face.width * 0.98 && face.depth < side.depth * 0.2);
+      if (process.env.SOSO_CAPTURE_WAVE === '1') {
+        for (const fraction of [0.12, 0.25, 0.44, 0.55, 0.74]) {
+          await seek(fraction);
+          await stage.screenshot({
+            path: path.join(
+              path.dirname(output),
+              'wave-case-' + (Number(incoming) + fraction) + '.png',
+            ),
           });
-          await wait(30);
-          if (
-            document.querySelector('.wave-launch-caption') ||
-            !document.querySelector('.wave-launch-icon')
-          )
-            throw Error('Playing wave still has a caption');
-          window.updateFixture({ isPlaying: false });
-          await wait(30);
-          if (
-            getComputedStyle(hero).backgroundColor !== 'rgba(0, 0, 0, 0)' ||
-            getComputedStyle(hero).backgroundImage !== 'none' ||
-            parseFloat(getComputedStyle(hero).borderTopWidth) !== 0
-          )
-            throw Error('Wave still has a background card');
-          if (
-            document.querySelector('.wave-control-orbit') ||
-            document.querySelector('.wave-control-heading p')
-          )
-            throw Error('Unwanted decoration remains');
-          gear.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-          await frame();
-          await wait(180);
-          const during = rect();
-          if (!(during.width > before.width + 2 && during.width < 264))
-            throw Error('Disc does not interpolate into the pizza ' + during.width);
-          const stageGrowth = stage.getBoundingClientRect().height - beforeStage.height;
-          if (
-            Math.abs(during.x + during.width / 2 - before.x - before.width / 2) > 1 ||
-            Math.abs(
-              during.y + during.height / 2 - before.y - before.height / 2 - stageGrowth / 2,
-            ) > 1
-          )
-            throw Error('Disc jumps independently of the expanding layout');
-          await wait(450);
-          const open = rect();
-          gear.click();
-          await frame();
-          await wait(180);
-          const closing = rect();
-          if (!(closing.width > before.width + 2 && closing.width < open.width))
-            throw Error('Disc does not interpolate back');
-          await wait(450);
-          if (
-            document.querySelector('.wave-pizza') !== circle ||
-            getComputedStyle(document.querySelector('.wave-launch')).visibility !== 'visible'
-          )
-            throw Error('Morph replaced the disc or lost the play control');
-          return {
-            sharedDisc: true,
-            openingAndClosing: true,
-            centreTracksLayout: true,
-            compactClosed: true,
-            iconOnly: true,
-            backgroundRemoved: true,
-          };
-        }.toString() +
-        ')()',
-    );
-    console.log('WAVE_DISC_MORPH_OK ' + JSON.stringify(morphChecks));
-    const waveChecks = await win.webContents.executeJavaScript(
-      '(' +
-        async function () {
-          const wait = () => new Promise((r) => setTimeout(r, 600));
-          const gear = () => document.querySelector('.wave-settings');
-          gear().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-          await wait();
-          const circle = document.querySelector('.wave-pizza'),
-            rect = circle.getBoundingClientRect();
-          const pieces = [...document.querySelectorAll('[data-wave-slice]')];
-          if (pieces.length !== 6 || window.actions.length)
-            throw Error('Settings must expose five modes and reset without starting playback');
-          const reset = document.querySelector('[data-wave-slice="reset"]');
-          if (
-            reset.parentElement !== circle ||
-            parseFloat(reset.style.getPropertyValue('--slice-label-y')) < 80
-          )
-            throw Error('Reset is not the bottom pizza slice');
-          const selected = document.querySelector('[data-selected="true"]');
-          if (
-            getComputedStyle(selected.querySelector('.wave-slice-shape')).backgroundColor !==
-            'rgb(234, 179, 8)'
-          )
-            throw Error('Selected slice ignores theme accent');
-          document.documentElement.style.setProperty('--theme-accent', '#06b6d4');
-          document.documentElement.style.setProperty('--theme-accent-rgb', '6, 182, 212');
-          await wait();
-          // The registered mood colour and background colour animate in succession.
-          // Await the actual result while keeping the offscreen compositor producing frames.
-          const themeDeadline = performance.now() + 2000;
-          while (
-            getComputedStyle(selected.querySelector('.wave-slice-shape')).backgroundColor !==
-            'rgb(6, 182, 212)'
-          ) {
-            if (performance.now() >= themeDeadline)
-              throw Error('Theme change did not update selection');
-            await new Promise(requestAnimationFrame);
-          }
-          const energy = document.querySelector('[data-wave-slice="energy"]');
-          energy.focus();
-          await wait();
-          if (
-            energy.dataset.preview !== 'true' ||
-            getComputedStyle(energy.querySelector('.wave-slice-description')).visibility !==
-              'visible'
-          )
-            throw Error(
-              'Keyboard focus did not reveal the explanation ' +
-                JSON.stringify({
-                  preview: energy.dataset.preview,
-                  visibility: getComputedStyle(energy.querySelector('.wave-slice-description'))
-                    .visibility,
-                  active: document.activeElement.outerHTML.slice(0, 250),
-                  root: document.querySelector('.wave-control').dataset.settingsOpen,
-                }),
-            );
-          energy.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-          if (document.activeElement.dataset.waveSlice !== 'discover')
-            throw Error('Arrow navigation is broken');
-          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-          await wait();
-          if (gear().getAttribute('aria-expanded') !== 'false' || document.activeElement !== gear())
-            throw Error('Escape did not restore settings focus');
-          gear().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-          await wait();
-          energy.click();
-          await wait();
-          if (
-            window.actions.join(',') !== 'mood:energy' ||
-            gear().getAttribute('aria-expanded') !== 'false'
-          )
-            throw Error('Mode selection must update the active wave once and close the settings');
-          gear().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-          await wait();
-          if (reset.disabled) throw Error('Changing an active wave mood blocked the transport');
-          if (document.querySelector('[data-selected="true"]').dataset.waveSlice !== 'energy')
-            throw Error('Chosen mode was not highlighted');
-          reset.click();
-          await wait();
-          if (window.actions.join(',') !== 'mood:energy,wave:energy')
-            throw Error('Reset did not rebuild the current mode');
-          gear().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
-          await wait();
-          if (!reset.disabled) throw Error('Loading allows duplicate reset');
-          window.updateFixture({ isWaveStarting: false, isLoadingTrack: false, isPlaying: true });
-          await wait();
-          document.activeElement.blur();
-          const target = document.querySelector('[data-wave-slice="chill"]'),
-            r = circle.getBoundingClientRect();
-          return {
-            x:
-              r.left +
-              (r.width * parseFloat(target.style.getPropertyValue('--slice-label-x'))) / 100,
-            y:
-              r.top +
-              (r.height * parseFloat(target.style.getPropertyValue('--slice-label-y'))) / 100,
-            closedLaunch: true,
-            sixSlices: true,
-            resetAtBottom: true,
-            themeReactive: true,
-            keyboard: true,
-            selectAndReset: true,
-          };
-        }.toString() +
-        ')()',
-    );
-    const sourceChecks = await win.webContents.executeJavaScript(
-      '(' +
-        async function () {
-          const panel = document.querySelector('.wave-sources'),
-            circle = document.querySelector('.wave-pizza');
-          const panelRect = panel.getBoundingClientRect(),
-            circleRect = circle.getBoundingClientRect();
-          if (panelRect.left < circleRect.right + 16)
-            throw Error('Source panel must appear to the right of the circle');
-          if (panel.querySelector('.wave-source-detail') || panel.textContent.includes('Только'))
-            throw Error('Source subtitles must be removed');
-          for (const source of ['youtube', 'soundcloud']) {
-            const brand = panel.querySelector(
-              '[data-wave-source="' + source + '"] [data-brand="' + source + '"]',
-            );
-            if (!brand) throw Error('Missing platform brand icon: ' + source);
-            if (brand.tagName === 'IMG' && (!brand.complete || !brand.naturalWidth))
-              throw Error('Platform icon failed to load');
-          }
-          for (const source of ['youtube', 'soundcloud', 'all']) {
-            document.querySelector('[data-wave-source="' + source + '"]').click();
-            await new Promise((resolve) => setTimeout(resolve, 20));
-            if (
-              document
-                .querySelector('[data-wave-source="' + source + '"]')
-                .getAttribute('aria-pressed') !== 'true'
-            )
-              throw Error('Source selection was not reflected');
-            if (panel.getAttribute('aria-hidden') !== 'false')
-              throw Error('Source selection closed the panel');
-          }
-          return { rightPanel: true, allThreeChoices: true };
-        }.toString() +
-        ')()',
-    );
-    console.log('WAVE_SOURCES_OK ' + JSON.stringify(sourceChecks));
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
-    await win.webContents.executeJavaScript('new Promise(r=>setTimeout(r,450))');
-    fs.writeFileSync(
-      path.join(path.dirname(output), 'wave-redesign-open.png'),
-      (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
-    );
-    win.webContents.sendInputEvent({
-      type: 'mouseMove',
-      x: Math.round(waveChecks.x),
-      y: Math.round(waveChecks.y),
-    });
-    await win.webContents.executeJavaScript(
-      '(async()=>{await new Promise(r=>setTimeout(r,500));const b=document.querySelector(\'[data-wave-slice="chill"]\');if(b.dataset.preview!=="true")throw Error("Real pointer did not reveal slice");const shape=b.querySelector(".wave-slice-shape");if(getComputedStyle(shape).transform==="none")throw Error("Slice did not move out");})()',
-    );
-    fs.writeFileSync(
-      path.join(path.dirname(output), 'wave-redesign-hover.png'),
-      (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
-    );
-    const crop = await win.webContents.executeJavaScript(
-      '(()=>{const r=document.querySelector(".wave-hero").getBoundingClientRect();return{x:Math.round(r.left+r.width/2-230),y:Math.ceil(r.top+1),width:460,height:Math.floor(r.height-2)};})()',
-    );
-    fs.writeFileSync(
-      path.join(path.dirname(output), 'wave-redesign-preview.png'),
-      (await win.webContents.capturePage(crop, { stayHidden: true, stayAwake: true })).toPNG(),
-    );
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
-    });
-    const layoutChecks = await win.webContents.executeJavaScript(
-      '(' +
-        async function () {
-          const wait = () => new Promise((r) => setTimeout(r, 50)),
-            main = document.querySelector('main');
-          const results = [];
-          for (const dark of [true, false])
-            for (const width of [360, 420]) {
-              document.documentElement.classList.toggle('dark', dark);
-              main.style.maxWidth = width + 'px';
-              main.style.margin = '0 auto';
-              await wait();
-              const root = document.querySelector('.wave-control').getBoundingClientRect();
-              const stage = document.querySelector('.wave-control-stage').getBoundingClientRect();
-              for (const button of document.querySelectorAll('[data-wave-slice]')) {
-                button.focus();
-                await wait();
-                const card = button.querySelector('.wave-slice-copy').getBoundingClientRect();
-                const desc = button
-                  .querySelector('.wave-slice-description')
-                  .getBoundingClientRect();
-                if (card.left < root.left - 1 || card.right > root.right + 1)
-                  throw Error(
-                    'Expanded mode card escapes narrow layout ' +
-                      width +
-                      ' ' +
-                      button.dataset.waveSlice,
-                  );
-                if (card.top < stage.top - 1 || card.bottom > stage.bottom + 1)
-                  throw Error('Mode card overlaps heading or settings ' + button.dataset.waveSlice);
-                const action = button.querySelector('.wave-slice-action').getBoundingClientRect();
-                if (
-                  action.bottom > card.bottom - 7 ||
-                  action.right > card.right - 7 ||
-                  desc.bottom > action.top - 2
-                )
-                  throw Error(
-                    'Mode contents escape square ' +
-                      button.dataset.waveSlice +
-                      ' ' +
-                      JSON.stringify({
-                        width,
-                        dark,
-                        waveSize: getComputedStyle(
-                          document.querySelector('.wave-control'),
-                        ).getPropertyValue('--wave-size'),
-                        card: { x: card.x, y: card.y, width: card.width, height: card.height },
-                        desc: { bottom: desc.bottom, height: desc.height },
-                        action: { top: action.top, bottom: action.bottom, right: action.right },
-                      }),
-                  );
-                if (
-                  parseFloat(
-                    getComputedStyle(button.querySelector('.wave-slice-description')).fontSize,
-                  ) < 12
-                )
-                  throw Error('Explanation text is too small');
-                if (
-                  !/^rgb\(/.test(
-                    getComputedStyle(button.querySelector('.wave-slice-shape')).backgroundColor,
-                  )
-                )
-                  throw Error('Explanation background is translucent');
-                if (desc.bottom > card.bottom - 7)
-                  throw Error(
-                    'Mode explanation is clipped ' + width + ' ' + button.dataset.waveSlice,
-                  );
-              }
-              const sourcePanel = document.querySelector('.wave-sources').getBoundingClientRect();
-              const circle = document.querySelector('.wave-pizza').getBoundingClientRect();
-              if (
-                sourcePanel.left < root.left ||
-                sourcePanel.right > root.right ||
-                sourcePanel.top < circle.bottom + 12
-              )
-                throw Error('Source panel escapes or overlaps narrow layout');
-              results.push({ dark, width, allSixExplanationsFit: true, sourcePanelFits: true });
-            }
-          main.style.maxWidth = '';
-          main.style.margin = '';
-          document.documentElement.classList.add('dark');
-          document.activeElement.blur();
-          await wait();
-          return results;
-        }.toString() +
-        ')()',
-    );
-    console.log('WAVE_RADIAL_LAYOUT_OK ' + JSON.stringify(layoutChecks));
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
-    });
-
-    // Keep original hit area active through the morph, even near the circle's centre.
-    const innerPoint = await win.webContents.executeJavaScript(
-      '(()=>{const r=document.querySelector(".wave-pizza").getBoundingClientRect();return{x:r.left+r.width*.42,y:r.top+r.height*.45};})()',
-    );
-    win.webContents.sendInputEvent({
-      type: 'mouseMove',
-      x: Math.round(innerPoint.x),
-      y: Math.round(innerPoint.y),
-    });
-    await win.webContents.executeJavaScript(
-      '(async()=>{await new Promise(r=>setTimeout(r,500));if(document.querySelector(\'[data-wave-slice="chill"]\').dataset.preview!=="true")throw Error("Morph lost its original hit area");})()',
-    );
-    await win.webContents.executeJavaScript(
-      'document.querySelector("#press-target").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));new Promise(r=>setTimeout(r,450))',
+        }
+      }
+      await transfer.evaluate((el) =>
+        el.getAnimations({ subtree: true }).forEach((a) => a.finish()),
+      );
+    };
+    await inspectTransfer(false);
+    await inspectTransfer(true);
+    assert.deepEqual(await page.evaluate(() => window.actions), ['mood:energy']);
+    await page.locator('.wave-transfer').waitFor({ state: 'detached', timeout: 5000 });
+    assert.equal(
+      await page.locator('[data-wave-mode=energy]').getAttribute('aria-pressed'),
+      'true',
     );
     assert.equal(
-      await win.webContents.executeJavaScript(
-        'document.querySelector(".wave-settings").getAttribute("aria-expanded")',
-      ),
-      'false',
+      await page
+        .locator('.wave-deck .wave-record')
+        .evaluate((el) => getComputedStyle(el, '::after').backgroundColor),
+      'rgb(244, 125, 89)',
     );
-    console.log('WAVE_RADIAL_UI_OK ' + JSON.stringify(waveChecks));
-    await win.webContents.executeJavaScript(
+    await page.locator('.wave-reset').click();
+    await page.locator('.wave-reset:disabled').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.actions), ['mood:energy', 'wave:energy']);
+    assert.equal(await motor(), 'paused, running');
+    const angles = await deck.evaluate((el) => {
+      const record = el.querySelector('.wave-record');
+      const attempt = el
+        .getAnimations({ subtree: true })
+        .find((a) => a.animationName === 'wave-start');
+      const duration = attempt.effect.getTiming().duration;
+      return [0, 0.21, 0.36, 0.58, 0.9].map((fraction) => {
+        attempt.currentTime = fraction * duration;
+        return parseFloat(getComputedStyle(record, '::before').rotate);
+      });
+    });
+    assert.ok(
+      angles[1] > 20 &&
+        angles[2] < angles[1] &&
+        angles[3] > angles[2] &&
+        Math.abs(angles[4] - angles[0]) < 1,
+      'Loading must try twice and roll back',
+    );
+    await page.evaluate(() =>
+      window.updateFixture({ isWaveStarting: false, isLoadingTrack: false, isPlaying: true }),
+    );
+    await page.locator('.wave-deck[aria-busy=false]').waitFor();
+    assert.equal(await motor(), 'running, paused');
+    await deck.click();
+    await page.locator('.wave-control[data-playing=false]').waitFor();
+    assert.equal(await motor(), 'paused, paused');
+    assert.equal(await deck.locator('svg').count(), 0);
+    await deck.click();
+    await page.locator('.wave-control[data-playing=true]').waitFor();
+    for (const source of ['youtube', 'soundcloud', 'all']) {
+      const option = page.locator('[data-wave-source="' + source + '"]');
+      await option.click();
+      assert.equal(await option.getAttribute('aria-pressed'), 'true');
+      assert.equal(await door.getAttribute('aria-expanded'), 'true');
+    }
+    assert.deepEqual(await page.evaluate(() => window.actions.slice(-3)), [
+      'source:youtube',
+      'source:soundcloud',
+      'source:all',
+    ]);
+    // Replace the target while shelving, then reverse a partly extracted case.
+    const select = (name) => page.locator('[data-wave-mode=' + name + ']').click();
+    await select('discover');
+    await select('mix');
+    await stage.locator('.wave-transfer[data-incoming=true]').waitFor();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.wave-transfer[data-incoming=true] .wave-record')
+          ?.getAnimations()[0]?.currentTime > 200,
+    );
+    await select('default');
+    await page
+      .locator('.wave-control[data-mood=default][data-changing=false]')
+      .waitFor({ timeout: 4000 });
+    assert.deepEqual(await page.evaluate(() => window.actions.slice(-3)), [
+      'mood:discover',
+      'mood:mix',
+      'mood:default',
+    ]);
+    await select('mix');
+    await select('default');
+    await page
+      .locator('.wave-control[data-mood=default][data-changing=false]')
+      .waitFor({ timeout: 4000 });
+    assert.equal(await stage.locator('.wave-record').count(), 1);
+    assert.equal(await stage.locator('[data-moving]').count(), 0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(
+      await deck
+        .locator('.wave-record')
+        .evaluate((el) => getComputedStyle(el, '::before').animationName),
+      'none',
+    );
+    await page.locator('.wave-deck').click();
+    await page.locator('.wave-control[data-playing=false]').waitFor();
+    await page.locator('[data-wave-mode=chill]').click();
+    assert.equal(await page.locator('.wave-transfer').count(), 0);
+    await page.locator('.wave-control[data-playing=true][data-mood=chill]').waitFor();
+    const actionsBeforeSwap = await page.evaluate(() => window.actions.length);
+    await page.locator('.wave-swap').click();
+    assert.ok((await door.boundingBox()).x < (await page.locator('.wave-deck').boundingBox()).x);
+    assert.ok((await page.locator('.wave-reset').boundingBox()).x > (await deck.boundingBox()).x);
+    await page.locator('.wave-swap').click();
+    assert.equal(await page.evaluate(() => window.actions.length), actionsBeforeSwap);
+    const layoutChecks = await page.evaluate(async () => {
+      const main = document.querySelector('main');
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      for (const dark of [true, false])
+        for (const width of [360, 420, 640, 1024]) {
+          document.documentElement.classList.toggle('dark', dark);
+          main.style.maxWidth = width + 'px';
+          const cabinet = rect('.wave-cabinet'),
+            deck = rect('.wave-deck'),
+            disc = rect('.wave-deck .wave-record'),
+            spindle = rect('.wave-spindle'),
+            shelf = rect('.wave-sources'),
+            modes = rect('.wave-modes');
+          const title = document.createRange();
+          title.selectNodeContents(document.querySelector('.wave-control-heading'));
+          const text = title.getBoundingClientRect();
+          const scene = rect('.wave-control-stage');
+          if (Math.abs(text.left + text.right - scene.left - scene.right) > 2)
+            throw Error('Wave title is not centered at ' + width);
+          const panel = rect('.wave-settings');
+          const label = rect('.wave-settings span');
+          if (
+            Math.abs(label.left + label.width / 2 - (panel.left + (panel.width * 394) / 716)) > 1 ||
+            (CSS.supports('text-box: trim-both ex alphabetic') &&
+              Math.abs(label.top + label.height / 2 - (panel.top + (panel.height * 320) / 642)) > 1)
+          )
+            throw Error('Wave door label is off center between the screws at ' + width);
+          for (const selector of ['.wave-reset', '.wave-swap']) {
+            const button = rect(selector);
+            if (
+              button.left < deck.left ||
+              button.right > deck.right ||
+              button.top < disc.bottom ||
+              button.bottom > deck.bottom
+            )
+              throw Error('Misplaced deck control ' + selector + ' at ' + width);
+          }
+          if (
+            Math.abs(disc.width - disc.height) > 0.5 ||
+            Math.abs(disc.left + disc.right - spindle.left - spindle.right) > 1 ||
+            Math.abs(disc.top + disc.bottom - spindle.top - spindle.bottom) > 1
+          )
+            throw Error('Record is stretched or off center at ' + width);
+          if (rect('.wave-door').left < modes.right)
+            throw Error('Open door covers the record shelf at ' + width);
+          if (deck.right > cabinet.left && deck.bottom > cabinet.top)
+            throw Error('Overlapping cabinet and deck at ' + width);
+          if (
+            shelf.top < modes.bottom ||
+            shelf.bottom > cabinet.bottom ||
+            shelf.left < cabinet.left ||
+            shelf.right > cabinet.right
+          )
+            throw Error('Misplaced source shelf at ' + width);
+          for (const button of document.querySelectorAll('[data-wave-mode],[data-wave-source]')) {
+            if (
+              button.scrollWidth > button.clientWidth + 1 ||
+              button.scrollHeight > button.clientHeight + 1
+            )
+              throw Error('Clipped ' + button.textContent + ' at ' + width);
+          }
+        }
+      main.style.maxWidth = '';
+      document.documentElement.classList.add('dark');
+      const control = document.querySelector('.wave-control');
+      return {
+        background: getComputedStyle(control).backgroundColor,
+        image: getComputedStyle(control).backgroundImage,
+        footer: !!control.querySelector('footer'),
+      };
+    });
+    assert.deepEqual(layoutChecks, {
+      background: 'rgba(0, 0, 0, 0)',
+      image: 'none',
+      footer: false,
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.locator('#press-target').click();
+    assert.equal(await door.getAttribute('aria-expanded'), 'false');
+    console.log('WAVE_CABINET_UI_OK');
+    await win.evaluate(
       'window.showFixture("desktop");window.updateFixture({currentTrack:window.tracks[0]});new Promise(r=>setTimeout(r,300))',
     );
 
-    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+    await win.devtools.sendCommand('Emulation.setFocusEmulationEnabled', {
       enabled: false,
     });
-    const rect = await win.webContents.executeJavaScript(
+    const rect = await win.evaluate(
       '(()=>{const b=document.querySelector("#press-target"),r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,duration:getComputedStyle(b).transitionDuration};})()',
     );
     assert.match(rect.duration, /0.14s/);
-    win.webContents.sendInputEvent({
+    win.sendInputEvent({
       type: 'mouseMove',
       x: Math.round(rect.x),
       y: Math.round(rect.y),
     });
-    win.webContents.sendInputEvent({
+    win.sendInputEvent({
       type: 'mouseDown',
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       button: 'left',
       clickCount: 1,
     });
-    const pressedScale = await win.webContents.executeJavaScript(
+    const pressedScale = await win.evaluate(
       '(async()=>{const deadline=performance.now()+1000;let scale;do{scale=getComputedStyle(document.querySelector("#press-target")).scale;if(scale==="0.97")return scale;await new Promise(requestAnimationFrame);}while(performance.now()<deadline);return scale;})()',
     );
     assert.equal(pressedScale, '0.97');
-    win.webContents.sendInputEvent({
+    win.sendInputEvent({
       type: 'mouseUp',
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       button: 'left',
       clickCount: 1,
     });
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    await win.devtools.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
     });
-    const reduced = await win.webContents.executeJavaScript(
+    const reduced = await win.evaluate(
       'getComputedStyle(document.querySelector(".soso-track-enter")).animationDuration',
     );
     assert.ok(parseFloat(reduced) <= 0.001, reduced);
-    const reducedControls = await win.webContents.executeJavaScript(`(async()=>{
+    const reducedControls = await win.evaluate(`(async()=>{
       window.showFixture('desktop','motion'); window.setQueueOpen(true);
       await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
       const selectors=['.soso-nav-marker','.soso-transport-play','.soso-control-icon','[data-queue-drawer]'];
@@ -1078,17 +1065,17 @@ app.whenReady().then(async () => {
         JSON.stringify(result),
       );
     }
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    await win.devtools.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
     });
-    const dailyRetry = await win.webContents.executeJavaScript(`(async () => {
+    const dailyRetry = await win.evaluate(`(async () => {
       const originalTimeout = window.setTimeout;
-      const originalRecommendations = window.electronAPI.getRecommendedTracks;
+      const originalRecommendations = window.desktopAPI.getRecommendedTracks;
       let requests = 0;
       let sawFailure = false;
       window.setTimeout = (callback, delay, ...args) =>
         originalTimeout(callback, delay === 30000 ? 100 : delay, ...args);
-      window.electronAPI.getRecommendedTracks = async () => {
+      window.desktopAPI.getRecommendedTracks = async () => {
         requests++;
         if (requests === 1) throw Error('Temporary catalog failure');
         if (requests === 2) return [];
@@ -1113,26 +1100,25 @@ app.whenReady().then(async () => {
         delete document.hidden;
         document.dispatchEvent(new Event('visibilitychange'));
         window.setTimeout = originalTimeout;
-        window.electronAPI.getRecommendedTracks = originalRecommendations;
+        window.desktopAPI.getRecommendedTracks = originalRecommendations;
       }
     })()`);
     assert.deepEqual(dailyRetry, { requests: 3, sawFailure: true });
     console.log('UI_DAILY_RETRY_OK ' + JSON.stringify(dailyRetry));
     await checkSearch();
-    win.webContents.debugger.detach();
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     console.log(
       'UI_PRESS_AND_REDUCED_MOTION_OK ' +
         JSON.stringify({ externalRequests: external.length, errors: errors.length }),
     );
-    win.destroy();
+    await win.close();
     clearTimeout(deadline);
-    app.exit(0);
+    fixture.exit(0);
   } catch (error) {
     console.error(error, errors);
-    win.destroy();
+    await win.close();
     clearTimeout(deadline);
-    app.exit(1);
+    fixture.exit(1);
   }
 });

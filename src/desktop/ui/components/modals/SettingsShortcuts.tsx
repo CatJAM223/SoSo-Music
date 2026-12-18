@@ -30,7 +30,7 @@ export function SettingsShortcuts() {
   useEffect(() => {
     alive.current = true;
     const ticket = ++generation.current;
-    void window.electronAPI
+    void window.desktopAPI
       ?.getDesktopControls?.()
       .then((value) => {
         if (alive.current && ticket === generation.current) setStatus(value);
@@ -40,31 +40,31 @@ export function SettingsShortcuts() {
           setError(t('Не удалось загрузить горячие клавиши.'));
       });
     const cancelPendingCapture = () => {
-      captureAttempt.current++;
+      captureAttempt.current += 1;
       if (!saving.current) {
         setBusy(false);
         setRecording(null);
       }
-      void window.electronAPI?.captureDesktopShortcut?.(false).catch(() => {});
+      void window.desktopAPI?.captureDesktopShortcut?.(false).catch(() => {});
     };
     window.addEventListener('blur', cancelPendingCapture);
     return () => {
       window.removeEventListener('blur', cancelPendingCapture);
-      captureAttempt.current++;
+      captureAttempt.current += 1;
       alive.current = false;
-      generation.current++;
-      void window.electronAPI?.captureDesktopShortcut?.(false).catch(() => {});
+      generation.current += 1;
+      void window.desktopAPI?.captureDesktopShortcut?.(false).catch(() => {});
     };
   }, []);
   const save = useCallback(async (action: ShortcutAction, key: string) => {
     if (saving.current) return;
     saving.current = true;
-    generation.current++;
+    generation.current += 1;
     setBusy(true);
     setMenu(null);
     setError('');
     try {
-      const value = await window.electronAPI?.setDesktopShortcut?.(action, key);
+      const value = await window.desktopAPI?.setDesktopShortcut?.(action, key);
       if (alive.current && value) setStatus(value);
     } catch {
       if (alive.current) setError(t('Сочетание занято или не поддерживается. Выберите другое.'));
@@ -74,7 +74,7 @@ export function SettingsShortcuts() {
         setBusy(false);
         setRecording(null);
       }
-      void window.electronAPI?.captureDesktopShortcut?.(false).catch(() => {});
+      void window.desktopAPI?.captureDesktopShortcut?.(false).catch(() => {});
     }
   }, []);
   useEffect(() => {
@@ -103,7 +103,7 @@ export function SettingsShortcuts() {
     return () => {
       window.removeEventListener('keydown', keydown, true);
       window.removeEventListener('blur', stop);
-      void window.electronAPI?.captureDesktopShortcut?.(false).catch(() => {});
+      void window.desktopAPI?.captureDesktopShortcut?.(false).catch(() => {});
     };
   }, [recording, save]);
   async function begin(action: ShortcutAction) {
@@ -113,7 +113,7 @@ export function SettingsShortcuts() {
     setMenu(null);
     setError('');
     try {
-      await window.electronAPI?.captureDesktopShortcut?.(true);
+      await window.desktopAPI?.captureDesktopShortcut?.(true);
       if (alive.current && captureAttempt.current === attempt) setRecording(action);
     } catch {
       if (alive.current && captureAttempt.current === attempt)

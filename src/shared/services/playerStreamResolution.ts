@@ -35,7 +35,7 @@ export function resolvePlayerStream(
     signal.throwIfAborted();
     // An empty cached/provider answer gets one fresh lookup before abandoning the recording.
     // Access errors and temporary failures still use their existing, separate recovery budgets.
-    if (url || options.forceRefresh) return url;
+    if (url || options.forceRefresh || options.prefetch) return url;
     return resolve(item, { ...options, forceRefresh: true }, operationSignal);
   };
   return withStreamResolveDeadline(lookup(), timeout, signal).finally(() => {

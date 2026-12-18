@@ -32,11 +32,11 @@ export function useAlbumViewModel({ album }: AlbumViewModelProps) {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const safeAlbum = album || ({} as any);
+  const safeAlbum: AlbumViewModelProps['album'] & { cover_url?: string } = album ?? { id: '' };
   const initialAlbumId = safeAlbum.id;
   const initialAlbumTitle = safeAlbum.title || 'Альбом';
   const initialArtistName =
-    (safeAlbum as any).artist_name ||
+    safeAlbum.artist_name ||
     (typeof safeAlbum.artist === 'object' ? safeAlbum.artist?.name : safeAlbum.artist) ||
     'Неизвестный исполнитель';
   const initialArtistId = typeof safeAlbum.artist === 'object' ? safeAlbum.artist?.id : undefined;
@@ -142,14 +142,21 @@ export function useAlbumViewModel({ album }: AlbumViewModelProps) {
       safeAlbum.cover_big ||
       safeAlbum.cover_medium ||
       safeAlbum.cover ||
-      (safeAlbum as any).cover_url;
+      safeAlbum.cover_url;
 
     if (passedCover && !passedCover.includes('unsplash.com')) {
       return passedCover;
     }
 
     return trackCover || passedCover || DEFAULT_COVER_SVG_DATA_URI;
-  }, [safeAlbum, tracks]);
+  }, [
+    safeAlbum.cover_xl,
+    safeAlbum.cover_big,
+    safeAlbum.cover_medium,
+    safeAlbum.cover,
+    safeAlbum.cover_url,
+    tracks,
+  ]);
 
   const isCurrentTrackInAlbum = Boolean(
     currentTrack && tracks.some((t) => String(t.id) === String(currentTrack.id)),
@@ -166,7 +173,7 @@ export function useAlbumViewModel({ album }: AlbumViewModelProps) {
   };
 
   const totalDurationSecs = useMemo(
-    () => tracks.reduce((acc, t) => acc + (t.duration || 180), 0),
+    () => tracks.reduce((acc, t) => acc + (t.duration || 0), 0),
     [tracks],
   );
 

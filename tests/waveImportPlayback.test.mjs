@@ -6,7 +6,6 @@ import {
   spreadWaveSeedArtists,
 } from '../src/shared/utils/waveQueue.ts';
 import { scoreImportCandidate, matchImportedTrack } from '../src/shared/services/playlistImport.ts';
-import { decodePlaylistText } from '../src/shared/services/externalPlaylist.ts';
 import { transformSCTrack } from '../src/shared/services/parsers/soundCloudParser.ts';
 import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
@@ -188,7 +187,6 @@ for (const mobile of [false])
   });
 
 test('Import handles composed artist names, collaborator credits and censored titles', () => {
-  assert.equal(decodePlaylistText('&lt;b&gt;madk1d&lt;/b&gt;\u200b'), 'madk1d');
   const original = {
     id: 'vk1',
     artist: 'madk1d, CUPSIZE',
@@ -281,7 +279,7 @@ test('SoundCloud refresh replaces a cached URL; aggregator forwards refresh opti
   let generation = 0;
   let calls = 0;
   t.mock.method(SoundCloudService, 'getSoundCloudKey', async () => 'public-client');
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (url) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (url) => {
     calls++;
     return url.includes('/tracks/')
       ? {

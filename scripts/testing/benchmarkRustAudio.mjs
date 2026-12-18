@@ -3,10 +3,11 @@ import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 import { initializeRustCompute } from '../../src/shared/compute/rustCore.ts';
-import { RustTsDemuxer, RustLoudnessMeter } from '../../src/shared/compute/audioCore.ts';
+import { RustLoudnessMeter } from '../../src/shared/compute/audioCore.ts';
 import { rankImportCandidates } from '../../src/shared/services/playlistImport.ts';
 import { scoreImportCandidate as reference } from '../../tests/fixtures/importBeforeRust.ts';
-import { transportFixture } from '../../tests/helpers/mpegTsFixture.mjs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 await initializeRustCompute(
   fs.readFileSync(new URL('../../public/compute/soso-core.wasm', import.meta.url)),
 );
@@ -73,18 +74,23 @@ for (let i = 0; i < 31; i++) {
     run(after, newSamples);
   }
 }
-const payload = Uint8Array.from({ length: 1048576 * 4 }, (_, i) => i & 255);
-const fixture = transportFixture(payload, { video: true });
-const demux = () => {
-  const d = new RustTsDemuxer();
-  let count = 0;
-  for (let i = 0; i < fixture.bytes.length; i += 1024 * 1024)
-    for (const b of d.push(fixture.bytes.subarray(i, i + 1024 * 1024))) count += b.length;
-  assert.equal(count, payload.length);
-  d.finish();
-};
-for (let i = 0; i < 6; i++) demux();
-const demuxStats = measure(demux);
+const output = execFileSync(
+  process.execPath,
+  [
+    fileURLToPath(new URL('../tauri/cli.mjs', import.meta.url)),
+    'test-compute',
+    '--release',
+    '--test',
+    'demux',
+    '--',
+    '--ignored',
+    '--nocapture',
+    'benchmark_demux',
+  ],
+  { encoding: 'utf8', windowsHide: true },
+);
+const measurement = JSON.parse(output.match(/DEMUX (\{.*\})/)[1]);
+const demuxStats = stats(measurement.samples);
 const left = Float32Array.from({ length: 128 }, (_, i) => 0.2 * Math.sin(i * 0.13)),
   right = Float32Array.from(left, (x) => x * 0.75);
 const pcm = () => {
@@ -102,9 +108,13 @@ const result = {
   platform: process.platform,
   arch: process.arch,
   methodology:
-    'Warm local measurements. Import: 31 alternating paired runs, 100 real 24-candidate calls/run; all metadata preparation, Rust transfer and output mapping included. TS is the independent pre-port scorer from git. Demux: 31 runs including isolated instance creation and input/output copies, 1 MiB chunks. DSP: 15 runs of 30 seconds stereo PCM at 48 kHz in 128-frame blocks, including isolated instance creation, PCM copies and final stats. No network, audio decode or app packaging.',
+    'Warm local measurements. Import: 31 alternating paired runs, 100 real 24-candidate calls/run; all metadata preparation, Rust transfer and output mapping included. TS is the independent pre-port scorer from git. Native Rust demux: 31 runs including output assembly, 1 MiB chunks. DSP: 15 runs of 30 seconds stereo PCM at 48 kHz in 128-frame blocks, including isolated instance creation, PCM copies and final stats. No network, audio decode or app packaging.',
   import: { candidates: 24, before: stats(oldSamples), rust: stats(newSamples) },
-  demux: { inputBytes: fixture.bytes.length, outputBytes: payload.length, ...demuxStats },
+  demux: {
+    inputBytes: measurement.inputBytes,
+    outputBytes: measurement.outputBytes,
+    ...demuxStats,
+  },
   loudness: { audioSeconds: 30, channels: 2, sampleRate: 48000, quantum: 128, ...pcmStats },
 };
 fs.mkdirSync(new URL('../../docs/benchmarks/', import.meta.url), { recursive: true });
@@ -117,7 +127,7 @@ console.log(
     {
       ...result,
       import: { beforeMs: result.import.before.medianMs, rustMs: result.import.rust.medianMs },
-      demux: { inputBytes: fixture.bytes.length, medianMs: demuxStats.medianMs },
+      demux: { inputBytes: measurement.inputBytes, medianMs: demuxStats.medianMs },
       loudness: { audioSeconds: 30, medianMs: pcmStats.medianMs },
     },
     null,

@@ -14,7 +14,7 @@ function fixture(query) {
     },
   };
   const window = {
-    electronAPI: {
+    desktopAPI: {
       onAnimationsPaused: (listener) => {
         native = listener;
         subscriptions++;

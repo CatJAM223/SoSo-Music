@@ -46,11 +46,10 @@
       "log": "listening-room-ui.log"
     },
     {
-      "label": "Two Electron players through Rust relay",
+      "label": "Two desktop players through Rust relay",
       "entry": "scripts/testing/testListeningRoomPlayback.mjs",
       "status": 0,
-      "signal": null,
-      "log": "two-electron-players-through-rust-relay.log"
+      "signal": null
     },
     {
       "label": "Release metadata",

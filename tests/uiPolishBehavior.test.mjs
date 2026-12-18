@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AudioCrossfade } from '../src/shared/services/audioCrossfade.ts';
 import { loadGenreCatalog } from '../src/shared/services/genreCatalog.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 
 const fakeAudio = (position = 15) => ({

@@ -32,8 +32,8 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
       setName('');
       setDescription('');
       // Load current playlists to check for duplicates
-      if (window.electronAPI?.getPlaylists) {
-        window.electronAPI.getPlaylists().then(setExistingPlaylists).catch(console.error);
+      if (window.desktopAPI?.getPlaylists) {
+        window.desktopAPI.getPlaylists().then(setExistingPlaylists).catch(console.error);
       }
 
       const handleKeyDown = (e: KeyboardEvent) => {
@@ -59,8 +59,8 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
 
     setIsLoading(true);
     try {
-      if (window.electronAPI?.createPlaylist) {
-        await window.electronAPI.createPlaylist(name.trim(), description.trim());
+      if (window.desktopAPI?.createPlaylist) {
+        await window.desktopAPI.createPlaylist(name.trim(), description.trim());
         setName('');
         setDescription('');
         onPlaylistCreated();

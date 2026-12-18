@@ -207,7 +207,7 @@ test('Bridge sends a serializable cancellation ID, never a signal, and removes i
     Date,
     waveAbortError,
     waveBatchRequestSequence: 0,
-    nativeElectron: {
+    nativeDesktop: {
       getWaveBatch: async (...args) => {
         requests.push(args);
         return response.promise;
@@ -306,7 +306,6 @@ for (const transport of ['soundcloud', 'youtube'])
       t.mock.method(SoundCloudTransport, 'fetch', forward);
       response = SoundCloudTransport.fetchJson(
         'https://api-v2.soundcloud.com/search/tracks',
-        'https://relay.invalid/',
         async () => {
           throw Error('No key refresh after cancellation');
         },
@@ -347,7 +346,7 @@ test('Main wave IPC forwards the registry signal and acknowledges cancellation w
     ].map((name) => [name, () => []]),
   );
   t.mock.method(MusicAggregatorService, 'getWaveBatch', async (...args) => {
-    signal = args.at(-1);
+    signal = args[6];
     return new Promise((_, reject) =>
       signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
     );

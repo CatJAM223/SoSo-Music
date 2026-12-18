@@ -98,8 +98,9 @@ test('API Audit: SoundCloud catalog parser rejects BLOCK and SUB_HIGH_TIER track
   assert.equal(playable[0].id, 103);
 });
 
-test('API Audit: YouTubeMusicService extractAlbumFromFlexColumns resolves both MPREb and runs-based albums', async () => {
-  const { YouTubeMusicService } = await import('../src/desktop/main/services/youtubeMusic.ts');
+test('API Audit: extractAlbumFromFlexColumns resolves both MPREb and runs-based albums', async () => {
+  const { extractAlbumFromFlexColumns } =
+    await import('../src/shared/services/parsers/youtubeMusicParser.ts');
 
   // Case 1: Explicit MPREb browse ID
   const flexExplicit = [
@@ -119,7 +120,7 @@ test('API Audit: YouTubeMusicService extractAlbumFromFlexColumns resolves both M
       },
     },
   ];
-  const resExplicit = YouTubeMusicService.extractAlbumFromFlexColumns(flexExplicit);
+  const resExplicit = extractAlbumFromFlexColumns(flexExplicit);
   assert.equal(resExplicit.albumTitle, 'Meteora');
   assert.equal(resExplicit.albumBrowseId, 'MPREb_meteora');
 
@@ -140,6 +141,6 @@ test('API Audit: YouTubeMusicService extractAlbumFromFlexColumns resolves both M
       },
     },
   ];
-  const resRuns = YouTubeMusicService.extractAlbumFromFlexColumns(flexRuns);
+  const resRuns = extractAlbumFromFlexColumns(flexRuns);
   assert.equal(resRuns.albumTitle, 'White Pony');
 });

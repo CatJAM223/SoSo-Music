@@ -1,33 +1,15 @@
-import { WaveQualityEpisode } from '../src/shared/services/waveQuality.ts';
-import { BoundedMap, BoundedSet } from '../src/shared/utils/boundedCache.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { playbackEngineRuntime } from './helpers/playbackEngineRuntime.mjs';
-import * as urls from '../src/shared/utils/audioUrlValidator.ts';
 import * as volume from '../src/shared/utils/audioVolume.ts';
-import * as buffering from '../src/shared/utils/audioBuffer.ts';
-import * as listening from '../src/shared/utils/listeningTime.ts';
-import * as recovery from '../src/shared/utils/playbackRecovery.ts';
-import * as fade from '../src/shared/utils/crossfade.ts';
-import * as shuffle from '../src/shared/utils/shuffleCycle.ts';
 import * as queueEntries from '../src/shared/utils/queueEntry.ts';
-import { AudioProgressWatchdog } from '../src/shared/utils/audioProgressWatchdog.ts';
-import * as queueOrder from '../src/shared/utils/playbackQueueOrder.ts';
 import * as playbackIntent from '../src/shared/utils/playbackIntent.ts';
 import * as networkFailures from '../src/shared/utils/streamResolveError.ts';
 import * as access from '../src/shared/utils/youtubeAudioAccessError.ts';
-import * as tastePolicy from '../src/shared/utils/tastePolicy.ts';
-import { HlsRecoveryBudget } from '../src/shared/utils/hlsRecovery.ts';
-
 import { AudioCacheService } from '../src/shared/services/audioCacheService.ts';
 import { SharedStreamResolver } from '../src/desktop/main/services/sharedStreamResolver.ts';
 import { currentStreamResolveSignal } from '../src/desktop/main/services/streamResolveContext.ts';
 import { platformBridge } from '../src/shared/bridge/platformBridge.ts';
-import { AudioCrossfade } from '../src/shared/services/audioCrossfade.ts';
-import { TrackVolumeNormalization } from '../src/shared/services/trackVolumeNormalization.ts';
-import { StreamResolveTimeoutError } from '../src/shared/utils/streamResolveDeadline.ts';
-
-const noop = () => {};
+import { fixture, track, FixtureAudio } from './helpers/playbackFixture.mjs';
 const ref = (current) => ({ current });
 const deferred = () => {
   let resolve, reject;
@@ -37,335 +19,64 @@ const deferred = () => {
   });
   return { promise, resolve, reject };
 };
-const track = (id) => ({
-  id: 'yt_' + id,
-  title: id,
-  duration: 120,
-  source: 'youtube',
-  artist: { name: 'Fixture' },
-  album: {},
+
+test('An access error releases the first retry from both the UI and media controls', async () => {
+  for (const command of ['togglePlay', 'resumeMainAudio']) {
+    let calls = 0;
+    const f = fixture({
+      resolve: async () => {
+        if (++calls === 1) throw new Error(access.YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE);
+        return 'https://rr1.googlevideo.com/videoplayback?itag=140';
+      },
+    });
+    await f.h.api().playTrack(f.props.queueRef.current[0]);
+    await f.h.flush();
+    assert.equal(f.h.api().playbackPhase, 'failed');
+    assert.equal(f.h.api().isTransitioningTrackRef.current, false);
+    f.h.api()[command]();
+    await f.h.flush();
+    assert.equal(calls, 2);
+    assert.equal(f.audio.plays, 1);
+    assert.equal(f.h.api().isLoadingTrack, false);
+    f.h.unmount();
+  }
 });
-class FixtureAudio extends EventTarget {
-  src = '';
-  currentTime = 0;
-  duration = 120;
-  readyState = 0;
-  paused = true;
-  ended = false;
-  error = null;
-  seeking = false;
-  playbackRate = 1;
-  volume = 0.8;
-  muted = false;
-  plays = 0;
-  buffered = { length: 0 };
-  get currentSrc() {
-    return this.src;
-  }
-  play() {
-    this.plays++;
-    return this.playResult?.() ?? Promise.resolve();
-  }
-  pause() {
-    this.paused = true;
-  }
-  load() {}
-  getAttribute(key) {
-    return key === 'src' ? this.src : null;
-  }
-  removeAttribute(key) {
-    if (key === 'src') this.src = '';
-  }
-}
-function fixture({
-  resolve = async () => 'https://rr1.googlevideo.com/videoplayback?itag=140',
-  queue = [track('one'), track('two')],
-  shuffled = false,
-  initialPlayback = null,
-  native = false,
-  realCrossfade = false,
-  realDeadline = false,
-  cacheService = null,
-  offline = {},
-  now = () => performance.now(),
-} = {}) {
-  const nativeLoads = [],
-    nativePlans = [],
-    statistics = [],
-    qualityEvents = [];
-  let nativeListener;
-  const transport = {
-    addListener: async (_, listener) => {
-      nativeListener = listener;
-      return { remove: async () => {} };
-    },
-    loadAudio: async (options) => {
-      nativeLoads.push(options);
-    },
-    setPlaybackQueue: async (options) => {
-      nativePlans.push(options);
-      return { handled: true };
-    },
-    controlAudio: async () => ({ handled: true }),
-    storeAudioChunk: async () => ({ url: 'file:///test.audio' }),
-  };
-  const audio = new FixtureAudio(),
-    bridgeCalls = [],
-    toasts = [],
-    history = [],
-    background = [];
-  const audioPool = [audio];
-  let createdAudio = 0;
-  const normalization = new TrackVolumeNormalization({ getItem: () => 'true', setItem: noop });
-  const props = {
-    initialPlayback,
-    queue,
-    queueIndex: initialPlayback?.queueIndex ?? 0,
-    queueRef: ref(queue),
-    queueIndexRef: ref(initialPlayback?.queueIndex ?? 0),
-    setQueue(value) {
-      props.queueRef.current = typeof value === 'function' ? value(props.queueRef.current) : value;
-    },
-    setQueueIndex(value) {
-      props.queueIndexRef.current = value;
-    },
-    repeatModeRef: ref('none'),
-    isShuffleRef: ref(shuffled),
-    shuffleCycleRef: ref(new shuffle.ShuffleCycle()),
-    isWaveActive: false,
-    setIsWaveActive: noop,
-    isWaveActiveRef: ref(false),
-    isWaveStartingRef: ref(false),
-    stopWave: noop,
-    waveMoodRef: ref('flow'),
-    fetchMoreWaveTracks: async () => {},
-    recordWavePlayback: noop,
-    observeWavePlayback: noop,
-    volumeRef: ref(0.8),
-    isMutedRef: ref(false),
-    crossfadeDurationRef: ref(0),
-    isCrossfadingRef: ref(false),
-    isScrobblingRef: ref(false),
-    fadeIn: noop,
-    fadeOut: noop,
-    cancelFade: noop,
-    shouldStopOnTrackEnd: () => false,
-    sleepTimerModeRef: ref('off'),
-    stopSnippetRef: ref(noop),
-    isSnippetPlayingRef: ref(false),
-    refreshCachedTracks: async () => {},
-    audioRef: ref(null),
-    playTrackRef: ref(null),
-  };
-  const bindings = {
-    './waveQuality.ts': {
-      logWaveQuality: (event) => qualityEvents.push(event),
-      WaveQualityEpisode: class extends WaveQualityEpisode {
-        constructor(track, id, emit) {
-          super(track, id, emit);
-        }
-      },
-    },
-    '../types/musicDomain.ts': {
-      source: new URL('../src/shared/types/musicDomain.ts', import.meta.url),
-    },
-    '../utils/playbackIntent.ts': playbackIntent,
-    '../utils/playbackDiagnostics.ts': {
-      source: new URL('../src/shared/utils/playbackDiagnostics.ts', import.meta.url),
-    },
-    '../utils/playbackQueueOrder': queueOrder,
-    '../utils/tastePolicy': tastePolicy,
-    '../utils/boundedCache': { BoundedMap, BoundedSet },
-    './shuffleCycle.ts': shuffle,
-    './queueEntry.ts': queueEntries,
-    '../utils/queueEntry': queueEntries,
-    '../utils/queueEntry.ts': queueEntries,
-    '../utils/audioProgressWatchdog': { AudioProgressWatchdog },
-    '../services/playerStreamResolution': {
-      source: new URL('../src/shared/services/playerStreamResolution.ts', import.meta.url),
-    },
-    '../utils/playerQueueSelection': {
-      source: new URL('../src/shared/utils/playerQueueSelection.ts', import.meta.url),
-    },
-    '../services/playerCachedSource': {
-      source: new URL('../src/shared/services/playerCachedSource.ts', import.meta.url),
-    },
-    './playbackTaskScope': {
-      source: new URL('../src/shared/services/playbackTaskScope.ts', import.meta.url),
-    },
-    './useYouTubeAvailability': { useYouTubeAvailability: () => false },
-    '../services/youtubeAvailability': {
-      isYouTubePlaybackDisabled: () => false,
-      subscribeYouTubeAvailability: () => noop,
-      isYouTubeItemDisabled: () => false,
-      availableQueueIndex: (q, i) => (i >= 0 && i < q.length ? i : -1),
-    },
-    '../utils/cachedAudioFailure': { isCachedAudioDecodeError: () => false },
-    '../utils/streamResolveError': networkFailures,
-    '../utils/streamResolveDeadline': realDeadline
-      ? { source: new URL('../src/shared/utils/streamResolveDeadline.ts', import.meta.url) }
-      : { StreamResolveTimeoutError, withStreamResolveDeadline: (promise) => promise },
-    'hls.js': {
-      __esModule: true,
-      default: class {
-        static isSupported() {
-          return false;
-        }
-      },
-    },
-    '../utils/hlsRecovery': { HlsRecoveryBudget },
-    '../utils/audioStartup': {
-      source: new URL('../src/shared/utils/audioStartup.ts', import.meta.url),
-    },
-    '../services/audioCrossfade': {
-      AudioCrossfade: realCrossfade
-        ? AudioCrossfade
-        : class {
-            stop() {}
-            owns() {
-              return false;
-            }
-            start() {
-              return false;
-            }
-          },
-    },
-    '../services/trackVolumeNormalization': {
-      trackVolumeNormalization: () =>
-        realCrossfade ? normalization : { prepare: noop, release: noop },
-    },
-    '../services/createPlayerAudio': {
-      preparePlayerAudio: (target, track) => {
-        if (realCrossfade) normalization.prepare(target, track);
-      },
-      releasePlayerAudio: (target) => {
-        if (realCrossfade) normalization.release(target);
-      },
-      createPlayerAudio: () => {
-        if (!realCrossfade) {
-          const current = createdAudio++ === 0 ? audio : new FixtureAudio();
-          if (!audioPool.includes(current)) audioPool.push(current);
-          return current;
-        }
-        const current = createdAudio++ === 0 ? audio : new FixtureAudio();
-        if (!audioPool.includes(current)) audioPool.push(current);
-        current.playResult = () => {
-          current.paused = false;
-          current.readyState = 4;
-          current.dispatchEvent(new Event('play'));
-          current.startEventVolume = current.volume;
-          current.dispatchEvent(new Event('playing'));
-          return Promise.resolve();
-        };
-        return current;
-      },
-    },
-    '../utils/formatters.ts': {
-      detectTrackSource: (t) =>
-        t.source || (String(t.id).startsWith('yt_') ? 'youtube' : 'soundcloud'),
-    },
-    '../utils/formatters': {
-      detectTrackSource: (t) => t.source,
-      resolveTrackCover: () => '',
-      toDesktopMediaUrl: (url) => url,
-    },
-    '../utils/youtubeAccessHint': { emitYouTubeAccessIssue: () => false },
-    '../utils/youtubeAudioAccessError': access,
-    '../bridge/platformBridge': {
-      platformBridge: {
-        getNativePlaybackClient: () => 'A'.repeat(32),
-        recordPlaybackSession: async (data) => {
-          statistics.push(data);
-        },
-        getFullStreamUrl(t, options, signal) {
-          bridgeCalls.push(t.id);
-          return resolve(t, options, signal);
-        },
-        addListeningHistory: async (data) => {
-          history.push(data);
-        },
-      },
-    },
-    '../services/audioCacheService': {
-      AudioCacheService,
-      audioCacheService: cacheService || {
-        clear: noop,
-        setPlaybackActive: noop,
-        getCachedBlobUrl: () => null,
-        setPinnedUrl: noop,
-        prefetchTrack: (t) => background.push(['prefetch', t.id]),
-        setPlaybackBuffering: (b) => background.push(['buffering', b]),
-        getOrFetchBlobUrl: async (id) => {
-          background.push(['blob', id]);
-          return null;
-        },
-      },
-    },
-    '../services/offlineCacheService': {
-      offlineCacheService: {
-        getCachedTrackUrl: async () => null,
-        releaseUnusedTrackUrls: noop,
-        ownsBlobUrl: () => false,
-        ...offline,
-      },
-    },
-    '../context/ToastContext': { emitToast: (message) => toasts.push(message) },
-    '../utils/logger': { logger: { debug: noop, warn: noop } },
-    '../services/playbackLogger': { PlaybackLogger: { info: noop, warn: noop, error: noop } },
-    '../utils/audioUrlValidator': urls,
-    '../utils/crossfade': fade,
-    '../utils/playbackRecovery': recovery,
-    '../context/audioTypes': { DEFAULT_TRACK_DURATION: 180, STREAM_URL_MAX_AGE_MS: 300000 },
-    '../utils/audioVolume': volume,
-    '../utils/audioBuffer': buffering,
-    '../utils/listeningTime': listening,
-    '../utils/shuffleCycle': shuffle,
-  };
-  Object.defineProperty(bindings, '../utils/streamResolveDeadline.ts', {
-    get: () => bindings['../utils/streamResolveDeadline'],
-    set: (value) => {
-      bindings['../utils/streamResolveDeadline'] = value;
+
+test('A retry during room preparation stays silent until the shared start', async () => {
+  let calls = 0;
+  const f = fixture({
+    resolve: async () => {
+      if (++calls === 1) throw networkFailures.createStreamResolveError('network');
+      return 'https://rr1.googlevideo.com/videoplayback?itag=140';
     },
   });
-  const connectivity = { onLine: true },
-    window = new EventTarget();
-  const h = playbackEngineRuntime(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    bindings,
-    { window, navigator: connectivity, performance: { now }, AbortSignal },
-  );
-  h.render(props);
-  return {
-    h,
-    audio,
-    audioPool,
-    props,
-    window,
-    connectivity,
-    background,
-    toasts,
-    bridgeCalls,
-    bindings,
-    history,
-    nativeLoads,
-    nativePlans,
-    statistics,
-    qualityEvents,
-    nativeEmit(event, state = {}) {
-      nativeListener({
-        audioId: audio.audioId,
-        version: nativeLoads.at(-1)?.version ?? 1,
-        event,
-        position: 0,
-        duration: 120,
-        buffered: 50,
-        playing: event === 'playing',
-        prepared: true,
-        ...state,
-      });
-    },
-  };
-}
+  f.props.roomFollowerRef = ref(true);
+  const queue = f.props.queueRef.current;
+  f.h.api().preparePlayback(queue[0], queue, 0);
+  await f.h.flush();
+  assert.equal(f.h.api().playbackPhase, 'waiting-network');
+  f.h.fireTimers(2000);
+  await f.h.flush();
+  f.audio.readyState = 4;
+  f.audio.dispatchEvent(new Event('canplay'));
+  await f.h.flush();
+  assert.equal(calls, 2);
+  assert.equal(f.audio.plays, 0);
+  assert.equal(f.h.api().isPlaybackReady(), true);
+  f.h.api().resumeMainAudio();
+  await f.h.flush();
+  assert.equal(f.audio.plays, 1);
+  f.h.unmount();
+});
+
+test('Unavailable final recording does not promise a nonexistent next track', async () => {
+  const f = fixture({ resolve: async () => '' });
+  await f.h.api().playTrack(f.props.queueRef.current[1]);
+  await f.h.flush();
+  assert.ok(f.toasts.some((message) => message.includes('недоступен')));
+  assert.ok(!f.toasts.some((message) => message.includes('Включаем следующий')));
+  f.h.unmount();
+});
 
 test('A pending final track cannot restart an exhausted ordered or shuffled queue', async () => {
   for (const shuffled of [false, true]) {
@@ -407,8 +118,7 @@ test('A late play rejection cannot mark a newer playing track as paused', async 
   f.audio.paused = false;
   f.audio.dispatchEvent(new Event('playing'));
   await f.h.flush();
-  f.audio.paused = true;
-  f.h.api().setIsPlaying(false);
+  f.h.api().pauseMainAudio();
   await f.h.flush();
   const previous = deferred();
   f.audio.playResult = () => previous.promise;
@@ -680,6 +390,38 @@ test('Pausing and resuming a healthy source never records another listening star
   f.h.unmount();
 });
 
+test('A verification gate during URL recovery releases the media and keeps the selected entry', async () => {
+  const f = fixture({
+    resolve: async (_track, options) => {
+      if (options.forceRefresh) throw new Error(access.YOUTUBE_AUDIO_BOT_CHECK);
+      return 'https://rr1.googlevideo.com/videoplayback?itag=140';
+    },
+  });
+  const hints = [];
+  f.bindings['../utils/youtubeAccessHint'].emitYouTubeAccessIssue = (issue) => {
+    hints.push(issue);
+    return false;
+  };
+  await f.h.api().playTrack(f.props.queueRef.current[0]);
+  await f.h.flush();
+  f.audio.paused = false;
+  f.audio.dispatchEvent(new Event('playing'));
+  f.audio.error = { code: 4 };
+  f.audio.dispatchEvent(new Event('error'));
+  await f.h.flush();
+  f.h.fireTimers(300);
+  await f.h.flush();
+  assert.equal(f.h.api().playbackPhase, 'failed');
+  assert.equal(f.h.api().isPlaying, false);
+  assert.equal(f.audio.src, '');
+  assert.equal(f.audio.paused, true);
+  assert.equal(f.props.queueIndexRef.current, 0);
+  assert.equal(hints[0].reason, 'verification-required');
+  assert.equal(hints[0].trackId, f.h.api().currentTrack.id);
+  assert.ok(f.toasts.some((message) => message.includes('подтвердить, что вы не бот')));
+  f.h.unmount();
+});
+
 test('Pausing during URL recovery prevents its late stream from restarting the track', async () => {
   const response = deferred();
   let requests = 0;
@@ -926,6 +668,193 @@ test('Whole player uses real overlap ownership until the new audio finishes its 
   assert.equal(f.props.isCrossfadingRef.current, false);
   assert.equal(f.audio.paused, true);
   assert.equal(incoming.volume, 0.8);
+  f.h.unmount();
+});
+
+test('A repeat needs actual progress on the next play, including a manual restart', async () => {
+  for (const mode of ['sleep', 'repeat', 'restart']) {
+    let now = 0;
+    const f = fixture({ queue: [track('one')], realCrossfade: true, now: () => now });
+    f.props.isScrobblingRef.current = true;
+    f.props.repeatModeRef.current = 'one';
+    f.props.shouldStopOnTrackEnd = () => mode === 'sleep';
+    f.h.render(f.props);
+    let updates = 0;
+    f.window.addEventListener('soso:history-updated', () => updates++);
+    await f.h.api().playTrack(f.props.queueRef.current[0]);
+    await f.h.flush();
+    assert.equal(updates, 1);
+    const advance = (seconds) => {
+      now += seconds * 1000;
+      f.audio.currentTime += seconds;
+      f.audio.dispatchEvent(new Event('timeupdate'));
+    };
+    advance(mode === 'restart' ? 119 : 120);
+    if (mode === 'restart') f.h.api().prevTrack();
+    else {
+      f.audio.paused = true;
+      f.audio.ended = true;
+      f.audio.dispatchEvent(new Event('ended'));
+    }
+    await f.h.flush();
+    const first = f.statistics.at(-1);
+    assert.equal(first.completed, true);
+    assert.equal(first.repeated, false);
+    if (mode === 'sleep') {
+      assert.equal(f.audio.plays, 1);
+      f.audio.ended = false;
+      f.audio.currentTime = 0;
+      f.h.api().resumeMainAudio();
+      await f.h.flush();
+      advance(30);
+      assert.notEqual(f.statistics.at(-1).sessionId, first.sessionId);
+      assert.equal(f.statistics.at(-1).repeated, true);
+      assert.equal(updates, 2);
+    } else {
+      advance(15);
+      assert.notEqual(f.statistics.at(-1).sessionId, first.sessionId);
+      assert.equal(f.statistics.at(-1).repeated, false);
+      advance(15);
+      assert.equal(f.statistics.at(-1).repeated, true);
+    }
+    f.h.unmount();
+  }
+});
+
+test('Only explicit Next marks a skip, not a restart, teardown or natural end after a seek', async () => {
+  for (const action of ['restart', 'unmount', 'ended', 'next']) {
+    let now = 0;
+    const f = fixture({ realCrossfade: true, now: () => now });
+    f.props.isScrobblingRef.current = true;
+    await f.h.api().playTrack(f.props.queueRef.current[0]);
+    await f.h.flush();
+    now = 5000;
+    f.audio.currentTime = 5;
+    f.audio.dispatchEvent(new Event('timeupdate'));
+    if (action === 'next') await f.h.api().nextTrack();
+    if (action === 'restart') f.h.api().prevTrack();
+    if (action === 'ended') {
+      f.audio.currentTime = f.audio.duration;
+      f.audio.paused = true;
+      f.audio.ended = true;
+      f.audio.dispatchEvent(new Event('ended'));
+    }
+    f.h.unmount();
+    const saved = f.statistics.at(-1);
+    assert.equal(saved.playedSeconds, 5, action);
+    assert.equal(saved.completed, false, action);
+    assert.equal(saved.skipped, action === 'next', action);
+  }
+});
+
+test('Manual Next uses the accepted Wave reaction once, independent of crossfade', async () => {
+  for (const [seconds, reaction, skipped, completed] of [
+    [1, 0, false, false],
+    [1, -0.6, true, false],
+    [17.99, -0.35, true, false],
+    [18, 0, false, false],
+    [95, 0, false, false],
+    [96, 0.2, false, true],
+    [115, 0.35, false, true],
+  ])
+    for (const fade of [0, 4]) {
+      let now = 0;
+      const f = fixture({ realCrossfade: true, now: () => now });
+      const calls = [];
+      f.props.isScrobblingRef.current = true;
+      f.props.waveMoodRef.current = 'default';
+      f.props.crossfadeDurationRef.current = fade;
+      f.props.recordWavePlayback = (...args) => {
+        calls.push(args);
+        return reaction;
+      };
+      f.h.render(f.props);
+      await f.h.api().playTrack(f.props.queueRef.current[0], undefined, true);
+      await f.h.flush();
+      now = seconds * 1000;
+      f.audio.currentTime = seconds;
+      f.audio.dispatchEvent(new Event('timeupdate'));
+      await f.h.api().nextTrack();
+      await f.h.flush();
+      assert.deepEqual(
+        calls.map((call) => call.slice(1, 4)),
+        [[seconds, 120, 'skip']],
+      );
+      const last = f.statistics.at(-1);
+      assert.equal(last.skipped, skipped);
+      assert.equal(last.completed, completed);
+      assert.equal(last.tasteNeutral, !skipped && !completed);
+      f.h.unmount();
+    }
+});
+
+test('Dislike advances without a second reaction and preserves measured time', async () => {
+  for (const seconds of [5, 31, 96, 119]) {
+    let now = 0;
+    const f = fixture({ realCrossfade: true, now: () => now });
+    f.props.isScrobblingRef.current = true;
+    f.props.crossfadeDurationRef.current = 0;
+    f.props.recordWavePlayback = () => assert.fail('dislike already supplied feedback');
+    f.h.render(f.props);
+    await f.h.api().playTrack(f.props.queueRef.current[0], undefined, true);
+    await f.h.flush();
+    now = seconds * 1000;
+    f.audio.currentTime = seconds;
+    f.audio.dispatchEvent(new Event('timeupdate'));
+    await f.h.api().nextTrack('dislike');
+    await f.h.flush();
+    const last = f.statistics.at(-1);
+    assert.deepEqual(
+      [last.playedSeconds, last.skipped, last.completed, last.tasteNeutral],
+      [seconds, false, false, true],
+    );
+    f.h.unmount();
+  }
+});
+
+test('A failed final save retries the same session once even if both attempts fail', async () => {
+  for (const permanent of [false, true]) {
+    let now = 0;
+    const f = fixture({ realCrossfade: true, now: () => now });
+    f.props.isScrobblingRef.current = true;
+    const attempts = [];
+    f.bindings['../bridge/platformBridge'].platformBridge.recordPlaybackSession = async (
+      update,
+    ) => {
+      attempts.push(update);
+      if (permanent || attempts.length === 1) throw Error('lost reply');
+    };
+    const first = f.props.queueRef.current[0];
+    await f.h.api().playTrack(first);
+    await f.h.flush();
+    now = 5000;
+    f.audio.currentTime = 5;
+    f.audio.dispatchEvent(new Event('timeupdate'));
+    await f.h.api().nextTrack();
+    await f.h.flush();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[0].track.id, first.id);
+    assert.equal(attempts[0].skipped, true);
+    assert.deepEqual(attempts[0], attempts[1]);
+    f.h.unmount();
+  }
+});
+
+test('A paused timeupdate before pause preserves the final fraction at the threshold', async () => {
+  let now = 0;
+  const f = fixture({ realCrossfade: true, now: () => now });
+  f.props.isScrobblingRef.current = true;
+  await f.h.api().playTrack(f.props.queueRef.current[0]);
+  await f.h.flush();
+  now = 29750;
+  f.audio.currentTime = 29.75;
+  f.audio.dispatchEvent(new Event('timeupdate'));
+  f.audio.paused = true;
+  now = 30000;
+  f.audio.currentTime = 30;
+  f.audio.dispatchEvent(new Event('timeupdate'));
+  f.audio.dispatchEvent(new Event('pause'));
+  assert.equal(f.statistics.at(-1).playedSeconds, 30);
   f.h.unmount();
 });
 
@@ -1540,6 +1469,35 @@ async function prefetchTick(f, seconds = 2) {
 }
 const prefetched = (f) => f.background.filter((row) => row[0] === 'prefetch').map((row) => row[1]);
 
+test('Twelve simulated hours hidden keep the media clock live without progress renders', async () => {
+  let now = 0;
+  const queue = [track('long'), track('after')];
+  const seconds = 12 * 3600;
+  queue[0].duration = seconds + 60;
+  const f = await bufferedFixture({ queue, now: () => now });
+  f.audio.duration = seconds + 60;
+  f.audio.buffered = { length: 1, start: () => 0, end: () => seconds + 60 };
+  const engine = f.h.engine();
+  engine.setPresentationVisible(false);
+  let renders = 0;
+  const stop = engine.subscribe(() => renders++);
+  for (let i = 1; i <= seconds * 4; i++) {
+    now += 250;
+    f.audio.currentTime = i / 4;
+    f.audio.dispatchEvent(new Event('timeupdate'));
+    await Promise.resolve();
+  }
+  assert.equal(engine.getControls().getPlaybackPosition(), seconds);
+  assert.equal(renders, 0);
+  engine.setPresentationVisible(true);
+  await f.h.flush();
+  assert.equal(f.h.api().currentTime, seconds);
+  assert.equal(renders, 1);
+  assert.equal(f.audio.plays, 1);
+  stop();
+  f.h.unmount();
+});
+
 test('Shuffle prefetch matches actual next songs without consuming the announced order', async () => {
   const queue = ['current', 'array-neighbor', 'actual-second', 'actual-first'].map(track);
   const f = await bufferedFixture({ queue, shuffled: true });
@@ -1998,6 +1956,48 @@ function hlsStartupFixture() {
   f.bindings['../services/audioCacheService'].AudioCacheService.isHlsUrl = () => true;
   return { ...f, requests, sources, instances };
 }
+test('A rejected snippet manifest reports once to its owner and never retries the main track', () => {
+  const f = hlsStartupFixture();
+  const snippet = new FixtureAudio();
+  const failures = [];
+  const slot = { current: null };
+  const owner = {
+    signal: new AbortController().signal,
+    isCurrent: () => true,
+    onFailure: (reason) => failures.push(reason),
+  };
+  f.h
+    .api()
+    .loadStreamIntoAudio(
+      snippet,
+      slot,
+      'https://playback.media-streaming.soundcloud.cloud/fixture/playlist.m3u8',
+      0,
+      true,
+      'snippet',
+      false,
+      owner,
+    );
+  const callbacks = f.instances[0].callbacks;
+  const error = {
+    type: 'network',
+    fatal: true,
+    details: 'manifestLoadError',
+    response: { code: 403 },
+  };
+  snippet.paused = false;
+  callbacks.get('error')('error', error);
+  callbacks.get('error')('error', error);
+  callbacks.get('manifest')();
+  f.h.fireTimers(8000);
+  assert.deepEqual(failures, ['network']);
+  assert.equal(snippet.paused, true);
+  assert.equal(snippet.plays, 0);
+  assert.equal(slot.current, null);
+  assert.equal(f.requests.length, 0);
+  f.h.unmount();
+});
+
 test('Actual hook recovers HLS before its first manifest, tries another rendition, then preserves the queue', async () => {
   const f = hlsStartupFixture();
   await f.h.api().playTrack(f.props.queueRef.current[0]);
@@ -2010,6 +2010,8 @@ test('Actual hook recovers HLS before its first manifest, tries another renditio
   assert.equal(f.requests.length, 2);
   assert.equal(f.requests[1].forceRefresh, true);
   assert.equal(f.requests[1].preferAlternateFormat, true);
+  f.instances[0].callbacks.get('manifest')();
+  assert.equal(f.audio.plays, 0, 'An expired manifest cannot start its replacement');
   f.h.fireTimers(8000);
   await f.h.flush();
   assert.equal(f.requests.length, 2);
@@ -2063,6 +2065,57 @@ function sharedPrefetchFixture(t, options = {}) {
   });
   return { ...f, cache, requests };
 }
+
+test('Empty results suppress only speculative work, expire, and clear after session changes', async (t) => {
+  let now = 0,
+    calls = 0;
+  t.mock.method(Date, 'now', () => now);
+  const resolver = new SharedStreamResolver();
+  const lookup = (options = { prefetch: true }, url = '') =>
+    resolver.resolve(track('absent'), options, undefined, async () => {
+      calls++;
+      return url;
+    });
+  await lookup();
+  for (let i = 1; i <= 19; i++) {
+    now += 15000;
+    await lookup();
+  }
+  assert.equal(calls, 1);
+  now += 15000;
+  await lookup();
+  assert.equal(calls, 2);
+  await lookup({ allowSessionRecovery: true }, 'playing');
+  await lookup();
+  assert.equal(calls, 4);
+  await lookup({ allowAccountFallback: true });
+  assert.equal(calls, 5);
+  resolver.invalidate();
+  await lookup();
+  assert.equal(calls, 6);
+});
+
+test('Prefetch remembers access denials but not lost connections', async () => {
+  const resolver = new SharedStreamResolver();
+  const song = track('blocked');
+  const lookup = (task) => resolver.resolve(song, { prefetch: true }, undefined, task);
+  await assert.rejects(
+    lookup(async () => {
+      throw networkFailures.createStreamResolveError('network');
+    }),
+  );
+  await assert.rejects(
+    lookup(async () => {
+      throw new Error(access.YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE);
+    }),
+  );
+  assert.equal(await lookup(async () => assert.fail('denied prefetch repeated')), '');
+  assert.equal(
+    await resolver.resolve(song, { allowAccountFallback: true }, undefined, async () => 'ok'),
+    'ok',
+  );
+  assert.equal(await lookup(async () => 'ready'), 'ready');
+});
 
 test('selecting an in-flight prefetched track keeps one transport and promotes session recovery', async (t) => {
   const f = sharedPrefetchFixture(t);
@@ -2192,7 +2245,9 @@ test('Engine snapshots are stable until a change and disposal/remount own all re
   const afterDispose = notifications;
   f.audio.paused = false;
   f.audio.dispatchEvent(new Event('playing'));
-  engine.transition('playing');
+  const disposed = engine.getSnapshot();
+  await f.h.api().playTrack(f.props.queueRef.current[1]);
+  assert.equal(engine.getSnapshot(), disposed);
   await Promise.resolve();
   assert.equal(notifications, afterDispose);
   assert.equal(f.h.timers(), 0);
@@ -2217,17 +2272,21 @@ test('Engine attributes one measured Wave episode across playback, repeated play
     waveRecommendation: recommendation,
     recordingId: 'rec:youtube:canonical',
   };
-  const f = fixture({ queue: [first, track('next')] });
+  const f = fixture({
+    queue: [first, track('next')],
+    resolve: async (item) => 'https://rr1.googlevideo.com/videoplayback?itag=140&track=' + item.id,
+  });
   await f.h.api().playTrack(first);
   await f.h.flush();
-  assert.equal(f.h.api().getCurrentRecording().id, first.recordingId);
-  assert.equal(f.h.api().getPlayableSource().recordingId, first.recordingId);
+  assert.equal(f.h.api().currentTrack.recordingId, first.recordingId);
+  assert.ok(f.audio.src.endsWith(first.id));
   f.audio.paused = false;
   f.audio.dispatchEvent(new Event('playing'));
   f.audio.dispatchEvent(new Event('playing'));
   await f.h.api().nextTrack();
   await f.h.flush();
   const events = f.qualityEvents;
+  assert.equal(events.find((e) => e.event === 'started')?.recordingId, first.recordingId);
   assert.equal(events.filter((e) => e.event === 'selected').length, 1);
   assert.equal(events.filter((e) => e.event === 'started').length, 1);
   assert.equal(events.filter((e) => e.event === 'outcome').length, 1);
@@ -2317,6 +2376,29 @@ test('Prepared crossfade starts silent before the incoming play event', async (t
   f.h.unmount();
 });
 
+test('Explicit pause during a prepared transition wins over a late play promise', async () => {
+  for (const outcome of ['resolve', 'reject']) {
+    const f = await bufferedFixture();
+    await prefetchTick(f);
+    const prepared = f.audioPool[1];
+    prepared.readyState = 4;
+    const start = deferred();
+    prepared.playResult = () => start.promise;
+    await f.h.api().nextTrack();
+    await f.h.flush();
+    assert.equal(f.props.audioRef.current, prepared);
+    f.h.api().pauseMainAudio();
+    const requests = f.bridgeCalls.length;
+    start[outcome](new Error('cancelled play'));
+    await f.h.flush();
+    assert.equal(f.bridgeCalls.length, requests);
+    assert.equal(f.h.api().isPlaying, false);
+    assert.equal(f.h.api().playbackPhase, 'paused');
+    assert.equal(f.h.api().isLoadingTrack, false);
+    f.h.unmount();
+  }
+});
+
 test('Prepared pending playback is protected by a startup deadline', async () => {
   const f = await bufferedFixture();
   await prefetchTick(f);
@@ -2382,3 +2464,78 @@ test('Returning to the original next target releases the obsolete prepared eleme
   assert.equal(obsolete.src, '', 'queue changes must not retain audio for the wrong successor');
   f.h.unmount();
 });
+
+test('A format error on silent lookahead repairs just that URL and transfers the warm element', async () => {
+  const options = [];
+  const f = await bufferedFixture({
+    resolve: async (track, settings) => {
+      options.push({ ...settings });
+      return 'https://rr1.googlevideo.com/videoplayback?itag=140&attempt=' + options.length;
+    },
+  });
+  await prefetchTick(f);
+  const bad = f.audioPool[1];
+  bad.error = { code: 4 };
+  bad.dispatchEvent(new Event('error'));
+  await f.h.flush();
+  assert.equal(options.length, 3);
+  assert.equal(options[2].prefetch, true);
+  assert.equal(options[2].forceRefresh, true);
+  assert.ok(!options[2].allowSessionRecovery);
+  assert.equal(f.audio.paused, false);
+  const fixed = f.audioPool[2];
+  fixed.readyState = 4;
+  f.audio.dispatchEvent(new Event('stalled'));
+  f.audio.dispatchEvent(new Event('waiting'));
+  f.audio.dispatchEvent(new Event('playing'));
+  await f.h.api().nextTrack();
+  await f.h.flush();
+  assert.equal(f.props.audioRef.current, fixed);
+  assert.equal(options.length, 3);
+  assert.deepEqual(f.toasts, []);
+  f.h.unmount();
+});
+
+test('Two failed silent sources cannot feed the stale URL to an active click or loop retries', async () => {
+  const options = [];
+  const f = await bufferedFixture({
+    resolve: async (track, settings) => {
+      options.push({ ...settings });
+      return 'https://rr1.googlevideo.com/videoplayback?itag=140&attempt=' + options.length;
+    },
+  });
+  await prefetchTick(f);
+  for (const index of [1, 2]) {
+    const audio = f.audioPool[index];
+    audio.error = { code: 4 };
+    audio.dispatchEvent(new Event('error'));
+    await f.h.flush();
+  }
+  await prefetchTick(f, 3);
+  assert.equal(options.length, 3);
+  await f.h.api().nextTrack();
+  await f.h.flush();
+  assert.equal(options.length, 4);
+  assert.equal(options[3].forceRefresh, true);
+  assert.equal(options[3].allowSessionRecovery, true);
+  assert.deepEqual(f.toasts, []);
+  f.h.unmount();
+});
+
+for (const state of [1, 4])
+  test('Partial handoff or warm handoff after pause (readyState ' + state + ')', async () => {
+    const f = await bufferedFixture();
+    await prefetchTick(f);
+    const next = f.audioPool[1];
+    next.readyState = state;
+    const url = next.src,
+      calls = f.bridgeCalls.length;
+    if (state === 4) f.h.api().pauseMainAudio();
+    await f.h.api().nextTrack();
+    await f.h.flush();
+    assert.equal(f.props.audioRef.current, next);
+    assert.ok(url);
+    assert.equal(next.src, url);
+    assert.equal(f.bridgeCalls.length, calls);
+    f.h.unmount();
+  });

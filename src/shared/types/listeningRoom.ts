@@ -27,6 +27,8 @@ export type RoomSession = {
   playback?: RoomPlayback;
   revision?: number;
   latencyMs?: number;
+  skipVotes?: string[] | null;
+  memberLatency?: Record<string, number>;
 };
 export type RoomSyncDecision = {
   action: 'none' | 'load' | 'prepare' | 'buffer' | 'play' | 'pause' | 'seek';
@@ -54,6 +56,8 @@ export type RoomRequest =
         source?: string;
         entryId?: string;
         ready: boolean;
+        failed?: boolean;
+        duration?: number;
         ended?: boolean;
         seekRevision?: number;
       };
@@ -63,6 +67,7 @@ export type RoomRequest =
       payload:
         | { action: 'enqueue'; song: RoomSong }
         | { action: 'remove'; entryId: string }
+        | { action: 'voteSkip'; entryId: string; vote: boolean }
         | { action: 'play' | 'pause' | 'next' | 'toggle' }
         | { action: 'seek'; position: number };
     }

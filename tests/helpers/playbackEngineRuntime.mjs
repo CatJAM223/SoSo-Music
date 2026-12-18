@@ -2,12 +2,40 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as queuePolicy from '../../src/shared/compute/queuePolicy.ts';
+import * as waveFeedback from '../../src/shared/utils/waveFeedback.ts';
 import * as rustCore from '../../src/shared/compute/rustCore.ts';
 
 // Exercise the production engine directly. No React lifecycle or playback logic is simulated.
 export function playbackEngineRuntime(url, bindings, globals = {}) {
   bindings['../compute/queuePolicy.ts'] ??= queuePolicy;
+  bindings['../utils/waveFeedback'] ??= waveFeedback;
   bindings['../compute/rustCore.ts'] ??= rustCore;
+  for (const module of [
+    'playbackState',
+    'playbackTransport',
+    'playbackSourceLoader',
+    'playbackSources',
+    'playbackAudioEvents',
+    'decoderProgress',
+    'progressiveAudio',
+    'playbackQueue',
+    'trackTransitions',
+    'mediaRecovery',
+    'playbackRecoveryController',
+  ]) {
+    bindings['./' + module + '.ts'] ??= {
+      source: new URL('../../src/shared/services/' + module + '.ts', import.meta.url),
+    };
+  }
+  bindings['./stallRecovery.ts'] ??= {
+    source: new URL('../../src/shared/services/stallRecovery.ts', import.meta.url),
+  };
+  bindings['./hlsAudio.ts'] ??= {
+    source: new URL('../../src/shared/services/hlsAudio.ts', import.meta.url),
+  };
+  bindings['./listeningTracker.ts'] ??= {
+    source: new URL('../../src/shared/services/listeningTracker.ts', import.meta.url),
+  };
   bindings['./preparedAudio.ts'] ??= {
     source: new URL('../../src/shared/services/preparedAudio.ts', import.meta.url),
   };
@@ -45,6 +73,26 @@ export function playbackEngineRuntime(url, bindings, globals = {}) {
     ...globals,
     require(name) {
       const aliases = {
+        './youtubeAvailability.ts': '../services/youtubeAvailability',
+        './offlineCacheService.ts': '../services/offlineCacheService',
+        './audioCrossfade.ts': '../services/audioCrossfade',
+        '../utils/playerQueueSelection.ts': '../utils/playerQueueSelection',
+        '../utils/playbackQueueOrder.ts': '../utils/playbackQueueOrder',
+        '../utils/crossfade.ts': '../utils/crossfade',
+        '../utils/cachedAudioFailure.ts': '../utils/cachedAudioFailure',
+        '../utils/streamResolveError.ts': '../utils/streamResolveError',
+        '../utils/youtubeAudioAccessError.ts': '../utils/youtubeAudioAccessError',
+        '../context/audioTypes.ts': '../context/audioTypes',
+        '../utils/audioVolume.ts': '../utils/audioVolume',
+        '../utils/audioBuffer.ts': '../utils/audioBuffer',
+        '../utils/queueEntry.ts': '../utils/queueEntry',
+        '../utils/playbackRecovery.ts': '../utils/playbackRecovery',
+        '../utils/hlsRecovery.ts': '../utils/hlsRecovery',
+        '../utils/audioStartup.ts': '../utils/audioStartup',
+        '../utils/waveFeedback.ts': '../utils/waveFeedback',
+        '../utils/listeningTime.ts': '../utils/listeningTime',
+        '../utils/tastePolicy.ts': '../utils/tastePolicy',
+        './playbackLogger.ts': '../services/playbackLogger',
         './playerStreamResolution.ts': '../services/playerStreamResolution',
         './audioCacheService.ts': '../services/audioCacheService',
         './createPlayerAudio.ts': '../services/createPlayerAudio',

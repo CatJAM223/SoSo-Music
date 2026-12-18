@@ -1,11 +1,8 @@
-const { app, BrowserWindow, session } = require('electron');
+const { fixture, ChromiumPage, network } = require('./browserFixture.cjs');
 const fs = require('node:fs');
 const path = require('node:path'),
   assert = require('node:assert/strict');
 const output = path.resolve(process.argv[2]);
-app.setPath('userData', path.join(output, 'profile'));
-app.setPath('sessionData', path.join(output, 'profile'));
-app.on('window-all-closed', () => {});
 const startedAt = performance.now();
 const operationTimings = [];
 let activeOperation = null;
@@ -24,12 +21,12 @@ function reportProgress(reason) {
 }
 const timeout = setTimeout(() => {
   reportProgress('overall timeout');
-  app.exit(1);
+  fixture.exit(1);
 }, 40000);
-app
-  .whenReady()
+fixture
+  .start()
   .then(async () => {
-    session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
+    network.onBeforeRequest((details, callback) =>
       callback({
         cancel:
           !details.url.startsWith('file://') &&
@@ -38,28 +35,19 @@ app
           !details.url.startsWith('data:'),
       }),
     );
-    const window = new BrowserWindow({
-      show: false,
-      useContentSize: true,
+    const window = new ChromiumPage({
       width: 1200,
       height: 800,
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        backgroundThrottling: false,
-        offscreen: true,
-      },
     });
     // Browser promises (notably hidden-window animation/capture work) can hang without
     // rejecting. Bound each operation and keep its source label for useful failures.
     for (const [method, budgetMs] of [
-      ['executeJavaScript', 12000],
+      ['evaluate', 12000],
       ['capturePage', 6000],
       ['loadFile', 10000],
     ]) {
-      const invoke = window.webContents[method].bind(window.webContents);
-      window.webContents[method] = async (...args) => {
+      const invoke = window[method].bind(window);
+      window[method] = async (...args) => {
         const operation = {
           index: operationTimings.length + 1,
           method,
@@ -70,47 +58,10 @@ app
           startedMs: Math.round(performance.now() - startedAt),
         };
         activeOperation = operation;
-        let timer, framePump;
+        let timer;
         try {
-          // Offscreen Chromium generates frames only when something is dirty. A
-          // double RAF can otherwise wait forever once a clip/animation stops.
-          // Request real compositor paints while a test explicitly waits on RAF;
-          // do not replace RAF with sleep or skip its layout/video assertions.
-          if (method === 'executeJavaScript' && args[0].includes('requestAnimationFrame')) {
-            window.webContents.invalidate();
-            framePump = setInterval(() => window.webContents.invalidate(), 16);
-          }
-          let paintedImage;
-          if (method === 'capturePage') {
-            // An offscreen window already supplies the composited NativeImage.
-            // Read that frame directly: a second surface-copy request can fail
-            // with UnknownVizError after a resize on headless Windows runners.
-            paintedImage = await new Promise((resolve, reject) => {
-              const [width, height] = window.getContentSize();
-              const finish = (error, image) => {
-                clearTimeout(deadline);
-                clearInterval(pump);
-                window.webContents.off('paint', painted);
-                if (error) reject(error);
-                else resolve(image);
-              };
-              const painted = (_event, _dirty, image) => {
-                const size = image.getSize();
-                if (size.width === width && size.height === height) finish(null, image);
-              };
-              const deadline = setTimeout(
-                () => finish(Error('Current-size capture frame did not paint')),
-                2000,
-              );
-              const pump = setInterval(() => window.webContents.invalidate(), 16);
-              window.webContents.on('paint', painted);
-              window.webContents.invalidate();
-            });
-            if (args[0]) paintedImage = paintedImage.crop(args[0]);
-            assert.ok(!paintedImage.isEmpty(), 'Captured offscreen frame must contain pixels');
-          }
           const result = await Promise.race([
-            paintedImage ? Promise.resolve(paintedImage) : invoke(...args),
+            invoke(...args),
             new Promise((_, reject) => {
               timer = setTimeout(
                 () =>
@@ -135,36 +86,226 @@ app
           throw error;
         } finally {
           clearTimeout(timer);
-          clearInterval(framePump);
           operation.elapsedMs = Math.round(performance.now() - startedAt) - operation.startedMs;
           operationTimings.push(operation);
           activeOperation = null;
         }
       };
     }
-    window.webContents.on('render-process-gone', (_event, details) => {
-      reportProgress('renderer gone: ' + details.reason);
-      app.exit(1);
+    window.on('crash', (error) => {
+      reportProgress(error.message);
+      fixture.exit(1);
     });
     window.on('unresponsive', () => {
       reportProgress('window unresponsive');
-      app.exit(1);
+      fixture.exit(1);
     });
     const errors = [];
-    window.webContents.on('console-message', (event) => {
+    window.on('console-message', (event) => {
       if (event.level === 'error') errors.push(event.message);
     });
     try {
       await window.loadFile(path.join(output, 'index.html'));
-      assert.equal(await window.webContents.executeJavaScript('window.fixtureComputeReady'), true);
+      assert.equal(await window.evaluate('window.fixtureComputeReady'), true);
+      if (process.argv.includes('--disliked-playlist')) {
+        await window.setContentSize(920, 620);
+        await window.exposeBinding('checkPlaylistGrid', async ({ page }) => {
+          for (const width of [1920, 1851, 960, 1200, 920]) {
+            const height = width === 920 ? 620 : 800;
+            await window.setContentSize(width, height);
+            await page.evaluate(
+              (dark) => document.documentElement.classList.toggle('dark', dark),
+              width > 1200,
+            );
+            await page.evaluate(
+              () =>
+                new Promise((resolve) =>
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                  ),
+                ),
+            );
+            const grid = page.locator('main [data-card-key]');
+            const sizes = await grid.evaluateAll((cards) =>
+              cards.map((card) => {
+                const { width, height } = card.getBoundingClientRect();
+                const label = card.querySelector('button > span:last-child');
+                const cover = card.querySelector('.aspect-square');
+                return {
+                  width,
+                  height,
+                  clipped:
+                    label &&
+                    (label.scrollWidth > label.clientWidth + 1 ||
+                      label.scrollHeight > label.clientHeight + 1),
+                  square: !cover || Math.abs(cover.clientWidth - cover.clientHeight) <= 1,
+                  icon: cover?.querySelector('svg')?.getBoundingClientRect().width || 0,
+                };
+              }),
+            );
+            assert.equal(sizes.length, 4);
+            const first = await grid.first().boundingBox();
+            assert.ok(
+              first && first.y + first.height <= height - 90,
+              'First card must fit above player',
+            );
+            for (const size of sizes) {
+              assert.ok(size.width <= 205 && size.width >= 136, JSON.stringify(size));
+              assert.ok(Math.abs(size.height - size.width - 52) <= 1, JSON.stringify(size));
+              assert.ok(!size.clipped);
+              assert.ok(size.square && size.icon <= 60, JSON.stringify(size));
+            }
+            await page.screenshot({
+              path: path.join(path.dirname(output), 'library-playlists-' + width + '.png'),
+              animations: 'disabled',
+            });
+          }
+        });
+      }
+      await window.evaluate(`(async()=>{
+        const wait=async(fn)=>{for(let i=0;i<100;i++){const value=fn();if(value)return value;await new Promise(r=>setTimeout(r,20));}throw Error('Built-in playlist timed out');};
+        const button=(container,label)=>Array.from(document.querySelectorAll(container+' button')).find(b=>b.textContent.trim()===label);
+        const bridge=window.desktopAPI;
+        window.renderDislikedPlaylistFixture();
+        const sidebar=await wait(()=>Array.from(document.querySelectorAll('aside')).find(aside=>aside.textContent.includes('Обычный плейлист')));
+        const originalPlaylists=window.desktopAPI.getPlaylists;
+        const updateSidebar=()=>window.dispatchEvent(new CustomEvent('soso:playlists-updated'));
+        const control=label=>sidebar.querySelector('button[aria-label="'+label+'"]');
+        const names=()=>Array.from(sidebar.querySelectorAll('span[title]'),el=>el.title).join(',');
+        window.desktopAPI.getPlaylists=async()=>[window.fixtureRegularPlaylist,{id:'b',name:'Блюз',track_count:8},{id:'a',name:'Джаз',track_count:3}];
+        updateSidebar();
+        await wait(()=>control('Закрепить плейлист · Джаз'));
+        const regularHeight=sidebar.querySelector('span[title="Джаз"]').closest('button').offsetHeight;
+        control('Закрепить плейлист · Джаз').click();
+        await wait(()=>names()==='Джаз,Обычный плейлист,Блюз');
+        control('Вид и сортировка').click();
+        const sort=await wait(()=>sidebar.querySelector('select'));
+        control('Искать в плейлистах').click();
+        const searchField=await wait(()=>sidebar.querySelector('input'));
+        const result=sidebar.querySelector('span[title="Джаз"]').closest('button');
+        const resultRect=result.getBoundingClientRect();
+        const settingsTop=sidebar.querySelector('[data-tour="settings-nav"]').getBoundingClientRect().top;
+        if(resultRect.top<searchField.getBoundingClientRect().bottom || resultRect.bottom>settingsTop ||
+          !result.contains(document.elementFromPoint(resultRect.left+12,resultRect.bottom-2)))
+          throw Error('Playlist result hidden with search and sort open');
+        control('Искать в плейлистах').click();
+        await wait(()=>!sidebar.querySelector('input'));
+        sort.value='count';
+        sort.dispatchEvent(new Event('change',{bubbles:true}));
+        await wait(()=>names()==='Джаз,Блюз,Обычный плейлист');
+        control('По убыванию').click();
+        await wait(()=>names()==='Джаз,Обычный плейлист,Блюз');
+        control('Компактный список').click();
+        await wait(()=>sidebar.querySelector('span[title="Джаз"]').closest('button').offsetHeight<regularHeight);
+        control('Искать в плейлистах').click();
+        const field=await wait(()=>sidebar.querySelector('input'));
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'БЛЮ');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+        await wait(()=>names()==='Блюз');
+        field.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        await wait(()=>names()==='Джаз,Обычный плейлист,Блюз' && document.activeElement===control('Искать в плейлистах'));
+        const prefs=()=>JSON.parse(localStorage.getItem('soso_sidebar_playlists_v1'));
+        await wait(()=>prefs().compact && prefs().sort==='count' && !prefs().descending && prefs().pinned[0]==='a');
+        window.desktopAPI.getPlaylists=originalPlaylists;
+        updateSidebar();
+        await wait(()=>names()==='Обычный плейлист' && !prefs().pinned.length);
+        if(document.querySelector('main h1')?.textContent!=='Главная')throw Error('Sidebar controls triggered navigation');
+        control('Компактный список').click();
+        await wait(()=>!prefs().compact);
+        sort.value='default';
+        sort.dispatchEvent(new Event('change',{bubbles:true}));
+        control('Вид и сортировка').click();
+        if(sidebar.textContent.includes('Не нравится'))throw Error('Built-in playlist appeared in the sidebar');
+        if(document.querySelector('main')?.textContent.includes('Не нравится'))throw Error('Built-in playlist appeared in the home feed');
+        Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.startsWith('Моя музыка')).click();
+        await wait(()=>button('main','Не нравится'));
+        await window.checkPlaylistGrid?.();
+        const card=await wait(()=>button('main','Не нравится'));
+        const cards=Array.from(document.querySelectorAll('main [data-card-key]'));
+        if(cards.length!==4||!cards[0].textContent.includes('Новый плейлист')||!cards[1].textContent.includes('Обычный плейлист')||!cards[2].contains(card)||cards[3].textContent.trim()!=='Не учитывать во вкусе')throw Error('Expected only the two feedback playlists after user playlists');
+        if(card.querySelector('img')||!card.querySelector('svg[aria-hidden="true"]'))throw Error('Built-in playlist cover should be a decorative icon');
+        const sidebarCount=Array.from(document.querySelectorAll('aside span')).find(span=>span.firstChild?.textContent.trim()==='Плейлисты');
+        if(sidebarCount?.lastElementChild?.textContent.trim()!=='1')throw Error('Built-in playlist counted as a user playlist');
+        card.focus();card.click();
+        await wait(()=>document.querySelector('main')?.textContent.includes('Отмеченный трек'));
+        if(document.querySelector('main [aria-label="Редактировать плейлист"]')||button('main','Добавить трек'))throw Error('Built-in playlist exposes editing');
+        if(!button('main','Воспроизвести'))throw Error('Built-in playlist playback is missing');
+        const main=document.querySelector('main');
+        const template=window.fixtureDislikedRows[0];
+        window.fixtureDislikedRows=Array.from({length:2000},(_,i)=>({
+          ...template,track_deezer_id:'sc_'+i,title:'Запись '+(i+1),
+        }));
+        window.dispatchEvent(new Event('soso:dislikes-updated'));
+        await wait(()=>main.querySelector('[data-track-id="sc_0"]'));
+        main.scrollTop=main.scrollHeight/2;
+        await wait(()=>main.querySelector('[data-track-id="sc_1000"]'));
+        main.scrollTop=main.scrollHeight;
+        const last=await wait(()=>main.querySelector('[data-track-id="sc_1999"]'));
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        if(!last.isConnected || last.getBoundingClientRect().bottom>main.getBoundingClientRect().bottom+1)
+          throw Error('Virtual playlist jumped back from its last row');
+        if(main.querySelectorAll('[data-track-id]').length>60)
+          throw Error('Virtual playlist rendered too many rows');
+        main.scrollTop=0;
+        window.fixtureDislikedRows=[];
+        window.dispatchEvent(new Event('soso:dislikes-updated'));
+        await wait(()=>document.querySelector('main')?.textContent.includes('Треки с отметкой «Не нравится» появятся здесь.'));
+        button('aside','Главная').click();
+        await wait(()=>document.querySelector('main h1')?.textContent==='Главная');
+        if(sidebar.textContent.includes('Не нравится'))throw Error('Visiting the built-in playlist added it to the sidebar');
+        Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.startsWith('Моя музыка')).click();
+        (await wait(()=>button('main','Не учитывать во вкусе'))).click();
+        const trackSelector='main [data-track-id="sc_456"]';
+        const trackRow=await wait(()=>document.querySelector(trackSelector));
+        if(trackRow.getBoundingClientRect().bottom>document.querySelector('main').getBoundingClientRect().bottom)
+          throw Error('Playlist header displaced the first track below the player');
+        if(sidebar.textContent.includes('Не учитывать во вкусе')||document.querySelector('main [aria-label="Редактировать плейлист"]')||button('main','Добавить трек'))throw Error('Exclusions must be a read-only system playlist');
+        if(document.querySelector('main h1')?.textContent!=='Не учитывать во вкусе'||!document.querySelector('main .track-grid')||!trackRow.querySelector('img')||!trackRow.textContent.includes('3:17')||!trackRow.textContent.includes('Альбом трека')||!trackRow.querySelector('.snippet-button')||button('main','Снова учитывать во вкусе'))throw Error('Expected standard playlist controls and rows');
+        const search=document.querySelector('main input.soso-search-input');
+        const filter=value=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,value);search.dispatchEvent(new Event('input',{bubbles:true}));};
+        filter('Нет такого трека');
+        await wait(()=>document.querySelector('main').textContent.includes('Треки не найдены'));
+        filter('');
+        const restoredRow=await wait(()=>document.querySelector(trackSelector));
+        window.fixtureTrackClicks=[];
+        button('main','Воспроизвести').click();
+        restoredRow.click();
+        if(window.fixtureTrackClicks.join(',')!=='sc_456,sc_456')throw Error('Exclusions playback lost the provider ID');
+        delete window.fixtureTrackClicks;
+        const restoreRule=async row=>{
+          row.querySelector('button[aria-label="Настройки вкуса"]').click();
+          (await wait(()=>button('[role="group"]','Снова учитывать во вкусе'))).click();
+        };
+        await restoreRule(restoredRow);
+        await wait(()=>!document.querySelector(trackSelector));
+        if(!document.querySelector('main').textContent.includes('Исключённый плейлист')||!button('main','Воспроизвести').disabled)throw Error('Playlist rules cannot be played as tracks');
+        await restoreRule(document.querySelector('main .taste-exclusions'));
+        await wait(()=>!document.querySelector('main .taste-exclusions')&&document.querySelector('main').textContent.includes('Здесь появятся треки, исключённые из профиля вкуса.'));
+        // Unmount the library before releasing its data. A final refresh can still be queued.
+        window.renderFixture('desktop');
+        await wait(()=>!sidebar.isConnected);
+        delete window.fixtureExclusionRows;
+        delete window.fixtureTastePolicy;
+        window.desktopAPI=bridge;delete window.fixtureRegularPlaylist;delete window.fixtureDislikedRows;
+      })()`);
+      console.log(
+        'DISLIKED_PLAYLIST_UI_OK EXCLUSIONS_PLAYLIST_UI_OK: library cards, absent from sidebar, icon cover, count, playback and live read-only contents',
+      );
+      if (process.argv.includes('--disliked-playlist')) {
+        assert.deepEqual(errors, [], 'React renderer must not throw');
+        reportProgress('passed');
+        clearTimeout(timeout);
+        await window.close();
+        fixture.exit();
+        return;
+      }
       // Exercise animation explicitly even when the Windows runner disables motion.
       // Keep this session attached so restoring an emulated feature cannot fall
       // back to the host's preference before later animation assertions.
-      window.webContents.debugger.attach('1.3');
-      await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      await window.devtools.sendCommand('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
       });
-      const fonts = await window.webContents.executeJavaScript(`(async()=>{
+      const fonts = await window.evaluate(`(async()=>{
       const poppins=await document.fonts.load('400 16px Poppins','Music');
       const bold=await document.fonts.load('900 16px Poppins','Music');
       const numeric=await document.fonts.load('400 16px "JetBrains Mono"','0123456789');
@@ -177,19 +318,18 @@ app
       return {poppins:poppins.length,bold:bold.length,numeric:numeric.length,russian:russian.length};
     })()`);
       console.log('BUNDLED_FONTS_OK ' + JSON.stringify(fonts));
-      await window.webContents.executeJavaScript(`(async()=>{
-        const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Wave novelty control timed out');};
+      await window.evaluate(`(async()=>{
+        const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Wave controls timed out');};
         window.fixtureSetLocale('en');window.renderWaveQueueFixture();
         await wait(()=>document.querySelector('.wave-settings'));
-        const select=()=>document.querySelector('.wave-novelty select');
-        if(select().tabIndex!==-1)throw Error('Closed novelty setting accepts focus');
-        document.querySelector('.wave-settings').click();await wait(()=>select().tabIndex===0);
-        if(select().labels[0]?.textContent!=='Music discovery'||select().value!=='balanced')throw Error('Missing localized novelty setting');
-        select().value='fresh';select().dispatchEvent(new Event('change',{bubbles:true}));
-        await wait(()=>window.fixtureNovelty==='fresh');window.fixtureSetLocale('ru');
+        document.querySelector('.wave-settings').click();
+        await wait(()=>document.querySelector('.wave-modes:not([inert]) [data-wave-mode="discover"]'));
+        if(document.querySelectorAll('.wave-cabinet [data-wave-source]').length!==3)throw Error('Expected three sources in the cabinet');
+        document.querySelector('[data-wave-mode="discover"]').click();
+        await wait(()=>window.fixtureMood==='discover');window.fixtureSetLocale('ru');
       })()`);
-      console.log('WAVE_NOVELTY_UI_OK');
-      await window.webContents.executeJavaScript(`(async()=>{
+      console.log('WAVE_MODE_UI_OK');
+      await window.evaluate(`(async()=>{
         const wait=async (fn,label)=>{for(let i=0;i<100;i++){const value=fn();if(value)return value;await new Promise(r=>setTimeout(r,20));}throw Error('Wave track action timed out: '+label+' '+document.body.innerText.slice(0,1000));};
         const action=label=>[...document.querySelectorAll('[role="group"] button')].find(button=>button.textContent.trim()===label);
         window.fixtureSetLocale('en');
@@ -204,11 +344,23 @@ app
           }
           trigger.click();
           const mix=await wait(()=>action('Mix from this track'),page+' menu '+trigger.getAttribute('aria-expanded'));
+          const menu=mix.closest('[role="group"]');
+          if(menu.textContent.includes('Why this track?')||menu.textContent.includes('indie rock')||menu.firstElementChild?.tagName!=='BUTTON')throw Error('Track menu must open directly with actions');
           mix.click();
           await wait(()=>trigger.getAttribute('aria-expanded')==='false');
           if(document.activeElement!==trigger)throw Error('Track menu did not restore focus in '+page);
           if(window.fixtureTrackClicks.length)throw Error('Opening the track menu also played the row');
           if(JSON.stringify(window.fixtureWaveActions)!==JSON.stringify([['mix','sc_'+page]]))throw Error('Incorrect mix dispatch in '+page);
+          if(page==='search'){
+            const toggle=[...document.querySelectorAll('button')].find(b=>b.textContent==='Show other sources (+1)');
+            if(!toggle||document.querySelector('[data-track-id="yt_alternate"]'))throw Error('Expected compact search by default');
+            toggle.click();
+            const alt=await wait(()=>document.querySelector('[data-track-id="yt_alternate"]'),'alternate search source');
+            alt.click();
+            if(window.fixtureTrackClicks.join()!=='yt_alternate'||window.fixtureSearchQueue.join()!=='yt_alternate')throw Error('Alternate source must replace its primary in the queue');
+            toggle.click();
+            await wait(()=>!document.querySelector('[data-track-id="yt_alternate"]'),'compact search');
+          }
           if(page==='player'){
             trigger.click();
             const aster=await wait(()=>action('Hide Aster for this session'));
@@ -223,35 +375,33 @@ app
         window.fixtureSetLocale('ru');
       })()`);
       console.log('WAVE_TRACK_ACTIONS_UI_OK: search, library, player, collaborator and undo');
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'document.documentElement.classList.add("dark");document.documentElement.dataset.theme="wallpaper";document.documentElement.style.setProperty("--theme-accent-rgb","234, 179, 8");',
       );
       for (const [layout, width, height] of [['desktop', 1200, 800]]) {
         window.setContentSize(width, height);
-        await window.webContents.executeJavaScript(
+        await window.evaluate(
           `(async()=>{window.renderNetworkFixture('network',true);for(let i=0;i<50&&!document.querySelector('[role="status"]');i++)await new Promise(r=>setTimeout(r,20));const notice=document.querySelector('[role="status"]'),rect=notice.getBoundingClientRect();if(rect.left<0||rect.right>innerWidth||rect.bottom>innerHeight)throw Error('Network notice overflow');if(!notice.textContent.includes('Трек и позиция сохранены'))throw Error('Missing preserved position message');const buttons=[...notice.querySelectorAll('button')];buttons[0].click();buttons[1].click();if(window.fixtureNetworkActions.join(',')!=='pause,retry')throw Error('Recovery controls disconnected');})()`,
         );
-        await window.webContents.executeJavaScript(
+        await window.evaluate(
           'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
         );
-        const screenshot = await window.webContents.capturePage();
+        const screenshot = await window.capturePage();
         fs.writeFileSync(
           path.join(path.dirname(output), 'network-safety-' + layout + '.png'),
           screenshot.toPNG(),
         );
       }
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         `(async()=>{window.renderNetworkFixture(null,true);Object.defineProperty(navigator,'onLine',{value:false,configurable:true});window.dispatchEvent(new Event('offline'));await new Promise(r=>setTimeout(r,30));const notice=document.querySelector('[role="status"]');if(!notice?.textContent.includes('Нет подключения к интернету')||notice.querySelector('button'))throw Error('Offline notice must explain downloaded playback without retry controls');Object.defineProperty(navigator,'onLine',{value:true,configurable:true});window.dispatchEvent(new Event('online'));await new Promise(r=>setTimeout(r,30));if(document.querySelector('[role="status"]'))throw Error('Offline notice stayed after recovery');})()`,
       );
       console.log(
-        'NETWORK_RECOVERY_NOTICE_OK: desktop/mobile fit, retry/pause connected, offline/online state updates',
+        'NETWORK_RECOVERY_NOTICE_OK: desktop fit, retry/pause connected, offline/online state updates',
       );
       for (const [layout, width, height] of [['desktop', 1200, 800]]) {
         window.setContentSize(width, height);
-        await window.webContents.executeJavaScript(
-          'window.renderFixture(' + JSON.stringify(layout) + ')',
-        );
-        const measurement = await window.webContents.executeJavaScript(
+        await window.evaluate('window.renderFixture(' + JSON.stringify(layout) + ')');
+        const measurement = await window.evaluate(
           [
             '(async()=>{for(let i=0;i<100;i++){',
             'const scroll=document.querySelector(".karaoke-lyrics-scroll"),first=scroll?.querySelector("[data-karaoke-line]");',
@@ -273,8 +423,18 @@ app
         );
         assert.ok(measurement.height >= 120, layout + ': lyrics area should be usable');
         assert.ok(measurement.overflow <= 1, layout + ': modal must fit horizontally');
+        const transport = await window.evaluate(`(() => {
+          window.fixtureTransport = [];
+          const controls = document.querySelector('.karaoke-transport');
+          const title = document.querySelector('.karaoke-track-info');
+          const below = controls.getBoundingClientRect().top >= title.getBoundingClientRect().bottom;
+          if (!below || document.querySelector('.karaoke-art .karaoke-play')) throw Error('Transport overlaps artwork or title');
+          controls.querySelectorAll('button').forEach(button => button.click());
+          return window.fixtureTransport;
+        })()`);
+        assert.deepEqual(transport, ['prev', 'toggle', 'next']);
         console.log('UI_LAYOUT_OK ' + layout + ' ' + JSON.stringify(measurement));
-        const cueResult = await window.webContents.executeJavaScript(`(async()=>{
+        const cueResult = await window.evaluate(`(async()=>{
         const advance=async(time,playing=false)=>{
           window.fixtureKaraokeClockRead=null;window.setKaraokeClock(time,playing);
           for(let i=0;i<60&&window.fixtureKaraokeClockRead!==time;i++)await new Promise(r=>setTimeout(r,10));
@@ -317,6 +477,17 @@ app
         cue=await advance(9.72,false);const paused=read(cue);await new Promise(r=>setTimeout(r,120));if(JSON.stringify(paused)!==JSON.stringify(read(cue)))throw Error('Paused cue still moves');
         if((await advance(0.2,false)).dataset.phase!=='dots')throw Error('Backward seek did not restore dots');
         if(await advance(12,true))throw Error('Countdown remains after lyric starts');
+        const fill = () => [...document.querySelectorAll('.karaoke-word')].map(word => parseFloat(word.style.getPropertyValue('--fill')));
+        await advance(12.3, false);
+        const early = fill();
+        if(early.length!==2 || !(early[0]>0 && early[0]<100) || early[1]!==0) throw Error('Word fill did not start at the first word');
+        await advance(13, true);
+        const late = fill();
+        if(late[0]!==100 || !(late[1]>0 && late[1]<100)) throw Error('Word fill did not move to the second word');
+        await new Promise(resolve=>setTimeout(resolve,80));
+        if(JSON.stringify(fill())!==JSON.stringify(late))throw Error('Word fill moved during a media stall');
+        await advance(12.3, false);
+        if(JSON.stringify(fill())!==JSON.stringify(early))throw Error('Paused seek did not restore the word fill');
         cue=await advance(27.4,true);if(cue.dataset.countdown!=='3')throw Error('Instrumental break used intro instead of next lyric');
         cue=await advance(10.4,false);for(let i=0;i<30&&cue?.dataset.countdown!=='2';i++){await new Promise(r=>setTimeout(r,20));cue=document.querySelector('.karaoke-wait[data-active="true"]');}if(cue?.dataset.countdown!=='2')throw Error('Cue did not settle after backward seek');
         return {dots:true,line:true,digits:3,pause:true,seek:true,interlude:true};
@@ -327,87 +498,145 @@ app
         fs.mkdirSync(cueScreenshots, { recursive: true });
         fs.writeFileSync(
           path.join(cueScreenshots, layout + '-countdown.png'),
-          (
-            await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-          ).toPNG(),
+          (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
         );
-        await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        await window.devtools.sendCommand('Emulation.setEmulatedMedia', {
           features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
         });
-        const reduced = await window.webContents.executeJavaScript(
+        const reduced = await window.evaluate(
           String.raw`(()=>{const cue=document.querySelector('.karaoke-wait[data-active="true"]');return {svg:getComputedStyle(cue.querySelector('svg')).display,still:getComputedStyle(cue.querySelector('span')).display,text:cue.querySelector('span').textContent};})()`,
         );
         assert.deepEqual(reduced, { svg: 'none', still: 'block', text: '2' });
-        await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+        await window.devtools.sendCommand('Emulation.setEmulatedMedia', {
           features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
         });
-        await window.webContents.executeJavaScript('window.setKaraokeClock(0,false)');
+        await window.evaluate('window.setKaraokeClock(0,false)');
       }
 
+      await window.evaluate(String.raw`(async()=>{
+        const wait = async (read) => {
+          for(let i=0;i<100;i++){
+            const value=read();
+            if(value)return value;
+            await new Promise(resolve=>setTimeout(resolve,20));
+          }
+          throw Error('Guitar view did not reach expected state: '+document.body.innerText.slice(0,240));
+        };
+        const button = name => [...document.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+        const original=localStorage.getItem('soso_guitar_mode');
+        try {
+          window.fixtureChords={rawContent:'[ch]Am[/ch]First lyric'};
+          localStorage.setItem('soso_guitar_mode','chords');
+          window.renderFixture('guitar-check');
+          (await wait(()=>document.querySelector('.modes:not([hidden]) [data-action=guitar]'))).click();
+          (await wait(()=>document.querySelector('button[title="На полутон выше"]'))).click();
+          await wait(()=>document.querySelector('button[title="Сбросить в оригинал"]'));
+          button('Караоке').click();
+          await wait(()=>document.querySelector('[data-mode=lyrics] [data-karaoke-line]'));
+          button('Гитара').click();
+          await wait(()=>document.querySelector('button[title="Сбросить в оригинал"]'));
+          localStorage.setItem('soso_guitar_mode','tabs');
+          window.dispatchEvent(new CustomEvent('soso:settings-changed'));
+          await wait(()=>button('Плеер') && !document.querySelector('button[title="На полутон выше"]'));
+        } finally {
+          delete window.fixtureChords;
+          if(original===null)localStorage.removeItem('soso_guitar_mode');
+          else localStorage.setItem('soso_guitar_mode',original);
+        }
+      })()`);
+      console.log('GUITAR_VIEW_OK');
+
+      await window.evaluate(String.raw`(async()=>{
+        const state = window.fixtureAudioState;
+        const original = state.currentTrack;
+        const pending = [];
+        const wait = async check => {
+          for(let i=0;i<100;i++){
+            if(check())return;
+            await new Promise(resolve=>setTimeout(resolve,20));
+          }
+          throw Error('Rust player did not settle: '+document.body.innerText.slice(0,200));
+        };
+        try {
+          window.fixtureLyrics = (...args) => new Promise(resolve=>pending.push({args,resolve}));
+          state.currentTrack = {...original,id:'old',title:'old',duration:0};
+          window.renderFixture('race');
+          await wait(()=>pending.length===1);
+          state.currentTrack = {...original,id:'new',title:'new',duration:125};
+          window.setKaraokeClock(2,false);
+          await wait(()=>pending.length===2);
+          if(pending[1].args[2]!==125)throw Error('Missing recording duration');
+          const text = '<img src=x onerror=alert(1)> current';
+          pending[1].resolve([{text,time:-1}]);
+          await wait(()=>document.querySelector('.karaoke-plain')?.textContent===text);
+          pending[0].resolve([{text:'stale',time:0}]);
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          if(document.querySelector('.karaoke-plain')?.textContent!==text ||
+             document.querySelector('.karaoke-lines img,.karaoke-word'))throw Error('Unsafe or stale plain lyric');
+          state.currentTrack = {...state.currentTrack,duration:126};
+          window.setKaraokeClock(3,false);
+          await wait(()=>pending.length===3);
+          pending[2].resolve(null);
+          await wait(()=>document.querySelector('.karaoke-lines [role=status]')?.textContent.includes('не найден'));
+        } finally {
+          delete window.fixtureLyrics;
+          state.currentTrack = original;
+        }
+      })()`);
+      console.log('KARAOKE_REQUEST_RACE_OK');
+
       // Decode a locally generated widescreen video in the actual shared React modal.
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         '(async()=>{const canvas=document.createElement("canvas");canvas.width=320;canvas.height=180;const ctx=canvas.getContext("2d");const draw=()=>{ctx.fillStyle="#20c070";ctx.fillRect(0,0,320,180);};draw();const stream=canvas.captureStream(10),recorder=new MediaRecorder(stream,{mimeType:"video/webm;codecs=vp8"}),chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);const done=new Promise(resolve=>recorder.onstop=resolve);recorder.start();const timer=setInterval(draw,35);await new Promise(r=>setTimeout(r,1300));recorder.stop();await done;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());window.fixtureVideoUrl=URL.createObjectURL(new Blob(chunks,{type:"video/webm"}));})()',
       );
       for (const [layout, width, height] of [['desktop', 1200, 800]]) {
         window.setContentSize(width, height);
-        await window.webContents.executeJavaScript(
-          'window.renderVideoFixture(' + JSON.stringify(layout) + ')',
-        );
-        if (layout === 'mobile') {
-          const activated = await window.webContents.executeJavaScript(
-            '(async()=>{for(let i=0;i<100;i++){const button=[...document.querySelectorAll(".karaoke-art button")].find(b=>b.getAttribute("aria-label")==="Показать клип");if(button&&button.title==="Показать видеоклип"){button.click();return;}await new Promise(r=>setTimeout(r,20));}return {error:"Mobile clip toggle did not become ready",buttons:[...document.querySelectorAll(".karaoke-art button")].map(b=>({title:b.title,label:b.getAttribute("aria-label")}))};})()',
-          );
-          if (activated) throw Error(JSON.stringify(activated));
-        }
-        const measured = await window.webContents.executeJavaScript(
+        await window.evaluate('window.renderVideoFixture(' + JSON.stringify(layout) + ')');
+        const measured = await window.evaluate(
           '(async()=>{for(let i=0;i<150;i++){const video=document.querySelector(".karaoke-art video");if(video?.readyState>=2){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const box=video.getBoundingClientRect();return {fit:getComputedStyle(video).objectFit,width:box.width,height:box.height,x:box.left,y:box.top,requests:window.fixtureVideoRequests,decoded:video.videoWidth>0};}await new Promise(r=>setTimeout(r,20));}throw Error("Automatic clip retry failed to decode a frame");})()',
         );
-        assert.equal(measured.fit, layout === 'desktop' ? 'cover' : 'contain');
+        assert.equal(measured.fit, 'cover');
         assert.equal(measured.decoded, true);
         assert.equal(measured.requests.length, 2, 'One failed lookup gets one automatic retry');
         assert.equal(measured.requests[1].options.forceRefresh, true);
-        if (layout === 'desktop') {
-          assert.ok(
-            Math.abs(measured.width - measured.height) < 1,
-            'Desktop clip must fill the square',
-          );
-          await window.webContents.executeJavaScript(
-            'new Promise((resolve,reject)=>{const video=document.querySelector(".karaoke-art video");const timer=setTimeout(()=>reject(Error("Video did not present a frame")),2000);video.requestVideoFrameCallback(()=>{clearTimeout(timer);requestAnimationFrame(()=>requestAnimationFrame(resolve));});})',
-          );
-          const shot = await window.webContents.capturePage(
-            {
-              x: Math.floor(measured.x),
-              y: Math.floor(measured.y),
-              width: Math.floor(measured.width),
-              height: Math.floor(measured.height),
-            },
-            { stayHidden: true, stayAwake: true },
-          );
-          const pixels = shot.toBitmap(),
-            size = shot.getSize(),
-            index = (Math.floor(size.height * 0.08) * size.width + Math.floor(size.width / 2)) * 4;
-          assert.ok(
-            pixels[index + 1] > 120,
-            'Decoded video, rather than a black bar, must occupy the top of the square',
-          );
-          const screenshots = path.join(__dirname, '../../scratch/release-preparation-2026-10-04');
-          fs.mkdirSync(screenshots, { recursive: true });
-          fs.writeFileSync(path.join(screenshots, 'desktop-video-fill.png'), shot.toPNG());
-        }
-        await window.webContents.executeJavaScript(
-          'window.rerenderVideoFixture(' + JSON.stringify(layout) + ')',
+        assert.ok(
+          Math.abs(measured.width - measured.height) < 1,
+          'Desktop clip must fill the square',
         );
+        await window.evaluate(
+          'new Promise((resolve,reject)=>{const video=document.querySelector(".karaoke-art video");const timer=setTimeout(()=>reject(Error("Video did not present a frame")),2000);video.requestVideoFrameCallback(()=>{clearTimeout(timer);requestAnimationFrame(()=>requestAnimationFrame(resolve));});})',
+        );
+        const shot = await window.capturePage(
+          {
+            x: Math.floor(measured.x),
+            y: Math.floor(measured.y),
+            width: Math.floor(measured.width),
+            height: Math.floor(measured.height),
+          },
+          { stayHidden: true, stayAwake: true },
+        );
+        const pixels = await shot.toBitmap(),
+          size = shot.getSize(),
+          index = (Math.floor(size.height * 0.08) * size.width + Math.floor(size.width / 2)) * 4;
+        assert.ok(
+          pixels[index + 1] > 120,
+          'Decoded video, rather than a black bar, must occupy the top of the square',
+        );
+        const screenshots = path.join(__dirname, '../../scratch/release-preparation-2026-10-04');
+        fs.mkdirSync(screenshots, { recursive: true });
+        fs.writeFileSync(path.join(screenshots, 'desktop-video-fill.png'), shot.toPNG());
+        await window.evaluate('window.rerenderVideoFixture(' + JSON.stringify(layout) + ')');
         await new Promise((r) => setTimeout(r, 100));
         assert.equal(
-          await window.webContents.executeJavaScript('window.fixtureVideoRequests.length'),
+          await window.evaluate('window.fixtureVideoRequests.length'),
           2,
           'Duration metadata must not restart a clip',
         );
         // Simulate a media-element rejection after the first automatic retry was used.
-        await window.webContents.executeJavaScript(
+        await window.evaluate(
           '(async()=>{document.querySelector(".karaoke-art video").dispatchEvent(new Event("error"));for(let i=0;i<100;i++){const iframe=document.querySelector(".karaoke-art iframe");if(iframe){window.dispatchEvent(new MessageEvent("message",{source:iframe.contentWindow,data:JSON.stringify({event:"onError",info:150})}));break;}await new Promise(r=>setTimeout(r,20));}for(let i=0;i<100;i++){const button=document.querySelector(".karaoke-art button");if(button?.textContent.includes("Повторить")){button.click();return;}await new Promise(r=>setTimeout(r,20));}throw Error("Manual retry button missing");})()',
         );
-        const manual = await window.webContents.executeJavaScript(
+        const manual = await window.evaluate(
           '(async()=>{for(let i=0;i<100;i++){const video=document.querySelector(".karaoke-art video");if(video?.readyState>=2)return window.fixtureVideoRequests;await new Promise(r=>setTimeout(r,20));}throw Error("Manual retry failed to decode a frame");})()',
         );
         assert.equal(
@@ -426,8 +655,8 @@ app
 
       // Reuse the actual modal through A→B→A, including a late result for the abandoned A request.
       window.setContentSize(1200, 800);
-      await window.webContents.executeJavaScript('window.renderVideoFixture("desktop")');
-      const switches = await window.webContents.executeJavaScript(String.raw`(async()=>{
+      await window.evaluate('window.renderVideoFixture("desktop")');
+      const switches = await window.evaluate(String.raw`(async()=>{
       let late;window.fixtureStreamResolver=id=>id==="switchA0001"&&!late?new Promise(resolve=>{late=resolve;}):Promise.resolve(window.fixtureVideoUrl);
       window.switchClipFixture("switchA0001");
       for(let i=0;i<100&&!late;i++)await new Promise(r=>setTimeout(r,20));
@@ -462,11 +691,11 @@ app
       );
 
       window.setContentSize(1200, 800);
-      await window.webContents.executeJavaScript('window.renderConnectionFixture()');
-      await window.webContents.executeJavaScript(
+      await window.evaluate('window.renderConnectionFixture()');
+      await window.evaluate(
         '(async()=>{for(let i=0;i<100&&!window.fixtureListenersReady();i++)await new Promise(r=>setTimeout(r,20));if(!window.fixtureListenersReady())throw Error("Dialog listeners did not mount");document.documentElement.classList.add("dark");document.documentElement.style.setProperty("--theme-accent","#eab308");document.documentElement.style.setProperty("--theme-accent-rgb","234,179,8");window.fixturePush({id:"one",address:"192.168.1.4",tracks:29,playlists:2,albums:1,artists:2});await new Promise(r=>setTimeout(r,350));})()',
       );
-      const measure = await window.webContents.executeJavaScript(
+      const measure = await window.evaluate(
         '(()=>{const dialog=document.querySelector(".soso-connection-dialog:modal");dialog.getAnimations().forEach(a=>a.finish());const r=dialog.getBoundingClientRect();return {viewportWidth:innerWidth,viewportHeight:innerHeight,title:dialog.querySelector("h2").textContent,left:r.left,top:r.top,width:r.width,height:r.height,focus:document.activeElement.textContent,accent:getComputedStyle(dialog.querySelector(".soso-connection-primary")).backgroundColor};})()',
       );
       assert.equal(measure.title, 'Принять медиатеку?');
@@ -476,74 +705,60 @@ app
       assert.equal(measure.accent, 'rgb(234, 179, 8)');
       const screenshots = path.join(__dirname, '../../scratch/release-preparation-2026-10-04');
       fs.mkdirSync(screenshots, { recursive: true });
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
       );
       fs.writeFileSync(
         path.join(screenshots, 'library-consent.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
-      await window.webContents.executeJavaScript(
-        'document.querySelector(".soso-connection-dialog").requestClose();',
-      );
+      await window.evaluate('document.querySelector(".soso-connection-dialog").requestClose();');
       await new Promise((r) => setTimeout(r, 30));
-      assert.deepEqual(await window.webContents.executeJavaScript('window.fixtureResponses'), [
+      assert.deepEqual(await window.evaluate('window.fixtureResponses'), [
         { id: 'one', accepted: false },
       ]);
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'window.fixturePush({id:"two",address:"192.168.1.4",tracks:29,playlists:2,albums:1,artists:2});',
       );
       await new Promise((r) => setTimeout(r, 30));
-      await window.webContents.executeJavaScript(
-        'document.querySelector(".soso-connection-primary").click()',
-      );
+      await window.evaluate('document.querySelector(".soso-connection-primary").click()');
       await new Promise((r) => setTimeout(r, 30));
-      assert.deepEqual(await window.webContents.executeJavaScript('window.fixtureResponses'), [
+      assert.deepEqual(await window.evaluate('window.fixtureResponses'), [
         { id: 'one', accepted: false },
         { id: 'two', accepted: true },
       ]);
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'window.fixturePush({id:"expired",address:"192.168.1.4",tracks:29,playlists:2,albums:1,artists:2})',
       );
       await new Promise((r) => setTimeout(r, 30));
-      await window.webContents.executeJavaScript('window.fixturePush(null)');
+      await window.evaluate('window.fixturePush(null)');
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(
-        await window.webContents.executeJavaScript(
-          '!!document.querySelector(".soso-connection-dialog")',
-        ),
+        await window.evaluate('!!document.querySelector(".soso-connection-dialog")'),
         false,
       );
-      await window.webContents.executeJavaScript('window.fixtureConnected()');
+      await window.evaluate('window.fixtureConnected()');
       await new Promise((r) => setTimeout(r, 200));
-      const before = await window.webContents.executeJavaScript(
+      const before = await window.evaluate(
         '(()=>{const path=document.querySelector(".soso-connection-check path"),animation=path.getAnimations()[0];animation.pause();animation.currentTime=200;return getComputedStyle(path).d;})()',
       );
       await new Promise((r) => setTimeout(r, 30));
-      const after = await window.webContents.executeJavaScript(
+      const after = await window.evaluate(
         '(()=>{const path=document.querySelector(".soso-connection-check path"),animation=path.getAnimations()[0];animation.currentTime=1300;return getComputedStyle(path).d;})()',
       );
       assert.notEqual(before, after, 'Circle must morph into a check');
       assert.match(after, /15 33/);
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
       );
       fs.writeFileSync(
         path.join(screenshots, 'account-connected.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
-      await window.webContents.executeJavaScript(
-        'document.querySelector(".soso-connection-primary").click()',
-      );
+      await window.evaluate('document.querySelector(".soso-connection-primary").click()');
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(
-        await window.webContents.executeJavaScript(
-          '!!document.querySelector(".soso-connection-dialog")',
-        ),
+        await window.evaluate('!!document.querySelector(".soso-connection-dialog")'),
         false,
       );
       console.log(
@@ -551,7 +766,7 @@ app
       );
 
       // The new account hint runs against the real dialog and opens the real integrations settings.
-      const hintResult = await window.webContents.executeJavaScript(String.raw`(async()=>{
+      const hintResult = await window.evaluate(String.raw`(async()=>{
       const wait=async check=>{for(let i=0;i<150;i++){if(check())return;await new Promise(r=>setTimeout(r,20));}throw Error("Hint UI did not reach expected state");};
       const emit=reason=>window.dispatchEvent(new CustomEvent('soso:youtube-access-issue',{detail:{reason,source:'track',trackId:'yt_access001'}}));
       const dialog=()=>document.querySelector('.youtube-access-panel');
@@ -600,7 +815,7 @@ app
       return {suppressedAge:true,separateBot:true,connectedHidden:true,lateStatusIgnored:true,settings:document.querySelector('.settings-tabs button.active').textContent};
     })()`);
       console.log('YOUTUBE_ACCESS_HINT_OK ' + JSON.stringify(hintResult));
-      const availabilityResult = await window.webContents.executeJavaScript(String.raw`(async()=>{
+      const availabilityResult = await window.evaluate(String.raw`(async()=>{
       const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Availability UI timed out: '+JSON.stringify({rows:document.querySelectorAll('.track-grid').length,inert:!!document.querySelector('.track-grid[inert]'),dialog:!!document.querySelector('.youtube-access-panel'),accountChanged:!!window.fixtureAccountChanged,disabled:window.fixtureYouTubeDisabled(),body:document.body.textContent.slice(-600)}));};
       window.renderAccessFixture();await wait(()=>!!window.fixtureAccountChanged);window.fixtureSetYouTubeDisabled(false);
       window.renderAvailabilityFixture();await wait(()=>document.querySelectorAll('.track-grid').length===2);
@@ -626,7 +841,7 @@ app
       return {youtubeInert:true,soundcloudPlays:true,restoredAfterLogin:true};
     })()`);
       console.log('YOUTUBE_AVAILABILITY_OK ' + JSON.stringify(availabilityResult));
-      const artworkResult = await window.webContents.executeJavaScript(`(async()=>{
+      const artworkResult = await window.evaluate(`(async()=>{
       const wait=async test=>{for(let i=0;i<120;i++){if(test())return;await new Promise(r=>requestAnimationFrame(r));}const img=document.querySelector('.track-grid img');throw Error('Artwork did not load: '+JSON.stringify({src:img?.getAttribute('src')?.slice(0,180),width:img?.naturalWidth,complete:img?.complete,rect:img?.getBoundingClientRect().toJSON()}));};
       const svg=width=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="2"><rect width="100%" height="100%" fill="red"/></svg>');
       const track={id:'sc_artwork_a',title:'Cover A',source:'soundcloud',duration:200,artist:{name:'Fixture'},album:{cover_medium:'https://artwork.invalid/missing.jpg',cover_big:svg(2)}};
@@ -644,23 +859,21 @@ app
 
       // Reload removes React state while preserving the saved 'do not show again' preference.
       await window.loadFile(path.join(output, 'index.html'));
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'document.documentElement.classList.add("dark");document.documentElement.dataset.theme="wallpaper";document.documentElement.style.setProperty("--theme-accent-rgb","234, 179, 8");',
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         '(async()=>{window.renderAccessFixture(true);for(let i=0;i<100&&!window.fixtureAccountChanged;i++)await new Promise(r=>setTimeout(r,20));window.dispatchEvent(new CustomEvent("soso:youtube-access-issue",{detail:{reason:"age-restricted",source:"track",trackId:"yt_access001"}}));await new Promise(r=>setTimeout(r,60));if(document.querySelector(".youtube-access-panel"))throw Error("Suppressed hint returned after reload");if(!window.fixtureYouTubeDisabled())throw Error("Stored account re-enabled YouTube after reload");})()',
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         '(async()=>{localStorage.removeItem("soso_youtube_access_hint_hidden_age-restricted");window.fixtureSetYouTubeDisabled(false);window.renderGatedClipFixture();for(let i=0;i<150&&!document.querySelector("[data-youtube-access-error=age-restricted]");i++)await new Promise(r=>setTimeout(r,20));const clip=document.querySelector("[data-youtube-access-error=age-restricted]");if(!clip)throw Error("Clip age failure must be shown on the clip control");clip.click();await new Promise(r=>setTimeout(r,60));if(document.querySelector(".youtube-access-panel")||window.fixtureYouTubeDisabled())throw Error("Clip age failure must not interfere with audio");if(window.fixtureVideoRequests.length!==1)throw Error("Verified age restriction must not retry the clip");window.dispatchEvent(new CustomEvent("soso:youtube-access-issue",{detail:{reason:"age-restricted",source:"track",trackId:"yt_access001"}}));for(let i=0;i<150&&!document.querySelector(".youtube-access-panel");i++)await new Promise(r=>setTimeout(r,20));if(!document.querySelector(".youtube-access-panel"))throw Error("Track age failure must open the account hint");})()',
       );
       fs.writeFileSync(
         path.join(screenshots, 'youtube-age-hint.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
       window.setContentSize(390, 844);
-      const smallHint = await window.webContents.executeJavaScript(
+      const smallHint = await window.evaluate(
         'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const panel=document.querySelector(".youtube-access-panel"),rect=panel.getBoundingClientRect(),buttons=[...panel.querySelectorAll("footer button")].map(button=>button.getBoundingClientRect());resolve({left:rect.left,right:rect.right,bottom:rect.bottom,width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth,buttonsFit:buttons.every(button=>button.left>=rect.left&&button.right<=rect.right&&button.bottom<=rect.bottom)});})))',
       );
       assert.ok(
@@ -673,18 +886,16 @@ app
       );
       fs.writeFileSync(
         path.join(screenshots, 'youtube-age-hint-narrow.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
       window.setContentSize(1200, 800);
-      await window.webContents.executeJavaScript('window.fixtureStreamResolver=null');
+      await window.evaluate('window.fixtureStreamResolver=null');
       console.log(
         'YOUTUBE_CLIP_HINT_INTEGRATION_OK: clip error stays local and track hint suppression survives reload',
       );
 
       // Native radio/switch preferences are exercised through all twelve actual tour steps.
-      const tourResult = await window.webContents.executeJavaScript(String.raw`(async()=>{
+      const tourResult = await window.evaluate(String.raw`(async()=>{
       const wait=async check=>{for(let i=0;i<150;i++){if(check())return;await new Promise(r=>setTimeout(r,20));}throw Error('Tour did not reach expected state');};
       localStorage.setItem('soso_guitar_player','false');localStorage.setItem('soso_guitar_mode','tabs');localStorage.setItem('soso_find_clips','false');
       const target=document.createElement('div');target.dataset.tour='sidebar-nav';Object.assign(target.style,{position:'fixed',left:'18px',top:'90px',width:'230px',height:'220px'});document.body.append(target);
@@ -708,9 +919,11 @@ app
       return {steps:12,missingTargetHandled:true,preferencesSaved:true,domainsAdded:true,overlayChoiceSaved:true};
     })()`);
       console.log('ONBOARDING_FLOW_OK ' + JSON.stringify(tourResult));
-      const overviewMetrics = await window.webContents.executeJavaScript(`(async()=>{
+      const overviewMetrics = await window.evaluate(`(async()=>{
+      window.desktopAPI.getPrivateMode=async()=>({active:false,enabled:false});
+      window.desktopAPI.setPrivateMode=async enabled=>({active:false,enabled});
       window.renderSettingsFixture();const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Settings wait timed out');};
-      await wait(()=>document.querySelector('.settings-overview-columns'));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      await wait(()=>document.querySelector('.settings-overview [role=switch]'));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
       const sections=[...document.querySelectorAll('.settings-overview-columns > section')];
       const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};};
       const columns=sections.map(section=>({heading:box(section.querySelector('h3')),rows:[...section.querySelectorAll('.settings-overview-row')].map(box),labels:[...section.querySelectorAll('.settings-overview-row-label')].map(box)}));
@@ -722,12 +935,15 @@ app
       console.log('SETTINGS_OVERVIEW_ALIGNMENT_OK ' + JSON.stringify(overviewMetrics));
       fs.writeFileSync(
         path.join(screenshots, 'settings-overview.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
       const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Session settings wait timed out');};
+      const privacy=document.querySelector('.settings-overview [role=switch]');
+      privacy.click();
+      await wait(()=>privacy.getAttribute('aria-checked')==='true' && document.querySelector('.settings-overview [role=status]').textContent.includes('трей'));
+      privacy.click();
+      await wait(()=>privacy.getAttribute('aria-checked')==='false');
       [...document.querySelectorAll('.settings-tabs button')].find(b=>b.textContent==='Интеграции').click();
       await wait(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Обновить сессию'));
       const getRefresh=()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Обновить сессию');
@@ -743,16 +959,16 @@ app
       await wait(()=>document.querySelector('.settings-feedback.error'));
       if(!getRefresh()||getRefresh().disabled)throw Error('Failed refresh removed the retry action or disconnected the account');
     })()`);
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,20));}throw Error('Overlay integration switch timed out');};
         const toggle=()=>document.querySelector('.overlay-integration-settings [role="switch"]');
         await wait(()=>toggle()&&!toggle().disabled);if(toggle().getAttribute('aria-checked')!=='false')throw Error('Saved overlay choice missing in integrations');
         toggle().click();await wait(()=>window.fixtureOverlayEnabled&&toggle().getAttribute('aria-checked')==='true');
         toggle().click();await wait(()=>!window.fixtureOverlayEnabled&&toggle().getAttribute('aria-checked')==='false');
-        const original=window.electronAPI.setPlayerOverlayEnabled;window.electronAPI.setPlayerOverlayEnabled=async()=>{throw Error('write failed');};toggle().click();await wait(()=>document.querySelector('.overlay-integration-settings [role="alert"]'));if(toggle().getAttribute('aria-checked')!=='false')throw Error('Failed setting changed UI state');window.electronAPI.setPlayerOverlayEnabled=original;
+        const original=window.desktopAPI.setPlayerOverlayEnabled;window.desktopAPI.setPlayerOverlayEnabled=async()=>{throw Error('write failed');};toggle().click();await wait(()=>document.querySelector('.overlay-integration-settings [role="alert"]'));if(toggle().getAttribute('aria-checked')!=='false')throw Error('Failed setting changed UI state');window.desktopAPI.setPlayerOverlayEnabled=original;
       })()`);
       console.log('SETTINGS_SESSION_REFRESH_OK; OVERLAY_INTEGRATION_SWITCH_OK');
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,20));}throw Error('API settings did not load');};
         const tabs=()=>[...document.querySelectorAll('[role="tab"]')];
         if(document.querySelector('input[aria-label="Ключ API Last.fm"]'))throw Error('Key form remained in integrations');
@@ -771,33 +987,44 @@ app
         if(document.querySelector('input[aria-label="Ключ YouTube Data API"]'))throw Error('YouTube key form remained in playback');
       })()`);
       console.log('API_SETTINGS_FORMS_OK');
+      const aboutFonts = await window.evaluate(`(async()=>{
+        const tab=async(label,selector)=>{
+          [...document.querySelectorAll('.settings-tabs button')].find(b=>b.textContent===label).click();
+          for(let i=0;i<100&&!document.querySelector(selector);i++)await new Promise(r=>setTimeout(r,20));
+        };
+        const size=selector=>getComputedStyle(document.querySelector(selector)).fontSize;
+        await tab('Интеграции','.settings-info-block');
+        const standard=[size('.settings-section h4'),size('.settings-row-copy strong'),size('.settings-info-block'),size('.settings-action')];
+        await tab('О приложении','.settings-about');
+        if(document.querySelector('.settings-about [role=switch]'))throw Error('Private mode still in About');
+        const actual=[size('.settings-about h4'),size('.settings-about strong'),size('.settings-about .settings-row-copy span'),size('.settings-about button.settings-action')];
+        if(standard.join()!==actual.join())throw Error('About font mismatch '+actual+' vs '+standard);
+        return actual;
+      })()`);
+      console.log('ABOUT_FONTS_OK', aboutFonts);
 
       fs.writeFileSync(
         path.join(screenshots, 'settings-session-refresh.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         '(async()=>{window.renderSettingsFixture();for(let i=0;i<100&&!document.querySelector(".settings-tabs");i++)await new Promise(r=>setTimeout(r,20));const tab=[...document.querySelectorAll(".settings-tabs button")].find(button=>button.textContent==="О приложении");if(!tab)throw Error("About tab missing");tab.click();for(let i=0;i<100&&!document.querySelector(".settings-about");i++)await new Promise(r=>setTimeout(r,20));const page=document.querySelector(".settings-about");if(!page.textContent.includes(window.fixtureAppVersion)||!page.textContent.includes("CatJAM223"))throw Error("About metadata mismatch");if(page.querySelector("a").href!=="https://github.com/CatJAM223/SoSo-Music")throw Error("Repository link mismatch");const button=page.querySelector("button");if(button.disabled||window.fixtureUpdateChecks)throw Error("Manual update button must be enabled");button.click();for(let i=0;i<100&&!page.querySelector("[role=status]");i++)await new Promise(r=>setTimeout(r,20));if(!page.textContent.includes("нет опубликованных релизов")||window.fixtureUpdateChecks!==1)throw Error("Manual check did not display the result");window.fixtureUpdateStatus={status:"available",currentVersion:"3.0.5",latestVersion:"3.1.0",releaseUrl:"https://github.com/CatJAM223/SoSo-Music/releases/tag/v3.1.0",message:"Доступна версия 3.1.0."};button.click();for(let i=0;i<100&&!page.querySelector(".settings-update-link");i++)await new Promise(r=>setTimeout(r,20));if(!page.querySelector(".settings-update-link"))throw Error("New release action missing");window.fixtureUpdateStatus={status:"error",currentVersion:"3.0.5",message:"Не удалось проверить обновления."};button.click();for(let i=0;i<100&&!page.querySelector(".settings-feedback.error");i++)await new Promise(r=>setTimeout(r,20));if(page.querySelector(".settings-update-link"))throw Error("Failed checks must not retain stale release actions");})()',
       );
       fs.writeFileSync(
         path.join(screenshots, 'settings-about.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
       for (const [mode, width, height] of [
         ['dark', 1200, 800],
         ['light', 390, 844],
       ]) {
         window.setContentSize(width, height);
-        await window.webContents.executeJavaScript(
+        await window.evaluate(
           'document.documentElement.classList.toggle("dark",' +
             (mode === 'dark') +
             ');window.renderTourFixture()',
         );
-        const metrics = await window.webContents.executeJavaScript(
+        const metrics = await window.evaluate(
           '(async()=>{for(let i=0;i<100&&!document.querySelector(".onboarding-panel");i++)await new Promise(r=>setTimeout(r,20));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const panel=document.querySelector(".onboarding-panel"),r=panel.getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight,background:getComputedStyle(panel).backgroundColor};})()',
         );
         assert.ok(
@@ -808,7 +1035,7 @@ app
           mode === 'dark' ? 'rgb(20, 22, 25)' : 'rgb(247, 248, 248)',
         );
         assert.equal(
-          await window.webContents.executeJavaScript(
+          await window.evaluate(
             'getComputedStyle(document.querySelector(".onboarding-panel footer")).backgroundColor',
           ),
           'rgba(0, 0, 0, 0)',
@@ -816,36 +1043,33 @@ app
         );
         fs.writeFileSync(
           path.join(screenshots, 'onboarding-' + mode + '.png'),
-          (
-            await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-          ).toPNG(),
+          (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
         );
-        await window.webContents.executeJavaScript(
+        await window.evaluate(
           'document.querySelector(".onboarding-panel .settings-close").click()',
         );
         await new Promise((r) => setTimeout(r, 30));
       }
       window.setContentSize(1200, 800);
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'document.documentElement.classList.add("dark");window.renderAccessFixture()',
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         '(async()=>{for(let i=0;i<100&&!window.fixtureAccountChanged;i++)await new Promise(r=>setTimeout(r,20));window.dispatchEvent(new CustomEvent("soso:youtube-access-issue",{detail:{reason:"verification-required",source:"track",trackId:"yt_access001"}}));for(let i=0;i<100&&!document.querySelector(".youtube-access-panel");i++)await new Promise(r=>setTimeout(r,20));if(!document.querySelector(".youtube-access-panel"))throw Error("Track account hint did not render");await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()',
       );
       fs.writeFileSync(
         path.join(screenshots, 'youtube-account-hint.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
       window.setContentSize(1200, 800);
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'document.documentElement.classList.add("dark");window.renderLibraryTasteFixture()',
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         let step=0;const wait=async(fn)=>{step++;for(let attempt=0;attempt<100;attempt++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,20));}throw Error('Last.fm UI timed out step '+step+' '+document.querySelector('.library-taste')?.textContent);};
         await wait(()=>document.querySelectorAll('.library-genre-sector').length===2);
         const panel=document.querySelector('.library-taste');
+        if(document.querySelector('.taste-exclusions')||panel.textContent.includes('Исключения из профиля вкуса'))throw Error('Exclusions still visible in statistics');
         if(!panel.textContent.includes('63%')||!panel.textContent.includes('nu metal'))throw Error('Stored library genres missing');
         if(panel.querySelector('h4').textContent!=='Last.fm')throw Error('Last.fm title must be concise');
         for(const removed of ['Вся медиатека','Обработано','Жанры найдены','Доли учитывают','Без жанров'])if(panel.textContent.includes(removed))throw Error('Removed text remains: '+removed);
@@ -871,13 +1095,11 @@ app
       })()`);
       fs.writeFileSync(
         path.join(screenshots, 'lastfm-library-taste.png'),
-        (
-          await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
-        ).toPNG(),
+        (await window.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
       );
       for (const width of [390, 1200]) {
         window.setContentSize(width, 844);
-        await window.webContents.executeJavaScript(
+        await window.evaluate(
           `(async()=>{await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));const panel=document.querySelector('.library-taste'),container=document.querySelector('.settings-modal-content');if(container.scrollWidth>container.clientWidth+1)throw Error('Last.fm profile overflows '+JSON.stringify([...container.querySelectorAll('*')].filter(element=>element.getBoundingClientRect().right>container.getBoundingClientRect().right+1).slice(0,12).map(element=>({class:element.className,width:element.getBoundingClientRect().width,text:element.textContent.slice(0,50)}))));for(const element of panel.querySelectorAll('.library-genre-circle,.library-taste-genres')){if(element.getBoundingClientRect().right>panel.getBoundingClientRect().right+1)throw Error('Genre chart escapes panel');}})()`,
         );
       }
@@ -887,7 +1109,7 @@ app
         [390, true],
       ]) {
         window.setContentSize(width, 900);
-        await window.webContents.executeJavaScript(`(async()=>{
+        await window.evaluate(`(async()=>{
           document.documentElement.classList.toggle('dark',${dark});window.renderLibraryTasteFixture('rich');
           for(let attempt=0;attempt<100&&document.querySelectorAll('.library-genre-sector').length!==12;attempt++)await new Promise(resolve=>setTimeout(resolve,20));
           const panel=document.querySelector('.library-taste');panel.scrollIntoView({block:'start'});
@@ -905,10 +1127,10 @@ app
             screenshots,
             'lastfm-genres-' + width + '-' + (dark ? 'dark' : 'light') + '.png',
           ),
-          (await window.webContents.capturePage()).toPNG(),
+          (await window.capturePage()).toPNG(),
         );
       }
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async(fn)=>{for(let attempt=0;attempt<100;attempt++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,20));}throw Error('Last.fm retry timed out');};
         window.renderLibraryTasteFixture('error');await wait(()=>document.querySelector('.library-taste [role="alert"]'));
         window.fixtureTasteMode='data';document.querySelector('.library-taste [role="alert"] button').click();await wait(()=>document.querySelector('.library-taste-genres'));
@@ -918,7 +1140,7 @@ app
       console.log(
         'LASTFM_LIBRARY_TASTE_UI_OK: stored genres, automatic setting, start/cancel, retry, empty library and responsive layout',
       );
-      const localeResult = await window.webContents.executeJavaScript(`(async()=>{
+      const localeResult = await window.evaluate(`(async()=>{
         const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Locale fixture timed out');};
         window.renderSettingsFixture();await wait(()=>document.querySelector('.settings-overview'));
         if(document.querySelector('.settings-language'))throw Error('Language remains in Overview');
@@ -943,36 +1165,35 @@ app
         if(!document.querySelector('#onboarding-description').textContent.includes('playlists'))throw Error('Tour descriptions stayed Russian');
         window.renderWaveQueueFixture();await wait(()=>document.querySelector('.wave-control'));
         await new Promise(r=>setTimeout(r,650));
-        const hiddenShapes=[...document.querySelectorAll('.wave-slice-shape')];
-        if(hiddenShapes.length!==6||hiddenShapes.some(e=>getComputedStyle(e).opacity!=='0'))throw Error('Closed wave button leaks mode colours');
+        if(!document.querySelector('.wave-modes').inert||!document.querySelector('.wave-sources').inert)throw Error('Closed cabinet exposes hidden controls');
         const queueRect=document.querySelector('[data-queue-drawer]').getBoundingClientRect();if(innerWidth>=768&&(queueRect.top<43.5||queueRect.bottom>innerHeight-95.5))throw Error('Queue overlaps title or player bar');
         if(!document.body.textContent.includes('Next up (1)'))throw Error('Wave queue wraps already played tracks');
         if(!document.body.textContent.includes('Следующая песня')||!document.body.textContent.includes('Русский исполнитель'))throw Error('Music metadata was translated');
         if(document.body.textContent.includes('Queue repeat is on')||document.body.textContent.includes('On repeat'))throw Error('Repeat labels remain');
         document.querySelector('.wave-settings').click();await wait(()=>document.querySelector('.wave-control').dataset.settingsOpen==='true');
-        if(!document.querySelector('.wave-slice-label').textContent.includes('Flow'))throw Error('Wave mode labels stayed Russian');
-        document.querySelector('.wave-pizza-close').click();await wait(()=>document.querySelector('.wave-control').dataset.settingsOpen==='false');
+        if(!document.querySelector('[data-wave-mode="default"]').textContent.includes('Flow'))throw Error('Wave mode labels stayed Russian');
+        document.querySelector('.wave-settings').click();await wait(()=>document.querySelector('.wave-control').dataset.settingsOpen==='false');
         window.fixtureSetLocale('ru');return {persisted:true,trackPreserved:true,tourTranslated:true,announcedQueue:true,closedWaveUniform:true};
       })()`);
       console.log('LOCALE_WAVE_QUEUE_OK ' + JSON.stringify(localeResult));
       window.setContentSize(1200, 800);
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         `(async()=>{window.fixtureSetLocale('en');window.renderTourFixture();for(let i=0;i<100&&document.querySelector('#onboarding-title')?.textContent!=='Welcome';i++)await new Promise(r=>setTimeout(r,20));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`,
       );
       fs.writeFileSync(
         path.join(path.dirname(output), 'onboarding-en.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         `(async()=>{window.renderWaveQueueFixture();await new Promise(r=>setTimeout(r,650));})()`,
       );
       fs.writeFileSync(
         path.join(path.dirname(output), 'wave-queue-en.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(`window.fixtureSetLocale('ru')`);
+      await window.evaluate(`window.fixtureSetLocale('ru')`);
 
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         let step=0;const wait=async(fn)=>{step++;for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Hotkey settings timed out step '+step+' '+document.querySelector('.settings-shortcuts')?.textContent);};
         const afterPaint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
         window.fixtureSetupShortcuts();window.renderSettingsFixture();await wait(()=>document.querySelector('[role="tab"]'));
@@ -985,10 +1206,10 @@ app
         if(window.fixtureShortcutCalls[0].key!=='Control+Shift+O')throw Error('Hotkey not saved');
         binding().click();await wait(()=>window.fixtureShortcutCapture&&binding().textContent.includes('Нажмите'));await afterPaint();window.dispatchEvent(new KeyboardEvent('keydown',{code:'Escape',bubbles:true}));await wait(()=>!window.fixtureShortcutCapture);
         if(window.fixtureShortcutCalls.length!==1)throw Error('Cancel overwrote shortcut');
-        const captureOriginal=window.electronAPI.captureDesktopShortcut;let finishCapture;
-        window.electronAPI.captureDesktopShortcut=value=>value?new Promise(resolve=>{window.fixtureShortcutCapture=true;finishCapture=resolve;}):captureOriginal(false);
+        const captureOriginal=window.desktopAPI.captureDesktopShortcut;let finishCapture;
+        window.desktopAPI.captureDesktopShortcut=value=>value?new Promise(resolve=>{window.fixtureShortcutCapture=true;finishCapture=resolve;}):captureOriginal(false);
         binding().click();await wait(()=>!!finishCapture);window.dispatchEvent(new Event('blur'));finishCapture({shortcuts:{},unavailable:[],overlayEnabled:true});await new Promise(r=>setTimeout(r,40));
-        if(window.fixtureShortcutCapture||binding().disabled||binding().textContent.includes('Нажмите'))throw Error('Late capture handshake resumed recording after blur');window.electronAPI.captureDesktopShortcut=captureOriginal;
+        if(window.fixtureShortcutCapture||binding().disabled||binding().textContent.includes('Нажмите'))throw Error('Late capture handshake resumed recording after blur');window.desktopAPI.captureDesktopShortcut=captureOriginal;
         const menuButton=()=>binding().closest('.shortcut-row').querySelector('.shortcut-more');
         menuButton().focus();menuButton().click();await wait(()=>document.querySelector('.shortcut-menu'));
         const menuAction=document.querySelector('.shortcut-menu button');menuAction.focus();
@@ -1016,17 +1237,17 @@ app
       })()`);
       fs.writeFileSync(
         path.join(path.dirname(output), 'shortcuts-dark.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         'document.documentElement.classList.remove("dark");window.fixtureSetLocale("en");',
       );
       await new Promise((resolve) => setTimeout(resolve, 80));
       fs.writeFileSync(
         path.join(path.dirname(output), 'shortcuts-light-en.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Overlay fixture timed out');};
         document.documentElement.classList.add('dark');window.fixtureSetLocale('ru');
         await wait(()=>[...document.querySelectorAll('[role="tab"]')].some(el=>el.textContent==='Интеграции'));
@@ -1061,42 +1282,42 @@ app
         const saved=window.fixtureOverlayLayout.track.x,oldListener=window.fixtureOverlayListener;window.renderOverlayFixture();await wait(()=>{if(!window.fixtureOverlayListener||window.fixtureOverlayListener===oldListener)return false;const r=document.querySelector('.overlay-track')?.getBoundingClientRect();return r&&document.querySelector('.overlay-grip')&&Math.abs(r.left-saved*(innerWidth-r.width))<1;});
         window.fixtureOverlayListener({...window.fixtureOverlayState,track:{...window.fixtureOverlayState.track,title:'New overlay song'},isPlaying:false});await wait(()=>document.querySelector('.overlay-track strong').textContent==='New overlay song');
       })()`);
-      const dragPoint = await window.webContents.executeJavaScript(
+      const dragPoint = await window.evaluate(
         "(()=>{const r=document.querySelector('.overlay-track .overlay-grip').getBoundingClientRect();return {x:Math.round(r.left+30),y:Math.round(r.top+10)};})()",
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         "window.fixturePointerLog=[];for(const name of ['pointerdown','pointermove','pointerup'])document.addEventListener(name,e=>window.fixturePointerLog.push({name,x:e.clientX,y:e.clientY,target:e.target.className}),{once:false});",
       );
-      window.webContents.sendInputEvent({ type: 'mouseMove', ...dragPoint });
+      window.sendInputEvent({ type: 'mouseMove', ...dragPoint });
       await new Promise((resolve) => setTimeout(resolve, 40));
-      window.webContents.sendInputEvent({
+      window.sendInputEvent({
         type: 'mouseDown',
         ...dragPoint,
         button: 'left',
         clickCount: 1,
       });
       await new Promise((resolve) => setTimeout(resolve, 40));
-      window.webContents.sendInputEvent({
+      window.sendInputEvent({
         type: 'mouseMove',
         x: dragPoint.x + 100,
         y: dragPoint.y - 35,
       });
       await new Promise((resolve) => setTimeout(resolve, 40));
-      window.webContents.sendInputEvent({
+      window.sendInputEvent({
         type: 'mouseUp',
         x: dragPoint.x + 100,
         y: dragPoint.y - 35,
         button: 'left',
         clickCount: 1,
       });
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         "(async()=>{for(let i=0;i<100;i++){if(window.fixtureOverlayLayout.track.x>.1)return;await new Promise(r=>setTimeout(r,20));}throw Error('Overlay mouse dragging failed '+JSON.stringify({layout:window.fixtureOverlayLayout,events:window.fixturePointerLog}));})()",
       );
       fs.writeFileSync(
         path.join(path.dirname(output), 'player-overlay.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         document.querySelector('.overlay-done').click();
         for(let i=0;i<100&&document.querySelector('.overlay-done');i++)await new Promise(r=>setTimeout(r,20));
         if(document.querySelector('.player-overlay button')||window.fixtureOverlayEditing||getComputedStyle(document.querySelector('.overlay-panel')).pointerEvents!=='none')throw Error('Position editor did not return to click-through view');
@@ -1108,9 +1329,9 @@ app
       await new Promise((resolve) => setTimeout(resolve, 40));
       fs.writeFileSync(
         path.join(path.dirname(output), 'player-overlay-view.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         document.documentElement.style.background='#fff';document.body.style.background='#fff';
         const left=document.querySelector('.overlay-track strong').getBoundingClientRect().left;
         window.fixtureOverlayListener({...window.fixtureOverlayState,track:{...window.fixtureOverlayState.track,id:'white-background',title:'Священная война',artist:{name:'Урал Гайсин'}}});
@@ -1120,22 +1341,22 @@ app
       })()`);
       fs.writeFileSync(
         path.join(path.dirname(output), 'player-overlay-white.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         "document.documentElement.style.background='transparent';document.body.style.background='transparent';",
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async check=>{for(let i=0;i<100;i++){if(check())return;await new Promise(r=>setTimeout(r,20));}throw Error('Overlay edge case timed out');};
-        const save=window.electronAPI.saveOverlayLayout;
+        const save=window.desktopAPI.saveOverlayLayout;
         window.fixtureOverlayEditing=true;window.fixtureOverlayModeListener(true);await wait(()=>document.querySelector('.overlay-done'));
-        window.electronAPI.saveOverlayLayout=async()=>{throw Error('disk is full');};document.querySelector('.overlay-done').click();await wait(()=>document.querySelector('.overlay-error'));
+        window.desktopAPI.saveOverlayLayout=async()=>{throw Error('disk is full');};document.querySelector('.overlay-done').click();await wait(()=>document.querySelector('.overlay-error'));
         document.querySelector('.player-overlay').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}));await wait(()=>!document.querySelector('.overlay-done'));
-        if(window.fixtureOverlayEditing||getComputedStyle(document.querySelector('.overlay-panel')).pointerEvents!=='none')throw Error('Failed save trapped overlay input');window.electronAPI.saveOverlayLayout=save;
-        const getLayout=window.electronAPI.getOverlayLayout;let resolveLayout;window.fixtureOverlayLayoutRequest=()=>new Promise(resolve=>resolveLayout=resolve);
+        if(window.fixtureOverlayEditing||getComputedStyle(document.querySelector('.overlay-panel')).pointerEvents!=='none')throw Error('Failed save trapped overlay input');window.desktopAPI.saveOverlayLayout=save;
+        const getLayout=window.desktopAPI.getOverlayLayout;let resolveLayout;window.fixtureOverlayLayoutRequest=()=>new Promise(resolve=>resolveLayout=resolve);
         window.fixtureOverlayEditing=true;window.renderOverlayFixture();await wait(()=>document.querySelector('.overlay-done'));
         if(!document.querySelector('.overlay-done').disabled||document.querySelector('.overlay-grip'))throw Error('Editor can overwrite position before it loads');
-        resolveLayout(structuredClone(window.fixtureOverlayLayout));await wait(()=>document.querySelector('.overlay-grip')&&!document.querySelector('.overlay-done').disabled);window.fixtureOverlayLayoutRequest=null;window.electronAPI.getOverlayLayout=getLayout;
+        resolveLayout(structuredClone(window.fixtureOverlayLayout));await wait(()=>document.querySelector('.overlay-grip')&&!document.querySelector('.overlay-done').disabled);window.fixtureOverlayLayoutRequest=null;window.desktopAPI.getOverlayLayout=getLayout;
         document.querySelector('.overlay-done').click();await wait(()=>!document.querySelector('.overlay-done'));
         const cover='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>');
         window.fixtureOverlayListener({...window.fixtureOverlayState,track:{...window.fixtureOverlayState.track,id:'artwork-recovery',album:{cover_medium:'https://artwork.invalid/overlay.jpg',cover_big:cover}}});await wait(()=>document.querySelector('.overlay-track img')?.naturalWidth===3);
@@ -1148,7 +1369,7 @@ app
       console.log(
         'PLAYER_OVERLAY_SHORTCUTS_UI_OK: grouped keycaps, capture/cancel, transparent noninteractive view, position editor, mouse/keyboard move and saved position',
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Update notification timed out');};
         const audio=new Audio();const bytes=new Uint8Array(44+44100*2*2),view=new DataView(bytes.buffer);const text=(offset,value)=>{for(let i=0;i<value.length;i++)bytes[offset+i]=value.charCodeAt(i);};text(0,'RIFF');view.setUint32(4,bytes.length-8,true);text(8,'WAVEfmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,44100,true);view.setUint32(28,88200,true);view.setUint16(32,2,true);view.setUint16(34,16,true);text(36,'data');view.setUint32(40,bytes.length-44,true);audio.src=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));audio.volume=0;audio.muted=true;audio.loop=true;await audio.play();
         const originalTrack=window.fixtureAudioState.currentTrack;window.renderUpdateFixture();await wait(()=>window.fixtureUpdateListener);const before=audio.currentTime;
@@ -1173,12 +1394,12 @@ app
       })()`);
       fs.writeFileSync(
         path.join(path.dirname(output), 'update-notification.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
       console.log(
         'LIVE_UPDATE_NOTICE_OK: playback and focus continue, release details expand, stable dismissal and safe release links',
       );
-      await window.webContents.executeJavaScript(`(async()=>{
+      await window.evaluate(`(async()=>{
         const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('Queue redesign timed out');};
         window.renderRichQueueFixture();await wait(()=>document.querySelector('[data-queue-next]'));
         const row=document.querySelector('[data-queue-next]');row.querySelector('[role="button"]').click();if(window.fixtureQueuePlayCalls[0].wave!==true)throw Error('Queue selection exits My Wave');
@@ -1192,7 +1413,7 @@ app
       })()`);
       fs.writeFileSync(
         path.join(path.dirname(output), 'queue-redesign.png'),
-        (await window.webContents.capturePage()).toPNG(),
+        (await window.capturePage()).toPNG(),
       );
       console.log(
         'QUEUE_REDESIGN_OK: title/player bounds, readable metadata, track menu and preserved wave selection',
@@ -1200,15 +1421,15 @@ app
       assert.deepEqual(errors, [], 'React renderer must not throw');
       reportProgress('passed');
       clearTimeout(timeout);
-      window.destroy();
-      app.quit();
+      await window.close();
+      fixture.exit();
     } catch (error) {
       reportProgress('failed');
       console.error(error);
-      app.exit(1);
+      fixture.exit(1);
     }
   })
   .catch((error) => {
     console.error(error);
-    app.exit(1);
+    fixture.exit(1);
   });

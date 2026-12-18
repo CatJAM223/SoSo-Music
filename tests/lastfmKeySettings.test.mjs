@@ -1,3 +1,4 @@
+import { tasteWrites } from './fixtures/library/tasteWrites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,30 +11,45 @@ import { registerLibraryTasteHandlers } from '../src/desktop/main/ipc/libraryTas
 import { setDesktopFetch } from '../src/desktop/main/services/desktopFetch.ts';
 const key = 'a'.repeat(32);
 
-test('A Last.fm key persists outside the library and an invalid update preserves it', (t) => {
+test('Windows key storage migrates legacy data atomically, rejects corruption and supports deletion', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soso-lastfm-key-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const store = new LastFmKeyStore(dir);
-  assert.equal(store.read(), '');
-  assert.equal(store.save(' ' + key + ' '), key);
-  assert.equal(new LastFmKeyStore(dir).read(), key);
-  assert.throws(() => store.save('not-a-key'), /Invalid/);
-  assert.equal(store.read(), key);
-  assert.deepEqual(fs.readdirSync(dir), ['lastfm-api-key.json']);
-  store.save('');
-  assert.equal(store.read(), '');
+  const file = path.join(dir, 'lastfm-api-key.json');
+  const protect = async (op, value) => {
+    if (op === 'lastfm:protect' && value === key) return 'protected';
+    if (op === 'lastfm:unprotect' && value === 'protected') return key;
+    throw Error('DPAPI unavailable');
+  };
+  const store = new LastFmKeyStore(dir, protect);
+  assert.equal(await store.read(), '');
+  fs.writeFileSync(file, JSON.stringify({ apiKey: key }));
+  await assert.rejects(
+    new LastFmKeyStore(dir, async () => {
+      throw Error('locked');
+    }).read(),
+    /locked/,
+  );
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).apiKey, key);
+  assert.equal(await store.read(), key);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { dpapi: 'protected' });
+  assert.equal(await new LastFmKeyStore(dir, protect).read(), key);
+  await assert.rejects(store.save('not-a-key'), /Invalid/);
+  assert.equal(await store.save(' ' + key + ' '), key);
+  fs.writeFileSync(file, JSON.stringify({ dpapi: 'bad', apiKey: key }));
+  await assert.rejects(store.read(), /DPAPI/);
+  await Promise.all([store.save(key), store.save('')]);
+  assert.deepEqual(fs.readdirSync(dir), []);
 });
 
 test('Credential IPC returns only configured status and rejects foreign renderers before reading or writing', () => {
   const handlers = new Map(),
-    webContents = { mainFrame: {} };
-  const win = { webContents, isDestroyed: () => false };
-  const event = { sender: webContents, senderFrame: webContents.mainFrame };
+    renderer = { isDestroyed: () => false };
+  const event = { sender: renderer };
   let saved = '',
     reads = 0;
   registerLibraryTasteHandlers(
     { handle: (channel, fn) => handlers.set(channel, fn) },
-    () => win,
+    renderer,
     {
       report: () => ({ genres: [], running: false }),
       analyze: () => ({}),
@@ -52,13 +68,10 @@ test('Credential IPC returns only configured status and rejects foreign renderer
       },
     },
   );
-  assert.throws(
-    () => handlers.get('lastfm:keyStatus')({ sender: {}, senderFrame: {} }),
-    /main application window/,
-  );
+  assert.throws(() => handlers.get('lastfm:keyStatus')({ sender: {} }), /main application window/);
   assert.equal(reads, 0);
   assert.throws(
-    () => handlers.get('lastfm:saveKey')({ sender: {}, senderFrame: {} }, key),
+    () => handlers.get('lastfm:saveKey')({ sender: {} }, key),
     /main application window/,
   );
   assert.equal(saved, '');
@@ -93,7 +106,10 @@ test('Automatic genre analysis remains idle until the local Last.fm key is avail
   let requested = 0;
   const service = new LibraryTasteService(
     () => null,
-    () => {},
+    tasteWrites(
+      () => null,
+      () => {},
+    ),
     async () => {
       requested++;
       return ['rock'];

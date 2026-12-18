@@ -88,7 +88,7 @@ test('SoundCloud cancellation during metadata neither returns legacy fallback no
     keySignal = context.currentStreamResolveSignal();
     return 'synthetic-key';
   };
-  sc.fetchWithRelay = async () => {
+  sc.fetchProviderJson = async () => {
     calls++;
     entered.resolve();
     return latch.promise;
@@ -117,7 +117,7 @@ test('SoundCloud cancellation at a transcoding does not try the next rendition o
     latch = deferred();
   let calls = 0;
   sc.getSoundCloudKey = async () => '';
-  sc.fetchWithRelay = async () => {
+  sc.fetchProviderJson = async () => {
     calls++;
     if (calls === 1)
       return {
@@ -163,7 +163,6 @@ test('SoundCloud refresh-key wait is detached and cancellation prevents recursiv
   const task = context.runStreamResolve(c.signal, () =>
     transport.fetchJson(
       'https://api-v2.soundcloud.com/tracks/7',
-      'https://relay.example/',
       async () => {
         keySignal = context.currentStreamResolveSignal();
         entered.resolve();
@@ -244,7 +243,6 @@ test('account resolve cancellation reaches its signed POST without cancelling bo
     entered.resolve();
     return latch.promise;
   });
-  service.refreshCookies = async () => {};
   service.getClient = async () => {
     bootstrapSignal = context.currentStreamResolveSignal();
     return {

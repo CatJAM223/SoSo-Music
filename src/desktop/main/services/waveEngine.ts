@@ -16,8 +16,8 @@ import {
 } from '../../../shared/utils/waveRecommendations.ts';
 import {
   createWaveShowMatcher,
-  getWaveArtistKeys,
-  getWaveArtistNames,
+  getWaveArtistNamesBatch,
+  readWaveArtistKeys,
   hasHiddenWaveArtist,
 } from '../../../shared/utils/waveIdentity.ts';
 import {
@@ -31,6 +31,7 @@ import {
 } from '../../../shared/utils/waveQueue.ts';
 import { WaveCandidatePool } from './waveCandidatePool.ts';
 import { createWaveCatalog } from './waveCatalog.ts';
+import { waveModePlan } from './waveModePlan.ts';
 import { includeWaveGenreDiscovery } from './waveGenreDiscovery.ts';
 import {
   fillWaveMoodCandidates,
@@ -54,10 +55,10 @@ function familiarArtistNames(
   seeds: readonly Track[],
   followed: readonly { name: string }[],
 ): string[] {
-  const names = [
-    ...seeds.flatMap(getWaveArtistNames),
-    ...followed.flatMap((artist) => getWaveArtistNames(artist.name)),
-  ];
+  const names = getWaveArtistNamesBatch([
+    ...seeds,
+    ...followed.map(({ name }) => ({ artist: name })),
+  ]).flat();
   const unique = new Map<string, string>();
   for (const name of names)
     if (!unique.has(name.toLowerCase())) unique.set(name.toLowerCase(), name);
@@ -84,23 +85,29 @@ export class WaveEngine {
   }
 
   private static includeLikes(options: WaveMoodCandidates): void {
-    if (!['default', 'mix', 'favorites'].includes(options.mood)) return;
+    const plan = options.plan;
+    if (!plan && !['default', 'mix', 'favorites'].includes(options.mood)) return;
     const selectedArtists = new Set<string>();
     let included = 0;
-    for (const track of shuffled(options.seeds.filter((seed) => seed.waveSeedWeight === 2))) {
-      const artists = getWaveArtistKeys(track, options.artists);
+    const saved = plan?.personal ?? options.seeds.filter((seed) => seed.waveSeedWeight === 2);
+    const candidates = shuffled(saved).filter(
+      (track) => !plan?.directed || plan.matches(waveMusicProfile(track).energy),
+    );
+    const credits = readWaveArtistKeys(candidates, options.artists);
+    for (const [index, track] of candidates.entries()) {
+      const artists = credits[index];
       if (artists.some((artist) => selectedArtists.has(artist))) continue;
       if (
         options.pool.add(
           { ...track, artist: { ...track.artist }, album: { ...track.album } },
-          'liked',
+          track.waveSeedWeight === 2 ? 'liked' : undefined,
           String(track.id),
         )
       ) {
         artists.forEach((artist) => selectedArtists.add(artist));
         included++;
       }
-      if (included >= (options.mood === 'favorites' ? 8 : 4)) break;
+      if (!plan && included >= (options.mood === 'favorites' ? 8 : 4)) break;
     }
   }
 
@@ -115,12 +122,12 @@ export class WaveEngine {
       matchesWaveSource(track, context.source),
     );
     if (options.mood === 'favorites') return;
-    const discover = options.mood === 'discover';
+    const discover = options.mood === 'discover' || (options.mood === 'mix' && !!options.plan);
     const radioSeeds = selectWaveMoodSeeds(matchingSource, options.mood);
     const result = await gatherWaveDiscovery(radioSeeds, context, {
       familiarArtists: options.artists,
       allowExpansion: discover,
-      perRadio: discover ? 6 : 3,
+      perRadio: discover ? 6 : options.plan ? 5 : 3,
       maxRadioPosition:
         discover || context.recentTracks?.length || context.offeredTracks?.length ? 20 : 5,
       recentAnchorIds: remember ? this.relatedAnchorIds : [],
@@ -210,6 +217,7 @@ export class WaveEngine {
     rememberSession = true,
     signal?: AbortSignal,
     dailyShowHistory?: Track[],
+    excludeTrack?: (track: Track) => boolean,
   ): Promise<Track[]> {
     const request = waveRequests.createBatch(signal);
     try {
@@ -252,11 +260,12 @@ export class WaveEngine {
         source: context.source,
         hiddenArtistKeys: context.hiddenArtistKeys,
         excluded: excludeIds,
+        excludeTrack,
         disliked: dislikedTracks,
         familiarArtists: artists,
         heard: [...(context.recentTracks || []), ...(mixSeed ? [mixSeed] : [])],
         offered: dailyShowHistory || offered,
-        oldestOffersFirst: dailyShowHistory !== undefined,
+        oldestOffersFirst: true,
       });
       const exposedTracks = [
         ...new Map(
@@ -267,22 +276,27 @@ export class WaveEngine {
         ).values(),
       ];
       const weights = waveTasteArtistWeights(seedTracks);
+      const library = mixSeed ? [] : this.tasteProvider?.report().genres || [];
+      const names = library.filter((genre) => genre.share > 0).map((genre) => genre.name);
+      const plan =
+        !mixSeed && !dailyShowHistory && context.novelty && mood !== 'favorites'
+          ? waveModePlan(mood, names, seedTracks, artists)
+          : undefined;
       const options: WaveMoodCandidates = {
         mood,
         seeds: seedTracks,
         artists,
         pool,
         exposedTracks,
-        libraryGenres: mixSeed
-          ? undefined
-          : this.tasteProvider?.report().genres.map((genre) => genre.name),
+        libraryGenres: names,
+        plan,
         hasTaste: artists.length > 0 || seedTracks.length > 0,
         methodScores: context.novelty ? context.methodScores : undefined,
         catalog: createWaveCatalog(request, context.source),
         rotate: (names) =>
           spreadWaveSeedArtists(
             shuffled(names),
-            exposedTracks.map((track) => getWaveArtistKeys(track, artists)),
+            readWaveArtistKeys(exposedTracks, artists),
             weights,
           ),
       };
@@ -314,17 +328,25 @@ export class WaveEngine {
             await this.includeRelated(options, context, rememberSession, signal);
             await this.fillCandidates(options, rememberSession, signal);
           })(),
-          includeWaveGenreDiscovery(
-            options,
-            this.tasteProvider?.report().genres || [],
-            context.recentTracks,
-            signal,
-          ),
+          includeWaveGenreDiscovery(options, library, context.recentTracks, signal),
         ]);
       }
+      // A full pool of yesterday's suggestions still needs a deeper catalogue search.
+      const previous =
+        !dailyShowHistory && offered.length ? createWaveShowMatcher(offered, artists) : undefined;
+      const freshCount = () =>
+        plan && mood === 'energy'
+          ? pool.count(
+              (track) =>
+                plan.energyConfidence(track) === 2 &&
+                (!previous || previous(track, undefined, true) < 0),
+            )
+          : previous
+            ? pool.count((track) => previous(track, undefined, true) < 0)
+            : pool.size;
       for (
         let attempt = 0;
-        options.searchHasMore && requireRustCompute().wave_search_retry(pool.size, attempt);
+        options.searchHasMore && requireRustCompute().wave_search_retry(freshCount(), attempt);
         attempt++
       ) {
         signal?.throwIfAborted();
@@ -346,10 +368,28 @@ export class WaveEngine {
       }
       signal?.throwIfAborted();
       if (dailyShowHistory) candidates = identifyCatalogTracks(candidates);
-      else if (offered.length && candidates.length > BATCH_SIZE) {
-        const previous = createWaveShowMatcher(offered, artists);
+      else if (!plan && previous && candidates.length > BATCH_SIZE) {
         const fresh = candidates.filter((track) => previous(track, undefined, true) < 0);
         if (fresh.length >= BATCH_SIZE) candidates = fresh;
+      }
+      if (plan && mood === 'energy') {
+        // An artist genre alone cannot establish the energy of a recording.
+        const confirmed = candidates.filter((track) => plan.energyConfidence(track) === 2);
+        if (confirmed.length < 5 && this.tasteProvider?.checkEnergyTracks) {
+          const uncertain = candidates.filter((track) => plan.energyConfidence(track) === 1);
+          const checked = await this.tasteProvider.checkEnergyTracks(uncertain, signal);
+          confirmed.push(...checked.filter((track) => plan.energyConfidence(track) === 2));
+        }
+        candidates = confirmed;
+      }
+      if (plan) {
+        candidates = candidates
+          .filter((track) => {
+            if (!plan.directed) return true;
+            const energy = waveMusicProfile(track).energy;
+            return energy === 0 || plan.matches(energy);
+          })
+          .map((track) => ({ ...track, waveModeGroup: plan.group(track) }));
       }
       return this.rankBatch(
         options,

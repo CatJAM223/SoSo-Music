@@ -181,9 +181,10 @@ const ARTISTS: Record<string, string[]> = {
 };
 
 export function getGenreArtists(genreId: number | string): string[] {
+  if (!Object.prototype.hasOwnProperty.call(SEEDS, genreId)) return [];
   return [
     ...new Set([
-      ...(SEEDS[String(genreId)] || []).map(([artist]) => artist),
+      ...SEEDS[String(genreId)].map(([artist]) => artist),
       ...(ARTISTS[String(genreId)] || []),
     ]),
   ];
@@ -199,8 +200,8 @@ export async function loadGenreCatalog(
   source: MusicSource,
   providers: Providers,
 ): Promise<{ data: Track[] }> {
+  if (!Object.prototype.hasOwnProperty.call(SEEDS, genreId)) return { data: [] };
   const seeds = SEEDS[String(genreId)];
-  if (!seeds) return { data: [] };
   const artists = getGenreArtists(genreId);
   const sc =
     source === 'youtube'

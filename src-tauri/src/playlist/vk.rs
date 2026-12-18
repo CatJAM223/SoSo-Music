@@ -87,7 +87,11 @@ pub fn playlist_page(url: &Url) -> bool {
     navigation(url) && PATH.is_match(url.path())
 }
 
-pub async fn read(link: &Link, http: &Http<'_>, desktop: bool) -> ImportResult<Playlist> {
+pub async fn read(
+    link: &Link,
+    http: &impl super::PlaylistTransport,
+    desktop: bool,
+) -> ImportResult<Playlist> {
     let endpoint = Url::parse(if desktop {
         "https://vk.ru/al_audio.php"
     } else {
@@ -317,6 +321,10 @@ pub async fn cover(raw: &str, http: &Http<'_>) -> Option<String> {
         return None;
     }
     let (mime, bytes) = read_bytes(response, 10 * 1024 * 1024).await.ok()?;
+    encode_cover(&mime, bytes).await
+}
+
+async fn encode_cover(mime: &str, bytes: Vec<u8>) -> Option<String> {
     let format = match mime.split(';').next()?.trim().to_ascii_lowercase().as_str() {
         "image/jpeg" => ImageFormat::Jpeg,
         "image/png" => ImageFormat::Png,
@@ -356,6 +364,18 @@ pub async fn cover(raw: &str, http: &Http<'_>) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn cover_is_a_local_jpeg_or_omitted() {
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(8, 4)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let result = encode_cover("image/png", bytes.into_inner()).await.unwrap();
+        assert!(result.starts_with("data:image/jpeg;base64,"));
+        assert!(encode_cover("image/jpeg", vec![0; 30]).await.is_none());
+        assert!(encode_cover("text/html", vec![0; 30]).await.is_none());
+    }
 
     #[test]
     fn authenticated_vk_reading_supports_legacy_encoding_and_rejects_mismatched_lists() {

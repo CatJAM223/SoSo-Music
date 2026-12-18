@@ -1,10 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { platformBridge } from '../bridge/platformBridge';
-import {
-  offlineCacheService,
-  offlineTrackKey,
-  subscribeOfflineCacheChanges,
-} from '../services/offlineCacheService';
+import { offlineCacheService, subscribeOfflineCacheChanges } from '../services/offlineCacheService';
 
 interface LibraryCachesState {
   likedTrackIds: Set<string>;
@@ -68,7 +64,8 @@ function trackIds(values: (string | number)[]): Set<string> {
   for (const value of values) {
     const raw = String(value),
       clean = raw.replace(/^dz_/, '');
-    [raw, clean, 'dz_' + clean].forEach((id) => ids.add(id));
+    ids.add(clean);
+    ids.add(raw.startsWith('dz_') ? raw : 'dz_' + clean);
   }
   return ids;
 }
@@ -91,13 +88,10 @@ const followed = membershipCache('followedArtistIds', async () => {
   }
   return ids;
 });
-const cached = membershipCache('cachedTrackIds', async () => {
-  const ids = new Set<string>();
-  for (const item of (await offlineCacheService.getAllCachedTracks()) || []) {
-    ids.add(offlineTrackKey(item.trackId, item.source));
-  }
-  return ids;
-});
+const cached = membershipCache(
+  'cachedTrackIds',
+  async () => new Set(await offlineCacheService.getCachedTrackKeys()),
+);
 const refreshLikedTracksGlobal = liked.refresh;
 const refreshDislikedTracksGlobal = disliked.refresh;
 const refreshSavedAlbumsGlobal = saved.refresh;
@@ -142,23 +136,17 @@ export function useLibraryCaches() {
     };
   }, []);
 
-  const setLikedTrackIds = useCallback(liked.set, []);
-  const setDislikedTrackIds = useCallback(disliked.set, []);
-  const setSavedAlbumIds = useCallback(saved.set, []);
-  const setFollowedArtistIds = useCallback(followed.set, []);
-  const setCachedTrackIds = useCallback(cached.set, []);
-
   return {
     likedTrackIds: state.likedTrackIds,
     dislikedTrackIds: state.dislikedTrackIds,
     savedAlbumIds: state.savedAlbumIds,
     followedArtistIds: state.followedArtistIds,
     cachedTrackIds: state.cachedTrackIds,
-    setLikedTrackIds,
-    setDislikedTrackIds,
-    setSavedAlbumIds,
-    setFollowedArtistIds,
-    setCachedTrackIds,
+    setLikedTrackIds: liked.set,
+    setDislikedTrackIds: disliked.set,
+    setSavedAlbumIds: saved.set,
+    setFollowedArtistIds: followed.set,
+    setCachedTrackIds: cached.set,
     refreshLikedTracks: refreshLikedTracksGlobal,
     refreshDislikedTracks: refreshDislikedTracksGlobal,
     refreshSavedAlbums: refreshSavedAlbumsGlobal,

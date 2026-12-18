@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ShuffleCycle, sameShuffleCollection } from '../src/shared/utils/shuffleCycle.ts';
+import { selectPlayerQueue } from '../src/shared/utils/playerQueueSelection.ts';
+import { ShuffleCycle } from '../src/shared/utils/shuffleCycle.ts';
 const queue = (...ids) => ids.map((id) => ({ id }));
 
 test('Shuffle visits every track once and then ends, including an already playing first song', () => {
@@ -76,8 +77,16 @@ test('Reordering, metadata updates, removal and additions preserve the current p
   assert.equal(trimmed[cycle.next(trimmed, 'c', false, () => 0)].id, 'd');
   assert.equal(trimmed[cycle.next(trimmed, 'd', false, () => 0)].id, 'b');
   assert.equal(cycle.next(trimmed, 'd', false), -1);
-  assert.equal(sameShuffleCollection(queue(1, '2'), queue('2', '1', '1')), false);
-  assert.equal(sameShuffleCollection(queue('a', 'b'), queue('a', 'c')), false);
+});
+
+test('Replacing a queue resets shuffle only when track IDs or their counts change', () => {
+  const original = queue(1, '2');
+  const resets = (...ids) =>
+    selectPlayerQueue(original, 0, original[0], queue(...ids)).resetShuffle;
+  assert.equal(resets('2', '1'), false);
+  assert.equal(resets('2', '1', '1'), true);
+  assert.equal(resets(1, '3'), true);
+  assert.equal(resets(1, 1), true);
 });
 
 test('Legacy bare track IDs retain compatibility; empty and single-track queues have finite behavior', () => {

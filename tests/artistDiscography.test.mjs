@@ -1,3 +1,8 @@
+import {
+  toSoundCloudHdCover,
+  extractPlaylistCover,
+} from '../src/shared/services/parsers/soundCloudParser.ts';
+import { extractAlbumFromFlexColumns } from '../src/shared/services/parsers/youtubeMusicParser.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixMojibake } from '../src/shared/utils/formatters.ts';
@@ -6,8 +11,6 @@ import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.t
 import { MusicAggregatorService } from '../src/desktop/main/services/musicAggregator.ts';
 import { cleanDiscoveryTracks } from '../src/shared/utils/discoveryTracks.ts';
 
-const toSoundCloudHdCover = SoundCloudService.toSoundCloudHdCover;
-const extractPlaylistCover = SoundCloudService.extractPlaylistCover;
 const deduplicateAlbums = MusicAggregatorService.deduplicateAlbums;
 
 // ---------------------------------------------------------
@@ -131,7 +134,7 @@ test('Artist Discography: SoundCloudService.getAlbumTracks batch hydration for p
     user: { avatar_url: 'https://avatar.jpg' },
   };
 
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (endpoint) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (endpoint) => {
     const ep = String(endpoint);
     if (ep.includes('/playlists/5001')) {
       return playlist;
@@ -181,7 +184,7 @@ test('Artist Discography: SoundCloudService.getAlbumTracks chunks stub tracks ex
     user: { avatar_url: 'https://avatar.jpg' },
   };
 
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (endpoint) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (endpoint) => {
     const ep = String(endpoint);
     if (ep.includes('/playlists/9999')) {
       return playlist;
@@ -335,8 +338,7 @@ test('Artist Discography: YouTube Music flexColumns extracts real album and brow
     },
   ];
 
-  const { albumTitle, albumBrowseId } =
-    YouTubeMusicService.extractAlbumFromFlexColumns(flexColumns);
+  const { albumTitle, albumBrowseId } = extractAlbumFromFlexColumns(flexColumns);
 
   assert.equal(albumTitle, 'Лунный переворот');
   assert.equal(albumBrowseId, 'MPREb_7wrYD8LxZ09');
@@ -345,7 +347,7 @@ test('Artist Discography: YouTube Music flexColumns extracts real album and brow
 test('SoundCloud resolves a numeric artist name by exact name', async (t) => {
   const requestedPaths = [];
   t.mock.method(SoundCloudService, 'getSoundCloudKey', async () => 'mock_client_id');
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (url) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (url) => {
     const { pathname, searchParams } = new URL(url);
     requestedPaths.push(pathname);
     if (pathname === '/search/users' && searchParams.get('q') === '104') {
@@ -409,7 +411,7 @@ test('Artist Discography: SoundCloudService.getArtistAllTracks resolves non-nume
     };
   });
 
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (url) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (url) => {
     requestedUrls.push(url);
     if (url.includes('/users/987654321/tracks')) {
       return {

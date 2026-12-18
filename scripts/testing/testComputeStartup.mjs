@@ -62,19 +62,18 @@ try {
   fs.writeFileSync(
     path.join(directory, 'main.cjs'),
     `
-    const {app,BrowserWindow,session}=require('electron');
+    const {fixture,ChromiumPage,network}=require(${JSON.stringify(require.resolve('./browserFixture.cjs'))});
     const fs=require('node:fs'),path=require('node:path');
-    app.setPath('userData',path.join(__dirname,'profile'));
-    const deadline=setTimeout(()=>app.exit(1),45000);
+    const deadline=setTimeout(()=>fixture.exit(1),45000);
     const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-    app.whenReady().then(async()=>{
+    fixture.start().then(async()=>{
       let external=0;
-      session.defaultSession.webRequest.onBeforeRequest((details,reply)=>{
+      network.onBeforeRequest((details,reply)=>{
         const ok=/^(file|blob|data|devtools):/.test(details.url);if(!ok)external++;
         reply({cancel:!ok});
       });
-      const win=new BrowserWindow({show:false,width:650,height:800,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false}});
-      const evaluate=js=>win.webContents.executeJavaScript(js);
+      const win=new ChromiumPage({width:650,height:800});
+      const evaluate=js=>win.evaluate(js);
       const assert=(ok,message)=>{if(!ok)throw Error(message)};
       const waitFor=async(js)=>{const end=Date.now()+5000;while(!await evaluate(js)){if(Date.now()>end)throw Error('Startup condition timed out: '+js);await pause(20)}};
       const rows=[];
@@ -90,7 +89,7 @@ try {
         assert(failure.focused===failure.buttons[0].text && !failure.overflow,'Recovery must support keyboard and narrow windows');
         assert(failure.text.includes(language==='ru'?'Не удалось подготовить плеер':'Could not prepare the player'),'Recovery must use the saved language');
         await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-        fs.writeFileSync(path.join(__dirname,'..','compute-startup-'+language+'.png'),(await win.webContents.capturePage()).toPNG());
+        fs.writeFileSync(path.join(__dirname,'..','compute-startup-'+language+'.png'),(await win.capturePage()).toPNG());
         await evaluate('window.computeMode="ready";document.querySelector("button").click();document.querySelector("button").click()');
         await waitFor('!!document.querySelector("[data-player-ready]")');
         assert(await evaluate('localStorage.getItem("soso_startup_preserve")==="saved"'),'Retry must preserve data');
@@ -98,13 +97,12 @@ try {
         rows.push({mode,language,failure,retried:true});
       }
       fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({ok:true,externalRequests:external,rows},null,2));
-      win.destroy();clearTimeout(deadline);console.log('COMPUTE_STARTUP_OK '+JSON.stringify({cases:rows.length,externalRequests:external}));app.exit(external?1:0);
-    }).catch(error=>{console.error(error);clearTimeout(deadline);app.exit(1)});
+      await win.close();clearTimeout(deadline);console.log('COMPUTE_STARTUP_OK '+JSON.stringify({cases:rows.length,externalRequests:external}));fixture.exit(external?1:0);
+    }).catch(error=>{console.error(error);clearTimeout(deadline);fixture.exit(1)});
   `,
   );
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(require('electron'), [path.join(directory, 'main.cjs')], {
+  const result = spawnSync(process.execPath, [path.join(directory, 'main.cjs')], {
     cwd: root,
     env,
     windowsHide: true,

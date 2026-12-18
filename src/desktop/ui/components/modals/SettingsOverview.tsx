@@ -1,8 +1,10 @@
 import { useLocale } from '../../../../shared/i18n/useLocale';
 import { t, getIntlLocale } from '../../../../shared/i18n/locale';
 import type { ListeningStats } from '../../../../shared/types';
+import type { usePrivateModeSettings } from '../../hooks/usePrivateModeSettings';
 
 type Props = {
+  privacy: ReturnType<typeof usePrivateModeSettings>;
   stats: ListeningStats | null;
   themeLabel: string;
   cacheLabel: string;
@@ -36,6 +38,7 @@ function SettingsSummary({ label, detail }: { label: string; detail: string }) {
 }
 
 export function SettingsOverview({
+  privacy,
   stats,
   themeLabel,
   cacheLabel,
@@ -103,6 +106,39 @@ export function SettingsOverview({
           <h3>{t('Прослушивание')}</h3>
           <SettingsSummary label={t('Плавный переход')} detail={crossfadeLabel} />
           <SettingsSummary label={t('За неделю')} detail={String(weekPlays)} />
+          {privacy && (
+            <>
+              <div className="settings-overview-row">
+                <span className="settings-overview-row-label">{t('Приватный режим')}</span>
+                <button
+                  type="button"
+                  className={'settings-switch' + (privacy.enabled ? ' enabled' : '')}
+                  role="switch"
+                  aria-label={t('Приватный режим')}
+                  aria-describedby="private-mode-description"
+                  aria-checked={privacy.enabled}
+                  disabled={privacy.saving}
+                  onClick={() => void privacy.toggle()}
+                >
+                  <span />
+                </button>
+              </div>
+              <p id="private-mode-description" className="settings-row-note">
+                {t(
+                  'Только локальная музыка. Отключает онлайн-сервисы, проверку обновлений и запись журнала воспроизведения. История и настройки Discord сохраняются.',
+                )}
+              </p>
+              <div role="status" className={'settings-feedback' + (privacy.failed ? ' error' : '')}>
+                {privacy.failed
+                  ? t('Не удалось сохранить настройку.')
+                  : privacy.active !== privacy.enabled
+                    ? t('Для применения выйдите из плеера через трей и запустите его снова.')
+                    : privacy.active
+                      ? t('Приватный режим включён')
+                      : null}
+              </div>
+            </>
+          )}
         </section>
         <section aria-label={t('Оформление и данные')}>
           <h3>{t('Оформление и данные')}</h3>

@@ -21,7 +21,7 @@ const scTrack = (id) => ({
 const ytTrack = (id) => ({ ...scTrack('yt_' + id), source: 'youtube' });
 const failureIs = (kind) => (error) => getStreamResolveFailure(error) === kind;
 
-test('Temporary stream failures retain classification through Electron-wrapped and plain serialized errors', () => {
+test('Temporary stream failures retain classification through IPC-wrapped and plain serialized errors', () => {
   for (const kind of ['network', 'timeout', 'provider', 'rate-limit']) {
     const error = createStreamResolveError(kind);
     assert.equal(
@@ -59,7 +59,6 @@ for (const [scenario, kind, status] of [
       await assert.rejects(
         SoundCloudTransport.fetchJson(
           'https://api-v2.soundcloud.com/tracks/900001',
-          '',
           async () => {
             keys++;
             return 'key';
@@ -75,41 +74,34 @@ for (const [scenario, kind, status] of [
   );
 }
 
-test('SoundCloud catalog remains best effort, missing tracks remain unavailable, and a relay can recover playback', async (t) => {
-  let relay = false;
-  t.mock.method(SoundCloudTransport, 'fetch', async (url) =>
-    relay && url.startsWith('https://relay.invalid/')
-      ? Response.json({ ok: true })
-      : new Response('', { status: 404 }),
-  );
+test('SoundCloud catalog remains best effort, missing tracks remain unavailable, and one network retry can recover playback', async (t) => {
+  let calls = 0;
+  t.mock.method(SoundCloudTransport, 'fetch', async () => new Response('', { status: 404 }));
   assert.equal(
     await SoundCloudTransport.fetchJson(
       'https://api-v2.soundcloud.com/tracks/900002',
-      '',
       async () => '',
       false,
       true,
     ),
     null,
   );
-  t.mock.method(SoundCloudTransport, 'fetch', async (url) => {
-    if (relay && url.startsWith('https://relay.invalid/')) return Response.json({ ok: true });
+  t.mock.method(SoundCloudTransport, 'fetch', async () => {
+    if (++calls === 2) return Response.json({ ok: true });
     throw new TypeError('fetch failed');
   });
   assert.equal(
     await SoundCloudTransport.fetchJson(
       'https://api-v2.soundcloud.com/search/tracks',
-      '',
       async () => '',
     ),
     null,
   );
-  relay = true;
+  calls = 0;
   assert.equal(
     (
       await SoundCloudTransport.fetchJson(
         'https://api-v2.soundcloud.com/tracks/900003',
-        'https://relay.invalid/',
         async () => '',
         false,
         true,
@@ -185,7 +177,7 @@ for (const mobile of [false])
       mode = 'unavailable';
       calls = 0;
       assert.equal(await resolve(), '');
-      assert.ok(calls <= 2);
+      assert.equal(calls, 1, 'UNPLAYABLE must not repeat signed and anonymous resolution');
     },
   );
 
@@ -301,7 +293,7 @@ for (const mobile of [false])
       };
       {
         t.mock.method(SoundCloudService, 'getSoundCloudKey', async () => 'public-key');
-        t.mock.method(SoundCloudService, 'fetchWithRelay', request);
+        t.mock.method(SoundCloudService, 'fetchProviderJson', request);
       }
       await assert.rejects(
         SoundCloudService.getFullStreamUrl(track, { forceRefresh: true }),

@@ -1,6 +1,4 @@
-use super::{
-    number, text, value_string, Http, ImportError, ImportResult, Playlist, Track, MAX_TRACKS,
-};
+use super::{number, text, value_string, ImportError, ImportResult, Playlist, Track, MAX_TRACKS};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use reqwest::Url;
@@ -64,7 +62,7 @@ impl Link {
     }
 }
 
-pub async fn read(link: &Link, http: &Http<'_>) -> ImportResult<Playlist> {
+pub async fn read(link: &Link, http: &impl super::PlaylistTransport) -> ImportResult<Playlist> {
     let mut url = link.api();
     url.set_query(Some("page=0&page-size=1000"));
     let first = http.json(&url, None, None).await?;

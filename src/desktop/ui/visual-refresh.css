@@ -10,13 +10,19 @@ html.dark[data-theme='default'] {
   --text-secondary: #a6abb1;
   --border-color: #ffffff12;
 }
+/* Interpolate vertical spacing between the minimum (620px) and default (800px) heights. */
+.app-sidebar,
+.library-view,
+.playlist-view {
+  --extra-space: clamp(0px, (100vh - 620px) / 30, 6px);
+}
 .app-sidebar {
   width: 240px;
   background: var(--bg-sidebar);
   backdrop-filter: none;
 }
-.app-sidebar > div:first-child {
-  height: 64px;
+.app-sidebar .sidebar-brand {
+  height: calc(46px + 3 * var(--extra-space));
   border-bottom: 0;
   padding-inline: 22px;
 }
@@ -25,7 +31,8 @@ html.dark[data-theme='default'] {
   letter-spacing: -0.035em;
 }
 .app-sidebar .soso-nav-item {
-  min-height: 44px;
+  min-height: calc(32px + 2 * var(--extra-space));
+  padding-block: calc(5px + var(--extra-space));
   font-size: 14px;
 }
 .app-sidebar .soso-nav-item svg {
@@ -37,14 +44,49 @@ html.dark[data-theme='default'] {
   box-shadow: none;
   background: rgba(var(--theme-accent-rgb), 0.13);
 }
-.app-sidebar .soso-nav-item[aria-current='page'],
-.app-sidebar .soso-nav-item[aria-current='page'] svg {
+.app-sidebar .soso-sidebar-nav .soso-nav-item[aria-current='page'],
+.app-sidebar .soso-sidebar-nav .soso-nav-item[aria-current='page'] svg {
   color: var(--text-primary);
+}
+.app-sidebar .soso-sidebar-nav .soso-nav-item > span > span {
+  font-size: 14px;
 }
 .app-sidebar .soso-nav-item:hover > svg {
   transform: none;
 }
+/* Leave room for playlist search, sort and at least one full result. */
+.app-sidebar .soso-sidebar-nav {
+  padding-block: calc(4px + var(--extra-space));
+}
+.sidebar-settings,
+.sidebar-playlists,
+.sidebar-playlist-tools {
+  padding-block: min(8px, 4px + var(--extra-space));
+}
+.sidebar-playlists {
+  overflow-y: auto;
+}
+.sidebar-list {
+  min-height: 64px;
+}
+.library-view,
+.playlist-view {
+  --section-gap: calc(12px + 2 * var(--extra-space));
+}
+:is(.library-view, .playlist-view) > :not(:last-child) {
+  margin-bottom: var(--section-gap);
+}
+.library-heading {
+  padding-bottom: var(--section-gap);
+}
+.library-emblem {
+  width: calc(48px + 8 * var(--extra-space));
+  aspect-ratio: 1;
+}
 .discover-view {
+  --recommendation-gap: clamp(10px, 1.3vw, 20px);
+  max-width: calc(5 * var(--cover-limit) + 4 * var(--recommendation-gap) + 4px);
+  margin-inline: auto;
   padding-bottom: 28px;
 }
 .discover-view > .wave-hero {
@@ -52,13 +94,6 @@ html.dark[data-theme='default'] {
 }
 .discover-view > .wave-hero + section {
   margin-top: 22px;
-}
-.app-sidebar .soso-sidebar-nav .soso-nav-item[aria-current='page'],
-.app-sidebar .soso-sidebar-nav .soso-nav-item[aria-current='page'] svg {
-  color: var(--text-primary);
-}
-.app-sidebar .soso-sidebar-nav .soso-nav-item > span > span {
-  font-size: 14px;
 }
 .discover-view h2 {
   font-size: 21px;
@@ -82,7 +117,7 @@ html.dark[data-theme='default'] {
   outline-offset: -2px;
 }
 .discover-recommendations {
-  gap: 20px;
+  gap: var(--recommendation-gap);
   padding: 3px 2px 6px;
 }
 @media (hover: hover) {
@@ -179,8 +214,15 @@ html.dark[data-theme='default'] {
     flex-direction: column;
     gap: 0;
   }
-  .soso-player-bar .player-track {
+  .soso-player-bar .player-track,
+  .player-track .soso-track-switch {
     gap: 8px;
+  }
+  .player-track-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 36px);
+    justify-items: center;
+    margin-left: 0;
   }
 }
 @media (max-width: 1023px) {

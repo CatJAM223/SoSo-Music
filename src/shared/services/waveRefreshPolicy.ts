@@ -6,7 +6,7 @@ import type { Track } from '../types/index.ts';
 export const WAVE_REFRESH_COOLDOWN_MS = 60_000;
 export const WAVE_REFRESH_PENDING_LIMIT = 50;
 export const WAVE_FULL_REFRESH_EXPERIMENT_KEY = 'soso:wave-full-refresh-experiment:v1';
-export const WAVE_FULL_REFRESH_REPLACEMENTS = 3;
+const WAVE_FULL_REFRESH_REPLACEMENTS = 3;
 
 export function fullWaveRefreshEnabled(storage?: Pick<Storage, 'getItem'>): boolean {
   try {

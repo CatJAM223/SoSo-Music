@@ -2,7 +2,7 @@ import { useLocale } from '../i18n/useLocale';
 import { t } from '../i18n/locale';
 import React, { useState, useEffect } from 'react';
 import { X, Play, Pause } from 'lucide-react';
-import { useAudio } from '../context/AudioContext';
+import { useAudioControls, useAudioState, useSnippetProgress } from '../context/AudioContext';
 import type { NavigateToArtist } from '../types/artistNavigation';
 import { TrackArtistButton } from './TrackArtistButton';
 import { DEFAULT_COVER_SVG_DATA_URI } from '../utils/placeholder';
@@ -13,14 +13,9 @@ interface SnippetModalProps {
 
 export const SnippetModal: React.FC<SnippetModalProps> = ({ onNavigateToArtist }) => {
   useLocale();
-  const {
-    snippetTrack,
-    isSnippetPlaying,
-    snippetProgress,
-    seekSnippet,
-    stopSnippet,
-    toggleSnippetPlay,
-  } = useAudio();
+  const { snippetTrack, isSnippetPlaying } = useAudioState();
+  const snippetProgress = useSnippetProgress();
+  const { seekSnippet, stopSnippet, toggleSnippetPlay } = useAudioControls();
 
   const [isDragging, setIsDragging] = useState(false);
   const [dragProgress, setDragProgress] = useState(0);

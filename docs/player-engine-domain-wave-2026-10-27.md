@@ -8,7 +8,7 @@ The complete playback runtime moved from the React hook into src/shared/services
 
 The engine owns media subscriptions, startup and progress watchdogs, cancellation, source renewal, crossfade ownership, listening sessions and cleanup. It publishes stable immutable snapshots and explicit phases: idle, preparing, playing, paused, buffering, recovering, waiting-network, ended and failed. Phase is available through the audio state context. Existing refs/control contracts remain compatibility adapters for snippets, queue and library orchestration.
 
-The standalone VM fixture now exercises the production engine without simulating React hooks. Tests cover rapid selection, stale responses, queue exhaustion/edits, native and HLS recovery, offline behavior, disposal/remount and observable phase changes. Real React/Electron fixtures remain separate integration checks.
+The standalone VM fixture now exercises the production engine without simulating React hooks. Tests cover rapid selection, stale responses, queue exhaustion/edits, native and HLS recovery, offline behavior, disposal/remount and observable phase changes. Desktop fixtures running the real React UI remain separate integration checks.
 
 ## Domain identity and compatibility
 

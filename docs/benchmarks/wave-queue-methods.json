@@ -1,0 +1,184 @@
+[
+  {
+    "file": "66773-6a65dc51f43ef607.js",
+    "sha256": "a78625ff07bf5c85e7c0b8f3183a07e443e1cdecfc0c6649d0b6578bce2dd112",
+    "errors": 0,
+    "methods": [
+      {
+        "module": 8124,
+        "name": "onMoveForward",
+        "start": [
+          1,
+          49538
+        ],
+        "end": [
+          1,
+          50524
+        ]
+      },
+      {
+        "module": 8124,
+        "name": "removeVibeTracksBeforeMoveForward",
+        "start": [
+          1,
+          53965
+        ],
+        "end": [
+          1,
+          54423
+        ]
+      },
+      {
+        "module": 8124,
+        "name": "findNextPlayablePosition",
+        "start": [
+          1,
+          54423
+        ],
+        "end": [
+          1,
+          54558
+        ]
+      },
+      {
+        "module": 8124,
+        "name": "getPositionsToRemoveForWaveQueue",
+        "start": [
+          1,
+          54558
+        ],
+        "end": [
+          1,
+          54715
+        ]
+      },
+      {
+        "module": 8124,
+        "name": "deleteOverLimitFeedbacks",
+        "start": [
+          1,
+          72831
+        ],
+        "end": [
+          1,
+          73068
+        ]
+      }
+    ]
+  },
+  {
+    "file": "spotify.js",
+    "sha256": "c308836a1c6844c56d680bcfe99015b8a1fe299e4938ddc0d6a9a3235fe65c08",
+    "errors": 0,
+    "methods": [
+      {
+        "module": 37952,
+        "name": "isSameItem",
+        "start": [
+          20,
+          374595
+        ],
+        "end": [
+          20,
+          374659
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "markAsQueued",
+        "start": [
+          20,
+          374698
+        ],
+        "end": [
+          20,
+          374786
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "createQueueItem",
+        "start": [
+          20,
+          374786
+        ],
+        "end": [
+          20,
+          374901
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "reorderQueue",
+        "start": [
+          20,
+          375428
+        ],
+        "end": [
+          20,
+          375998
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "insertIntoQueue",
+        "start": [
+          20,
+          375998
+        ],
+        "end": [
+          20,
+          376450
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "reorderQueue",
+        "start": [
+          20,
+          380011
+        ],
+        "end": [
+          20,
+          380300
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "insertIntoQueue",
+        "start": [
+          20,
+          380300
+        ],
+        "end": [
+          20,
+          380592
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "reorderQueue",
+        "start": [
+          20,
+          698838
+        ],
+        "end": [
+          20,
+          698924
+        ]
+      },
+      {
+        "module": 37952,
+        "name": "insertIntoQueue",
+        "start": [
+          20,
+          698925
+        ],
+        "end": [
+          20,
+          699017
+        ]
+      }
+    ]
+  }
+]

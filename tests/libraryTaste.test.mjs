@@ -1,27 +1,24 @@
+import { openFixture, reopenFixture } from './fixtures/library/nativeLibrary.ts';
+import { tasteWrites } from './fixtures/library/tasteWrites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSqliteRuntime } from '../src/desktop/main/db/sqliteRuntime.ts';
-import { initializeLibrarySchema } from '../src/desktop/main/db/schema.ts';
 import { LibraryTasteService } from '../src/desktop/main/services/libraryTaste.ts';
 import { LibraryTasteStore } from '../src/desktop/main/services/libraryTasteStore.ts';
 import {
   libraryTasteKey,
   lastFmTrackTitle,
   libraryGenreNames,
-  summarizeLibraryGenres,
 } from '../src/shared/utils/libraryTaste.ts';
 import { sequenceWaveTracks } from '../src/shared/utils/waveQueue.ts';
 import { LastFmService } from '../src/desktop/main/services/lastfm.ts';
 import { setDesktopFetch } from '../src/desktop/main/services/desktopFetch.ts';
 import { registerLibraryTasteHandlers } from '../src/desktop/main/ipc/libraryTasteHandlers.ts';
-import { registerLibraryHandlers } from '../src/desktop/main/ipc/libraryHandlers.ts';
-import { registerPlaylistHandlers } from '../src/desktop/main/ipc/playlistHandlers.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 import { hookRuntime } from './helpers/hookRuntime.mjs';
 
-const SQL = await loadSqliteRuntime(process.cwd());
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 async function settled(service) {
   for (let attempt = 0; attempt < 5000 && service.report().running; attempt++)
@@ -30,12 +27,14 @@ async function settled(service) {
   return service.report();
 }
 function fixture(t, lookup = async () => ['nu metal']) {
-  const db = new SQL.Database();
-  initializeLibrarySchema(db);
+  const db = openFixture();
   const calls = [];
   const service = new LibraryTasteService(
     () => db,
-    () => {},
+    tasteWrites(
+      () => db,
+      () => {},
+    ),
     async (...args) => {
       calls.push(args.slice(0, 2));
       return lookup(...args);
@@ -62,7 +61,10 @@ function fixture(t, lookup = async () => ['nu metal']) {
     add,
     store: new LibraryTasteStore(
       () => db,
-      () => {},
+      tasteWrites(
+        () => db,
+        () => {},
+      ),
     ),
   };
 }
@@ -117,10 +119,13 @@ test('Successful and empty tag results persist across restarts and current libra
   f.add('b', 'Missing');
   await settledAfterStart(f.service);
   assert.equal(f.service.report().missingTracks, 1);
-  const copy = new SQL.Database(f.db.export());
+  const copy = reopenFixture(f.db);
   const restored = new LibraryTasteService(
     () => copy,
-    () => {},
+    tasteWrites(
+      () => copy,
+      () => {},
+    ),
     async () => {
       throw Error('Cache should avoid requests');
     },
@@ -201,7 +206,10 @@ test('Automatic analysis is opt-in, survives restart, analyzes additions immedia
   assert.equal(
     new LibraryTasteStore(
       () => f.db,
-      () => {},
+      tasteWrites(
+        () => f.db,
+        () => {},
+      ),
     ).autoAnalyze,
     true,
   );
@@ -222,32 +230,27 @@ test('Fresh cached tracks are reused while expired data is refreshed on manual a
   assert.equal(f.calls.length, 2);
 });
 
-test('Favorite weights exceed playlist weights and one huge artist discography has bounded influence', () => {
-  const library = [
-    { id: 'like', title: 'Loved', artist: 'Liked', liked: true },
-    { id: 'playlist', title: 'Added', artist: 'Weak', liked: false },
-  ];
-  const profile = summarizeLibraryGenres(library, (track) => [track.liked ? 'grunge' : 'jazz']);
-  assert.equal(profile[0].name, 'grunge');
-  assert.equal(profile[0].share, 0.8);
-  const huge = Array.from({ length: 1000 }, (_, index) => ({
-    id: String(index),
-    title: 'Song ' + index,
-    artist: 'Huge',
-    liked: true,
-  }));
-  const balanced = summarizeLibraryGenres(
-    [
-      ...huge,
-      ...Array.from({ length: 4 }, (_, index) => ({
-        ...library[0],
-        id: 'like' + index,
-        artist: 'Other ' + index,
-      })),
-    ],
-    (track) => [track.artist === 'Huge' ? 'metal' : 'jazz'],
+test('Favorite weights exceed playlist weights and one huge artist discography has bounded influence', (t) => {
+  const profile = fixture(t);
+  profile.add('like', 'Liked', 'Loved');
+  profile.add('playlist', 'Weak', 'Added', false);
+  profile.store.put(libraryTasteKey({ artist: 'Liked', title: 'Loved' }), ['grunge']);
+  profile.store.put(libraryTasteKey({ artist: 'Weak', title: 'Added' }), ['jazz']);
+  const genres = profile.db.libraryTasteSummary().genres;
+  assert.equal(genres[0].name, 'grunge');
+  assert.equal(genres[0].share, 0.8);
+  const large = fixture(t);
+  for (let i = 0; i < 1004; i++) {
+    const artist = i < 1000 ? 'Huge' : 'Other ' + i;
+    const title = 'Song ' + i;
+    large.add(String(i), artist, title);
+    large.store.put(libraryTasteKey({ artist, title }), [i < 1000 ? 'metal' : 'jazz']);
+  }
+  const balanced = large.db.libraryTasteSummary().genres;
+  assert.ok(
+    balanced.find((genre) => genre.name === 'jazz').share >
+      balanced.find((genre) => genre.name === 'metal').share,
   );
-  assert.equal(balanced[0].name, 'jazz');
 });
 
 test('Last.fm API parses arrays and single tag objects, treats absent tracks as missing, and propagates access/transport errors', async (t) => {
@@ -280,13 +283,12 @@ test('Last.fm API parses arrays and single tag objects, treats absent tracks as 
 
 test('Main-window IPC validates automatic-analysis arguments and untrusted senders', () => {
   const handlers = new Map(),
-    webContents = { mainFrame: {} };
-  const win = { webContents, isDestroyed: () => false };
-  const event = { sender: webContents, senderFrame: webContents.mainFrame };
+    renderer = { isDestroyed: () => false };
+  const event = { sender: renderer };
   let auto;
   registerLibraryTasteHandlers(
     { handle: (channel, handler) => handlers.set(channel, handler) },
-    () => win,
+    renderer,
     {
       report: () => ({ running: false }),
       analyze: () => ({ running: true }),
@@ -301,28 +303,24 @@ test('Main-window IPC validates automatic-analysis arguments and untrusted sende
   handlers.get('libraryTaste:setAutoAnalyze')(event, true);
   assert.equal(auto, true);
   assert.throws(() => handlers.get('libraryTaste:setAutoAnalyze')(event, 'true'));
-  assert.throws(() => handlers.get('libraryTaste:analyze')({ ...event, senderFrame: {} }));
+  assert.throws(() => handlers.get('libraryTaste:analyze')({ sender: {} }));
 });
 
-test('Like and playlist mutation handlers notify automatic analysis after the library update', () => {
-  const handlers = new Map(),
-    events = [];
-  const ipc = { handle: (channel, handler) => handlers.set(channel, handler) };
-  const db = {
-    toggleLikeTrack: () => {
-      events.push('like');
-      return true;
-    },
-    addTrackToPlaylist: () => {
-      events.push('playlist');
-      return true;
-    },
-  };
-  registerLibraryHandlers(ipc, db, () => events.push('changed'));
-  registerPlaylistHandlers(ipc, db, () => events.push('changed'));
-  handlers.get('db:toggleLikeTrack')({}, {});
-  handlers.get('db:addTrackToPlaylist')({}, 'playlist', {});
-  assert.deepEqual(events, ['like', 'changed', 'playlist', 'changed']);
+test('Like and playlist mutations notify genre analysis with the updated library', async (t) => {
+  const db = new DatabaseManager(':memory:');
+  await db.init();
+  t.after(() => db.getDb().close());
+  const playlist = db.createPlaylist('For later');
+  const counts = [];
+  db.setLibraryTasteChangedHandler(() =>
+    counts.push([db.getLikedTracks().length, db.getPlaylistTracks(playlist.id).length]),
+  );
+  db.toggleLikeTrack({ deezer_id: 'sc_1', title: 'Saved', artist: 'Example' });
+  db.addTrackToPlaylist(playlist.id, { deezer_id: 'sc_2', title: 'Other', artist: 'Example' });
+  assert.deepEqual(counts, [
+    [1, 0],
+    [1, 1],
+  ]);
 });
 
 test('Full-library genre distribution changes wave ordering and survives renderer refinement', () => {
@@ -386,7 +384,7 @@ test('Settings hook stops polling and ignores late responses after closing', asy
   const window = {
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
-    electronAPI: {
+    desktopAPI: {
       getLibraryTaste: () =>
         new Promise((resolve) => {
           reply = resolve;
@@ -436,7 +434,7 @@ test('An older status response cannot revert an automatic-analysis toggle', asyn
   const window = {
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
-    electronAPI: {
+    desktopAPI: {
       getLibraryTaste: () =>
         new Promise((resolve) => {
           reply = resolve;

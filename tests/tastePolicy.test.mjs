@@ -1,8 +1,8 @@
+import { reopenFixture } from './fixtures/library/nativeLibrary.ts';
+import { tasteWrites } from './fixtures/library/tasteWrites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSqliteRuntime } from '../src/desktop/main/db/sqliteRuntime.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
-import { initializeLibrarySchema } from '../src/desktop/main/db/schema.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { LibraryTasteStore } from '../src/desktop/main/services/libraryTasteStore.ts';
 import { tasteHistoryScoreSql } from '../src/desktop/main/services/tastePolicyStore.ts';
 import {
@@ -23,7 +23,6 @@ import {
   PLAYBACK_SESSION_KEY,
 } from '../src/shared/services/playbackSession.ts';
 import { normalizeWaveBatchContext } from '../src/shared/utils/waveRecommendations.ts';
-const SQL = await loadSqliteRuntime(process.cwd());
 const song = (id, artist = 'Artist ' + id) => ({
   id,
   title: 'Song ' + id,
@@ -39,8 +38,7 @@ const storage = () => {
 };
 function fixture(t) {
   const manager = new DatabaseManager(':memory:');
-  manager.db = new SQL.Database();
-  initializeLibrarySchema(manager.db);
+  manager.init();
   t.after(() => manager.db.close());
   return manager;
 }
@@ -93,7 +91,10 @@ test('playlist exclusion happens before metadata dedup and does not globally exc
   change(m, 'playlist', 'ignored');
   const store = new LibraryTasteStore(
     () => m.db,
-    () => {},
+    tasteWrites(
+      () => m.db,
+      () => {},
+    ),
     () => m.getChangeRevision(),
   );
   assert.deepEqual(new Set(store.tracks().map((row) => row.id)), new Set(['1', '2']));
@@ -119,6 +120,81 @@ test('An excluded recording stays out of recommendations under its verified prov
   assert.equal(excluded(song('yt_unrelated')), false);
   assert.equal(createTasteTrackExclusionMatcher(change(m, 'track', alias.id, false))(alias), false);
 });
+test('A dislike hides only the recording and its verified copies from weighted history until undo', (t) => {
+  const m = fixture(t);
+  const original = song('yt_testtrack01', 'Artist');
+  const copy = { ...original, id: 'sc_123', source: 'soundcloud' };
+  const other = song('yt_different', 'Artist');
+  assert.ok(m.recordings.link(original, copy));
+  m.recordPlaybackSession({ sessionId: 'a', track: original, playedSeconds: 160, completed: true });
+  m.recordPlaybackSession({ sessionId: 'b', track: other, playedSeconds: 40 });
+  const artists = () => m.getScrobbledTopArtists();
+  const before = artists()[0].score;
+  assert.ok(m.dislikeTrack(copy));
+  assert.deepEqual(
+    m.getWaveTasteTracks().map((t) => t.id),
+    [other.id],
+  );
+  assert.equal(artists()[0].name, 'Artist');
+  assert.ok(artists()[0].score > 0 && artists()[0].score < before);
+  assert.equal(m.getStatsSummary().totalPlays, 2);
+  assert.ok(m.undislikeTrack(copy.id));
+  assert.deepEqual(
+    m.getWaveTasteTracks().map((t) => t.id),
+    [original.id, other.id],
+  );
+  assert.ok(artists()[0].score > 4);
+});
+test('Wave seeds use the latest positive history duration when no liked duration exists', (t) => {
+  const m = fixture(t);
+  const track = song('yt_duration');
+  m.recordPlaybackSession({ sessionId: 'duration', track, playedSeconds: 150, completed: true });
+  const duration = () => m.getWaveTasteTracks()[0].duration;
+  assert.equal(duration(), 180);
+  for (const seconds of [160, 120, 0]) {
+    m.db.run(
+      "INSERT INTO listening_history(track_id,title,artist,duration,played_at) VALUES (?,?,?,?,'2026-01-01')",
+      [track.id, track.title, track.artist.name, seconds],
+    );
+  }
+  assert.equal(duration(), 120);
+  liked(m.db, track.id);
+  m.db.run('UPDATE liked_tracks SET duration=122');
+  assert.equal(duration(), 122);
+});
+test('A track exclusion follows equivalent uploads across backup and can be reverted', (t) => {
+  const m = fixture(t);
+  liked(m.db, 'yt_anotherSong');
+  const original = { ...song('yt_testtrack01', 'Slipknot'), title: 'Custer' };
+  const duplicate = {
+    ...original,
+    id: 'sc_123',
+    source: 'soundcloud',
+    title: 'Custer (Official Audio)',
+    duration: 182,
+  };
+  m.setTasteExcluded({
+    scope: 'track',
+    id: original.id,
+    label: original.title,
+    excluded: true,
+    recording: { title: original.title, artist: original.artist.name, duration: original.duration },
+  });
+  const excluded = createTasteTrackExclusionMatcher(m.getTastePolicy());
+  assert.equal(excluded(duplicate), true);
+  assert.equal(excluded({ ...duplicate, artist: { name: 'Another Artist' } }), false);
+  assert.equal(excluded({ ...duplicate, title: 'Custer (Live)' }), false);
+  assert.equal(excluded({ ...duplicate, duration: 183 }), false);
+  assert.equal(isTasteEligible(duplicate, m.getTastePolicy()), false);
+
+  const restored = fixture(t);
+  assert.equal(restored.importData(m.exportData().payload).success, true);
+  assert.equal(createTasteTrackExclusionMatcher(restored.getTastePolicy())(duplicate), true);
+  assert.equal(
+    createTasteTrackExclusionMatcher(change(restored, 'track', original.id, false))(duplicate),
+    false,
+  );
+});
 test('ignored rows cannot consume per-artist ROW_NUMBER slots or global SQL limits', (t) => {
   const m = fixture(t);
   playlist(m.db, 'p');
@@ -139,6 +215,91 @@ test('ignored rows cannot consume per-artist ROW_NUMBER slots or global SQL limi
   assert.deepEqual(
     m.getScrobbledTopArtists(1).map((row) => row.name),
     ['Other Artist'],
+  );
+});
+test('Uncounted progress is neutral in both Wave rankings until it becomes a play or a skip', (t) => {
+  const m = fixture(t);
+  const save = (sessionId, playedSeconds, skipped = false) =>
+    m.recordPlaybackSession({
+      sessionId,
+      playedSeconds,
+      skipped,
+      track: song('a'),
+      origin: { kind: 'playlist', id: 'p' },
+    });
+  const score = () =>
+    m.db.exec('SELECT ' + tasteHistoryScoreSql('s') + ' FROM track_scrobbles s')[0].values[0][0];
+  save('paused', 0.2);
+  save('paused', 0.2);
+  assert.equal(score(), 0);
+  assert.deepEqual(m.getWaveTasteTracks(), []);
+  assert.deepEqual(m.getScrobbledTopArtists(), []);
+  assert.equal(
+    m.db.exec('SELECT SUM(played_seconds) FROM listening_daily_time')[0].values[0][0],
+    0.2,
+  );
+  change(m, 'playlist', 'p');
+  assert.equal(score(), 0);
+  change(m, 'playlist', 'p', false);
+  save('paused', 30);
+  save('paused', 0.2);
+  assert.equal(score(), 1);
+  assert.deepEqual(
+    m.getWaveTasteTracks().map((row) => row.id),
+    ['a'],
+  );
+  assert.deepEqual(
+    m.getScrobbledTopArtists().map((row) => row.name),
+    ['Artist a'],
+  );
+  save('skip', 2);
+  assert.equal(score(), 1);
+  save('skip', 2, true);
+  save('skip', 2, true);
+  assert.equal(score(), 0);
+  change(m, 'playlist', 'p');
+  assert.equal(score(), 0);
+});
+test('A neutral final checkpoint cancels only its own taste contribution and preserves statistics', (t) => {
+  const m = fixture(t);
+  const progress = {
+    sessionId: 'neutral',
+    track: song('a'),
+    origin: { kind: 'playlist', id: 'p' },
+    playedSeconds: 60,
+    repeated: true,
+  };
+  const score = () =>
+    m.db.exec('SELECT ' + tasteHistoryScoreSql('s') + ' FROM track_scrobbles s')[0].values[0][0];
+  m.recordPlaybackSession(progress);
+  assert.equal(score(), 6);
+  for (let i = 0; i < 2; i++) m.recordPlaybackSession({ ...progress, tasteNeutral: true });
+  m.recordPlaybackSession({ ...progress, playedSeconds: 30 });
+  assert.equal(score(), 0);
+  assert.deepEqual(m.getWaveTasteTracks(), []);
+  assert.deepEqual(m.getScrobbledTopArtists(), []);
+  assert.deepEqual(
+    m.db.exec('SELECT play_count, repeat_count, skip_count FROM track_scrobbles')[0].values[0],
+    [1, 1, 0],
+  );
+  assert.equal(
+    m.db.exec('SELECT SUM(played_seconds) FROM listening_daily_time')[0].values[0][0],
+    60,
+  );
+  m.recordPlaybackSession({
+    ...progress,
+    sessionId: 'second',
+    repeated: false,
+    origin: { kind: 'manual' },
+  });
+  assert.equal(score(), 1);
+  change(m, 'playlist', 'p');
+  assert.equal(score(), 1);
+  change(m, 'playlist', 'p', false);
+  assert.equal(score(), 1);
+  assert.deepEqual(
+    m.getWaveTasteTracks().map((row) => row.id),
+    ['a'],
   );
 });
 test('context projection subtracts exact idempotent new sessions, preserves legacy and raw statistics', (t) => {
@@ -371,14 +532,14 @@ test('context history projection uses indexed session lookup, rather than a per-
   m.db.run(
     'DROP TABLE taste_playback_origins; DROP TABLE taste_exclusions; DROP TABLE taste_policy_revision; DROP INDEX idx_playback_sessions_track',
   );
-  const bytes = m.db.export();
-  m.db.close();
-  m.db = new SQL.Database(bytes);
-  initializeLibrarySchema(m.db);
+  const old = m.db;
+  m.db = reopenFixture(old);
+  old.close();
+  m.db.migrate();
   assert.equal(m.getLikedTracks().length, 1);
   assert.equal(m.db.exec('SELECT COUNT(*) FROM playback_sessions')[0].values[0][0], 1);
   assert.equal(m.getTastePolicy().revision, 0);
-  initializeLibrarySchema(m.db); // Existing current-schema initialization is idempotent too.
+  m.db.migrate(); // Existing current-schema initialization is idempotent too.
   const plan = m.db.exec(
     'EXPLAIN QUERY PLAN SELECT ' + tasteHistoryScoreSql('s') + ' FROM track_scrobbles s',
   )[0].values;

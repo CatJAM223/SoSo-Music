@@ -1,3 +1,4 @@
+import { fixture, track } from './helpers/playbackFixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -63,16 +64,19 @@ test('Prefetch, malformed metadata and URLs containing secrets do not create pla
 });
 
 test('The main-process logger connects a real playing event to cached route metadata without any network call', () => {
-  const main = readFileSync(new URL('../src/desktop/main/index.ts', import.meta.url), 'utf8');
-  const begin = main.indexOf("  ipcMain.on('logger:logPlaybackEvent'");
-  const end = main.indexOf("  ipcMain.handle('logger:getRecentLogs'", begin);
+  const main = readFileSync(
+    new URL('../src/desktop/main/tauriRuntime.ts', import.meta.url),
+    'utf8',
+  );
+  const begin = main.indexOf("  port.handle('logger:logPlaybackEvent'");
+  const end = main.indexOf("  port.handle('logger:getRecentLogs'", begin);
   assert.ok(begin >= 0 && end > begin);
   let listener;
   const lines = [],
     ids = [];
   vm.runInNewContext(stripTypeScriptTypes(main.slice(begin, end)), {
-    ipcMain: {
-      on(_channel, fn) {
+    port: {
+      handle(_channel, fn) {
         listener = fn;
       },
     },
@@ -104,73 +108,32 @@ test('The main-process logger connects a real playing event to cached route meta
   assert.equal(ids.length, 1);
 });
 
-test('Actual audio playing callback sends structured route metadata instead of printing its source code', () => {
-  const source = readFileSync(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    'utf8',
-  );
-  const begin = source.indexOf('    const handlePlaying = () => {');
-  const end = source.indexOf('    const handleWaiting', begin);
-  assert.ok(begin > 0 && end > begin);
+test('Actual playing events send structured route metadata and ignore paused media', async (t) => {
+  const f = fixture();
+  t.after(() => f.h.unmount());
   const captured = [];
-  let playing = false;
-  const audio = { paused: false, src: 'https://rr1.googlevideo.com/videoplayback', duration: 106 };
-  const context = {
-    engine: { transition() {} },
-    qualityEpisode: null,
-    playbackAbortRef: { current: new AbortController() },
-    completeStartupBudget() {},
-    audio,
-    audioRef: { current: audio },
-    pendingResolutionRef: { current: false },
-    audioCacheService: { setPlaybackBuffering() {}, setPlaybackActive() {} },
-    offlineCacheService: { releaseUnusedTrackUrls() {} },
-    crossfadeRef: { current: {} },
-    cancelTemporaryRetry() {},
-    temporaryRecoveryRef: {},
-    temporaryRetryAttemptRef: { current: 0 },
-    consecutivePlaybackErrorsRef: { current: 0 },
-    streamRequestIdRef: { current: 1 },
-    lastLoggedPlaybackRequestRef: { current: null },
-    diagnosticsRef: { current: null },
-    bufferingStartedAtRef: { current: 0 },
-    setPlaybackIssue() {},
-    clearStalledRecoveryTimer() {},
-    isTransitioningTrackRef: {},
-    trackTransitionTimestampRef: {},
-    setIsPlaying: (value) => {
-      playing = value;
-    },
-    isPlayingRef: { current: false },
-    setIsLoadingTrack() {},
-    streamRetryCountRef: {},
-    handledMediaErrorRef: {},
-    currentTrackRef: { current: { id: 'yt_W0LiTBNjJ_o', title: 'попал' } },
-    rejectedStreamTracksRef: { current: new Set() },
-    trackClickTimestampRef: { current: Date.now() },
-    mainHlsRef: { current: null },
-    detectTrackSource: () => 'youtube',
-    PlaybackLogger: { info: (message, meta) => captured.push({ message, meta }) },
+  f.bindings['../services/playbackLogger'].PlaybackLogger.info = (message, meta) => {
+    if (meta?.event === 'playback-start') captured.push({ message, meta });
   };
-  const invoke = () =>
-    vm.runInNewContext('{' + source.slice(begin, end) + '\nhandlePlaying();}', context);
-  invoke();
-  assert.equal(playing, true);
-  assert.equal(context.isPlayingRef.current, true);
-  assert.equal(captured[0].meta.event, 'playback-start');
+  const play = async (id, source) => {
+    await f.h.api().playTrack(track(id));
+    await f.h.flush();
+    if (source) f.audio.src = source;
+    f.audio.paused = false;
+    f.audio.dispatchEvent(new Event('playing'));
+  };
+  await play('W0LiTBNjJ_o');
+  assert.equal(f.h.engine().getSnapshot().isPlaying, true);
+  assert.equal(f.h.api().isPlayingRef.current, true);
   assert.equal(captured[0].meta.delivery, 'progressive');
   assert.equal(captured[0].meta.trackId, 'yt_W0LiTBNjJ_o');
   assert.ok(!captured[0].message.includes('trk?.id'));
-  context.mainHlsRef.current = {};
-  context.streamRequestIdRef.current++;
-  invoke();
+  await play('live', 'https://media.test/live.m3u8');
   assert.equal(captured[1].meta.delivery, 'hls');
-  context.mainHlsRef.current = null;
-  audio.src = 'blob:cached';
-  context.streamRequestIdRef.current++;
-  invoke();
+  await play('cached', 'blob:cached');
   assert.equal(captured[2].meta.delivery, 'local-cache');
-  audio.paused = true;
-  invoke();
+  f.audio.paused = true;
+  f.h.api().streamRequestIdRef.current++;
+  f.audio.dispatchEvent(new Event('playing'));
   assert.equal(captured.length, 3);
 });

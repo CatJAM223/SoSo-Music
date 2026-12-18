@@ -51,11 +51,15 @@ export function useListeningRoomPlayback() {
       try {
         const { audio, controls } = latest.current;
         const entryId = audio.currentTrack ? song(audio.currentTrack)?.entryId : undefined;
+        const ready = controls.isPlaybackReady();
+        const duration = ready && role === 'host' ? controls.getPlaybackDuration() : 0;
         const identity = {
           entryId,
           id: audio.currentTrack ? String(audio.currentTrack.id) : undefined,
           source: audio.currentTrack?.source,
-          ready: controls.isPlaybackReady(),
+          ready,
+          failed: audio.playbackPhase === 'failed',
+          duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
           ended: entryId !== undefined && controls.getEndedPlaybackEntryId() === entryId,
           seekRevision: appliedSeekRevision,
         };

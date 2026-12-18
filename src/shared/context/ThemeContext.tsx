@@ -11,8 +11,6 @@ import {
   ThemeOption,
   THEME_OPTIONS,
   EASTER_EGG_THEME_OPTION,
-  AdaptiveThemeResult,
-  resolveAdaptiveTheme,
 } from './themeData';
 
 export type {
@@ -23,9 +21,8 @@ export type {
   AccentColor,
   AccentColorOption,
   ThemeOption,
-  AdaptiveThemeResult,
 };
-export { ACCENT_COLOR_OPTIONS, THEME_OPTIONS, EASTER_EGG_THEME_OPTION, resolveAdaptiveTheme };
+export { ACCENT_COLOR_OPTIONS, THEME_OPTIONS, EASTER_EGG_THEME_OPTION };
 
 interface ThemeContextType {
   sceneIntensity: SceneIntensity;
@@ -40,24 +37,14 @@ interface ThemeContextType {
   wallpaperPath: string | null;
   wallpaperDim: number;
   wallpaperBlur: number;
-  isAdaptiveThemeEnabled: boolean;
   setThemePreset: (preset: ThemePreset) => void;
   setThemeMode: (mode: ThemeMode) => void;
   setWeatherMode: (mode: WeatherMode) => void;
-  toggleWeatherMode: () => void;
   setAccentColor: (accent: AccentColor) => void;
-  toggleThemeMode: () => void;
-  setCursorGlow: (enabled: boolean) => void;
   toggleCursorGlow: () => void;
   setWallpaperPath: (path: string | null) => void;
   setWallpaperDim: (value: number) => void;
   setWallpaperBlur: (value: number) => void;
-  setAdaptiveThemeEnabled: (enabled: boolean) => void;
-  toggleAdaptiveTheme: () => void;
-  // Backwards compatibility for existing components
-  theme: ThemeMode;
-  toggleTheme: () => void;
-  setTheme: (theme: ThemeMode) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -174,10 +161,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 0;
   });
 
-  const isAdaptiveThemeEnabled = false;
-  const setAdaptiveThemeEnabled = (_enabled: boolean) => {};
-  const toggleAdaptiveTheme = () => {};
-
   // Apply theme classes and attributes to <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -257,20 +240,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setWeatherModeState(mode);
   };
 
-  const toggleWeatherMode = () => {
-    setWeatherModeState((prev) => (prev === 'clear' ? 'rain' : 'clear'));
-  };
-
   const setAccentColor = (accent: AccentColor) => {
     setAccentColorState(accent);
-  };
-
-  const toggleThemeMode = () => {
-    setThemeModeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
-
-  const setCursorGlow = (enabled: boolean) => {
-    setCursorGlowState(enabled);
   };
 
   const toggleCursorGlow = () => {
@@ -353,20 +324,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Backwards compatibility
-  const theme: ThemeMode =
-    themePreset === 'default' || themePreset === 'wallpaper'
-      ? themeMode
-      : themePreset === 'sakura'
-        ? 'light'
-        : themePreset === 'weather'
-          ? weatherMode === 'clear'
-            ? 'light'
-            : 'dark'
-          : 'dark';
-  const toggleTheme = toggleThemeMode;
-  const setTheme = setThemeMode;
-
   return (
     <ThemeContext.Provider
       value={{
@@ -382,23 +339,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         wallpaperPath,
         wallpaperDim,
         wallpaperBlur,
-        isAdaptiveThemeEnabled,
         setThemePreset,
         setThemeMode,
         setWeatherMode,
-        toggleWeatherMode,
         setAccentColor,
-        toggleThemeMode,
-        setCursorGlow,
         toggleCursorGlow,
         setWallpaperPath,
         setWallpaperDim,
         setWallpaperBlur,
-        setAdaptiveThemeEnabled,
-        toggleAdaptiveTheme,
-        theme,
-        toggleTheme,
-        setTheme,
       }}
     >
       {children}

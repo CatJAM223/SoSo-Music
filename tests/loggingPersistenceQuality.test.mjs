@@ -38,7 +38,7 @@ test('Playback logs redact credentials in messages, nested metadata and signed U
   quiet(t);
   const previous = globalThis.window;
   const forwarded = [];
-  globalThis.window = { electronAPI: { logPlaybackEvent: (...args) => forwarded.push(args) } };
+  globalThis.window = { desktopAPI: { logPlaybackEvent: (...args) => forwarded.push(args) } };
   t.after(() => {
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
@@ -131,19 +131,11 @@ test('Main logger sanitizes direct provider logs as well as renderer logs', (t) 
   assert.match(log, /403/);
 });
 
-test('Packaged logger writes only to user data and flushes remaining events on will-quit', (t) => {
+test('Packaged logger writes only to user data and flushes remaining events on process exit', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soso-logger-packaged-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const userData = path.join(dir, 'user-data');
   let onQuit;
-  const app = {
-    isPackaged: true,
-    getPath: () => userData,
-    once: (name, callback) => {
-      assert.equal(name, 'will-quit');
-      onQuit = callback;
-    },
-  };
   let source = fs.readFileSync(
     new URL('../src/desktop/main/services/playbackLogger.ts', import.meta.url),
     'utf8',
@@ -155,17 +147,56 @@ test('Packaged logger writes only to user data and flushes remaining events on w
     fs,
     path,
     preparePlaybackLog,
-    getElectronApp: () => app,
-    require: () => ({ app }),
-    process: { versions: { electron: '33' }, cwd: () => dir },
+    process: {
+      cwd: () => dir,
+      once(name, callback) {
+        assert.equal(name, 'exit');
+        onQuit = callback;
+      },
+    },
     console: { log() {}, warn() {}, error() {} },
     Buffer,
     setTimeout,
     clearTimeout,
   };
   const logger = vm.runInNewContext(source + '\nPlaybackLogger;', context);
-  logger.info('[Wave:Start] packaged');
+  logger.useProfile(userData);
+  logger.info('[Wave:Start] private-title HTTP 403 after 525ms', {
+    artist: 'private-artist',
+    trackId: 'private-id',
+    arbitrary: 'private-value',
+    delivery: 'hls',
+  });
+  logger.info('[Playback:Quality]', {
+    event: 'playback-outcome',
+    outcome: 'started',
+    source: 'youtube',
+    elapsedMs: 503,
+    trackId: 'private-id',
+    reason: 'private-reason',
+  });
   assert.equal(fs.existsSync(path.join(dir, 'logs')), false);
   onQuit();
-  assert.match(fs.readFileSync(path.join(userData, 'logs', 'playback.log'), 'utf8'), /packaged/);
+  const file = path.join(userData, 'logs', 'playback.log');
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.match(saved, /\[Wave:Start\] http=403 elapsedMs=525 delivery=hls/);
+  assert.doesNotMatch(saved + logger.getRecentLogs().join(''), /private-/);
+  const quality = JSON.parse(saved.split('[Playback:Quality] | ')[1]);
+  assert.equal(quality.event, 'playback-outcome');
+  assert.equal(quality.elapsedMs, 503);
+  assert.equal(quality.source, 'youtube');
+  logger.useProfile(userData, true);
+  logger.error('[Track:Request] private-song');
+  onQuit();
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+});
+
+test('Playback log redaction covers profile paths, pairing data and standalone credentials', () => {
+  const safe = preparePlaybackLog(
+    'warn',
+    'SM2|https://192.168.1.2:3000|hidden-code|hidden-fingerprint Bearer hidden-value user@hidden.test ' +
+      'apiKey=hidden-key https://host.test/hidden-path C:\\Users\\hidden-user\\Music',
+    { lastFmApiKey: 'hidden-key', data: { sessionId: 'hidden-session', email: 'hidden-email' } },
+  );
+  assert.doesNotMatch(JSON.stringify(safe), /hidden|192\.168|SM2/);
 });

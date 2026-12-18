@@ -6,8 +6,6 @@ import { toMediaFileUrl } from '../utils/formatters';
 
 const IMAGE_EXTENSIONS = ['gif', 'png', 'jpg', 'jpeg', 'webp', 'avif', 'bmp'];
 
-export const toFileUrl = toMediaFileUrl;
-
 const isImageFile = (p: string): boolean => {
   const ext = p.split('.').pop()?.toLowerCase() || '';
   return IMAGE_EXTENSIONS.includes(ext);
@@ -23,7 +21,10 @@ export const WallpaperBackground: React.FC = () => {
     () => (wallpaperPath ? isImageFile(wallpaperPath) : false),
     [wallpaperPath],
   );
-  const src = useMemo(() => (wallpaperPath ? toFileUrl(wallpaperPath) : null), [wallpaperPath]);
+  const src = useMemo(
+    () => (wallpaperPath ? toMediaFileUrl(wallpaperPath) : null),
+    [wallpaperPath],
+  );
 
   useEffect(() => {
     setHasError(false);

@@ -1,19 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cardColumns, cardRowHeight, cardWindow } from '../src/shared/utils/virtualCardGrid.ts';
-test('virtual cards use the same default viewport breakpoints and distinct artist layout', () => {
+test('virtual cards scale with library width and keep square covers with two lines of text', () => {
   for (const [width, expected] of [
+    [250, 1],
     [320, 2],
-    [639, 2],
+    [639, 3],
     [640, 3],
-    [767, 3],
+    [767, 4],
     [768, 4],
-    [1023, 4],
+    [1023, 5],
     [1024, 5],
-  ])
+    [1611, 8],
+    [2400, 12],
+  ]) {
     assert.equal(cardColumns(width, 'albums'), expected);
+    assert.equal(cardColumns(width, 'playlists'), expected);
+    const cell = Math.min(204, (width + 16) / expected - 16);
+    assert.equal(cardRowHeight(width, expected, 1920, 'playlists'), Math.ceil(cell + 52));
+  }
   assert.equal(cardColumns(1024, 'artists'), 6);
-  assert.equal(cardColumns(640, 'artists'), 3);
+  assert.equal(cardColumns(640, 'artists'), 4);
   assert.ok(cardRowHeight(1200, 5, 1200, 'albums') > cardRowHeight(1200, 6, 1200, 'artists'));
 });
 test('virtual card geometry bounds DOM size for large lists and correctly accounts partial final row', () => {

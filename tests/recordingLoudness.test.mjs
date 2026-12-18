@@ -121,7 +121,7 @@ test('normalization: late metadata and pause/resume never change the current son
   const original = a.rawVolume;
   service.remember({ id: 'yt_first' }, -10);
   assert.equal(a.rawVolume, original);
-  assert.equal(service.getGain(a), 1);
+  near(a.rawVolume, a.volume);
   a.pause();
   a.start();
   assert.equal(a.rawVolume, original);
@@ -130,11 +130,11 @@ test('normalization: late metadata and pause/resume never change the current son
   near(a.rawVolume, original * normalizationGain(-10));
   service.release(a);
 });
-test('normalization: available provider gain is applied before the first playing event', () => {
+test('normalization: an available provider estimate is applied before the first playing event', () => {
   const service = new TrackVolumeNormalization(storage(true)),
     a = new FakeAudio();
   service.prepare(a, { id: 'yt_provider' });
-  service.remember({ id: 'yt_provider' }, -4);
+  service.remember({ id: 'yt_provider' }, -4, { provisional: true });
   a.start();
   near(a.rawVolume, 0.03 * normalizationGain(-4));
   service.release(a);
@@ -335,6 +335,20 @@ async function workletHarness(t, outputGain) {
   t.after(() => service.release(audio));
   return { service, audio, st, node: nodes[0], contexts, nodes, stopped: () => stopped };
 }
+test('A short snippet cannot replace a recording loudness profile with a partial measurement', async (t) => {
+  const { service, audio, nodes } = await workletHarness(t);
+  audio.pause();
+  service.prepare(audio, { id: 'preview' }, 'snippet');
+  audio.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(nodes.length, 1, 'preview should not start a second meter');
+  audio.pause();
+  service.prepare(audio, { id: 'preview' });
+  audio.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(nodes.length, 2, 'normal playback should still measure the recording');
+});
+
 test('normalization worklet: processor failure releases analysis and preserves the current playback volume', async (t) => {
   const h = await workletHarness(t),
     volume = h.audio.rawVolume;
@@ -405,18 +419,32 @@ test('normalization worklet: stale results cannot write a profile for a new reco
   late({ data: { type: 'stats', stats: { gainDb: -15, blocks: 40, samples: 200000 } } });
   const saved = JSON.parse(h.st.values.get(LoudnessProfiles.STORAGE_KEY) || '[]');
   assert.equal(saved.length, 0);
-  assert.equal(h.service.getGain(h.audio), 1);
+  near(h.audio.rawVolume, h.audio.volume);
   assert.equal(h.stopped(), 1);
 });
-test('normalization worklet: provider metadata supersedes sampled profiles without mid-song gain changes', async (t) => {
-  const h = await workletHarness(t),
-    late = h.node.port.onmessage;
-  late({ data: { type: 'stats', stats: { gainDb: 5, blocks: 40, samples: 200000 } } });
-  h.service.remember({ id: 'capture' }, -4);
-  late({ data: { type: 'stats', stats: { gainDb: 12, blocks: 45, samples: 240000 } } });
-  assert.equal(new LoudnessProfiles(h.st).get('soundcloud:capture'), -4);
-  assert.equal(h.service.getGain(h.audio), 1);
-  assert.equal(h.stopped(), 1);
+test('normalization worklet: a provider estimate never replaces a measured gain', async (t) => {
+  let appliedGain;
+  const h = await workletHarness(t, (_audio, gain) => {
+    appliedGain = gain;
+    return true;
+  });
+  const key = 'soundcloud:capture';
+  const report = (seconds, gainDb) =>
+    h.node.port.onmessage({
+      data: { type: 'stats', stats: { gainDb, blocks: seconds * 9, samples: seconds * 48000 } },
+    });
+  h.service.remember({ id: 'capture' }, -4, { provisional: true });
+  assert.equal(new LoudnessProfiles(h.st).lookup(key)?.validated, false);
+  assert.equal(appliedGain, 1);
+  report(11, 6);
+  report(12, 6);
+  near(appliedGain, normalizationGain(6));
+  h.service.remember({ id: 'capture' }, -8, { provisional: true });
+  near(appliedGain, normalizationGain(6));
+  const profile = new LoudnessProfiles(h.st).lookup(key);
+  assert.equal(profile?.db, 6);
+  assert.equal(profile?.validated, true);
+  assert.equal(h.stopped(), 0);
 });
 test('normalization worklet: a ready processor that stops reporting is bounded by the watchdog', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -427,11 +455,11 @@ test('normalization worklet: a ready processor that stops reporting is bounded b
   assert.equal(h.contexts[0].state, 'closed');
   near(h.audio.rawVolume, 0.03);
 });
-test('recording profiles: legacy approximate loudness profiles are not reused by the new meter', () => {
+test('recording profiles: gains computed for an older target are remeasured', () => {
   const st = storage();
   st.values.set(
-    'soso_recording_loudness_v1',
-    JSON.stringify([['youtube:old', { db: 18, at: Date.now() }]]),
+    'soso_recording_loudness_v2',
+    JSON.stringify([['youtube:old', { db: 18, at: Date.now(), validated: true }]]),
   );
   assert.equal(new LoudnessProfiles(st).get('youtube:old'), null);
 });

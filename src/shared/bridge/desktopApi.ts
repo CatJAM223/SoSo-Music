@@ -1,5 +1,5 @@
 import type { ChartRegion } from '../utils/chartRegions';
-import type { ElectronAPI } from '../types';
+import type { DesktopAPI, WidgetState } from '../types';
 
 export interface DesktopTransport {
   invoke(channel: string, ...args: unknown[]): Promise<any>;
@@ -8,348 +8,359 @@ export interface DesktopTransport {
   removeListener(channel: string, handler: (event: unknown, ...args: any[]) => void): unknown;
 }
 
-export function createDesktopApi(ipcRenderer: DesktopTransport): ElectronAPI {
+/** Older transports returned a bare boolean. Never infer a successful write from a missing flag. */
+function membershipFlag(reply: unknown, key: 'liked' | 'saved' | 'followed'): boolean {
+  if (typeof reply === 'boolean') return reply;
+  if (reply && typeof reply === 'object' && Object.prototype.hasOwnProperty.call(reply, key)) {
+    const flag = Reflect.get(reply, key);
+    if (typeof flag === 'boolean') return flag;
+  }
+  throw new TypeError(`Invalid library response for ${key}`);
+}
+
+export function createDesktopApi(transport: DesktopTransport): DesktopAPI {
   return {
-    listeningRoomRequest: (request) => ipcRenderer.invoke('rooms:request', request),
+    listeningRoomRequest: (request) => transport.invoke('rooms:request', request),
     onListeningRoomSession: (callback) => {
       const handler = (_event: unknown, session: import('../types/listeningRoom').RoomSession) =>
         callback(session);
-      ipcRenderer.on('rooms:session', handler);
-      return () => ipcRenderer.removeListener('rooms:session', handler);
+      transport.on('rooms:session', handler);
+      return () => transport.removeListener('rooms:session', handler);
     },
-    getAvailableAppUpdate: () => ipcRenderer.invoke('app:getAvailableUpdate'),
+    getAvailableAppUpdate: () => transport.invoke('app:getAvailableUpdate'),
     onAppUpdateAvailable: (callback) => {
       const handler = (_event: unknown, status: import('../types').AppUpdateStatus) =>
         callback(status);
-      ipcRenderer.on('app:updateAvailable', handler);
-      return () => ipcRenderer.removeListener('app:updateAvailable', handler);
+      transport.on('app:updateAvailable', handler);
+      return () => transport.removeListener('app:updateAvailable', handler);
     },
-    getDesktopControls: () => ipcRenderer.invoke('desktopControls:get'),
+    getDesktopControls: () => transport.invoke('desktopControls:get'),
     setDesktopShortcut: (action, key) =>
-      ipcRenderer.invoke('desktopControls:setShortcut', action, key),
-    captureDesktopShortcut: (enabled) => ipcRenderer.invoke('desktopControls:capture', enabled),
-    togglePlayerOverlay: () => ipcRenderer.invoke('overlay:toggle'),
-    setPlayerOverlayEnabled: (enabled) => ipcRenderer.invoke('overlay:setEnabled', enabled),
-    setPlayerOverlayOpacity: (opacity) => ipcRenderer.invoke('overlay:setOpacity', opacity),
-    getOverlayOpacity: () => ipcRenderer.invoke('overlay:getOpacity'),
+      transport.invoke('desktopControls:setShortcut', action, key),
+    captureDesktopShortcut: (enabled) => transport.invoke('desktopControls:capture', enabled),
+    togglePlayerOverlay: () => transport.invoke('overlay:toggle'),
+    setPlayerOverlayEnabled: (enabled) => transport.invoke('overlay:setEnabled', enabled),
+    setPlayerOverlayOpacity: (opacity) => transport.invoke('overlay:setOpacity', opacity),
+    getOverlayOpacity: () => transport.invoke('overlay:getOpacity'),
     onOverlayOpacityChanged: (callback) => {
       const handler = (_event: unknown, opacity: number) => callback(opacity);
-      ipcRenderer.on('overlay:opacityChanged', handler);
-      return () => ipcRenderer.removeListener('overlay:opacityChanged', handler);
+      transport.on('overlay:opacityChanged', handler);
+      return () => transport.removeListener('overlay:opacityChanged', handler);
     },
-    getOverlayState: () => ipcRenderer.invoke('overlay:getState'),
-    getOverlayLayout: () => ipcRenderer.invoke('overlay:getLayout'),
-    saveOverlayLayout: (layout) => ipcRenderer.invoke('overlay:saveLayout', layout),
-    editPlayerOverlay: () => ipcRenderer.invoke('overlay:edit'),
-    getOverlayEditing: () => ipcRenderer.invoke('overlay:isEditing'),
-    getOverlayLanguage: () => ipcRenderer.invoke('overlay:getLanguage'),
+    getOverlayState: () => transport.invoke('overlay:getState'),
+    getOverlayLayout: () => transport.invoke('overlay:getLayout'),
+    saveOverlayLayout: (layout) => transport.invoke('overlay:saveLayout', layout),
+    editPlayerOverlay: () => transport.invoke('overlay:edit'),
+    getOverlayEditing: () => transport.invoke('overlay:isEditing'),
+    getOverlayLanguage: () => transport.invoke('overlay:getLanguage'),
     onOverlayLanguageChanged: (callback) => {
       const handler = (_event: unknown, language: 'ru' | 'en') => callback(language);
-      ipcRenderer.on('overlay:languageChanged', handler);
-      return () => ipcRenderer.removeListener('overlay:languageChanged', handler);
+      transport.on('overlay:languageChanged', handler);
+      return () => transport.removeListener('overlay:languageChanged', handler);
     },
-    finishOverlayEditing: () => ipcRenderer.invoke('overlay:finishEditing'),
+    finishOverlayEditing: () => transport.invoke('overlay:finishEditing'),
     onOverlayEditingChanged: (callback) => {
       const handler = (_event: unknown, editing: boolean) => callback(editing);
-      ipcRenderer.on('overlay:editingChanged', handler);
-      return () => ipcRenderer.removeListener('overlay:editingChanged', handler);
+      transport.on('overlay:editingChanged', handler);
+      return () => transport.removeListener('overlay:editingChanged', handler);
     },
-    getLastFmApiKeyStatus: () => ipcRenderer.invoke('lastfm:keyStatus'),
-    saveLastFmApiKey: (key) => ipcRenderer.invoke('lastfm:saveKey', key),
-    setInterfaceLanguage: (language) => ipcRenderer.invoke('app:setInterfaceLanguage', language),
-    getTastePolicy: () => ipcRenderer.invoke('tastePolicy:get'),
-    setTasteExcluded: (value) => ipcRenderer.invoke('tastePolicy:setExcluded', value),
-    getTasteProfile: () => ipcRenderer.invoke('tastePolicy:profile'),
+    getLastFmApiKeyStatus: () => transport.invoke('lastfm:keyStatus'),
+    saveLastFmApiKey: (key) => transport.invoke('lastfm:saveKey', key),
+    setInterfaceLanguage: (language) => transport.invoke('app:setInterfaceLanguage', language),
+    getTastePolicy: () => transport.invoke('tastePolicy:get'),
+    setTasteExcluded: (value) => transport.invoke('tastePolicy:setExcluded', value),
+    getTasteProfile: (smart?: boolean, compactWave?: boolean) =>
+      compactWave
+        ? transport.invoke('tastePolicy:profile', false, true)
+        : smart
+          ? transport.invoke('tastePolicy:profile', true)
+          : transport.invoke('tastePolicy:profile'),
     onRecordingAliasesChanged: (callback) => {
       const handler = () => callback();
-      ipcRenderer.on('library:recordingAliasesChanged', handler);
-      return () => ipcRenderer.removeListener('library:recordingAliasesChanged', handler);
+      transport.on('library:recordingAliasesChanged', handler);
+      return () => transport.removeListener('library:recordingAliasesChanged', handler);
     },
     onTastePolicyChanged: (callback) => {
       const handler = (
         _event: unknown,
         value: import('../types/tastePolicy').TastePolicySnapshot,
       ) => callback(value);
-      ipcRenderer.on('tastePolicy:changed', handler);
-      return () => ipcRenderer.removeListener('tastePolicy:changed', handler);
+      transport.on('tastePolicy:changed', handler);
+      return () => transport.removeListener('tastePolicy:changed', handler);
     },
-    getLibraryTaste: () => ipcRenderer.invoke('libraryTaste:status'),
-    analyzeLibraryTaste: () => ipcRenderer.invoke('libraryTaste:analyze'),
-    cancelLibraryTaste: () => ipcRenderer.invoke('libraryTaste:cancel'),
+    getLibraryTaste: () => transport.invoke('libraryTaste:status'),
+    analyzeLibraryTaste: () => transport.invoke('libraryTaste:analyze'),
+    cancelLibraryTaste: () => transport.invoke('libraryTaste:cancel'),
     setLibraryTasteAutoAnalyze: (enabled) =>
-      ipcRenderer.invoke('libraryTaste:setAutoAnalyze', enabled),
-    getLibraryPersistenceStatus: () => ipcRenderer.invoke('library:persistenceStatus'),
+      transport.invoke('libraryTaste:setAutoAnalyze', enabled),
+    getLibraryPersistenceStatus: () => transport.invoke('library:persistenceStatus'),
     onLibraryPersistenceStatus: (callback) => {
       const handler = (_event: unknown, status: import('../types').LibraryPersistenceStatus) =>
         callback(status);
-      ipcRenderer.on('library:persistenceStatus', handler);
-      return () => ipcRenderer.removeListener('library:persistenceStatus', handler);
+      transport.on('library:persistenceStatus', handler);
+      return () => transport.removeListener('library:persistenceStatus', handler);
     },
-    checkAppUpdates: () => ipcRenderer.invoke('app:checkUpdates'),
-    getYouTubeAccountStatus: () => ipcRenderer.invoke('youtube:accountStatus'),
-    connectYouTubeAccount: () => ipcRenderer.invoke('youtube:connectAccount'),
-    refreshYouTubeSession: () => ipcRenderer.invoke('youtube:refreshSession'),
-    importYouTubeSession: () => ipcRenderer.invoke('youtube:importSession'),
-    disconnectYouTubeAccount: () => ipcRenderer.invoke('youtube:disconnectAccount'),
+    checkAppUpdates: () => transport.invoke('app:checkUpdates'),
+    getPrivateMode: () => transport.invoke('privacy:status'),
+    setPrivateMode: (enabled) => transport.invoke('privacy:set', enabled),
+    getYouTubeAccountStatus: () => transport.invoke('youtube:accountStatus'),
+    connectYouTubeAccount: () => transport.invoke('youtube:connectAccount'),
+    refreshYouTubeSession: () => transport.invoke('youtube:refreshSession'),
+    importYouTubeSession: () => transport.invoke('youtube:importSession'),
+    disconnectYouTubeAccount: () => transport.invoke('youtube:disconnectAccount'),
     onYouTubeAccountConnected: (callback) => {
       const handler = () => callback();
-      ipcRenderer.on('youtube:accountConnected', handler);
-      return () => ipcRenderer.removeListener('youtube:accountConnected', handler);
+      transport.on('youtube:accountConnected', handler);
+      return () => transport.removeListener('youtube:accountConnected', handler);
     },
     onYouTubeAccountChanged: (callback) => {
       const handler = (_event: unknown, status: import('../types').YouTubeAccountStatus) =>
         callback(status);
-      ipcRenderer.on('youtube:accountChanged', handler);
-      return () => ipcRenderer.removeListener('youtube:accountChanged', handler);
+      transport.on('youtube:accountChanged', handler);
+      return () => transport.removeListener('youtube:accountChanged', handler);
     },
-    readExternalPlaylist: (url) => ipcRenderer.invoke('playlist:readExternal', url),
-    readVkPlaylistInWindow: (url) => ipcRenderer.invoke('playlist:readVkInWindow', url),
-    cancelVkPlaylistRead: () => ipcRenderer.invoke('playlist:cancelVkRead'),
+    readExternalPlaylist: (url) => transport.invoke('playlist:readExternal', url),
+    readVkPlaylistInWindow: (url) => transport.invoke('playlist:readVkInWindow', url),
+    cancelVkPlaylistRead: () => transport.invoke('playlist:cancelVkRead'),
     // Window controls
-    minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
-    maximizeWindow: () => ipcRenderer.invoke('window:maximize'),
-    closeWindow: () => ipcRenderer.invoke('window:close'),
-    isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    minimizeWindow: () => transport.invoke('window:minimize'),
+    maximizeWindow: () => transport.invoke('window:maximize'),
+    closeWindow: () => transport.invoke('window:close'),
+    isWindowMaximized: () => transport.invoke('window:isMaximized'),
 
     // Navigation (Mouse buttons & OS shortcuts)
     onNavBack: (callback: () => void) => {
       const handler = () => callback();
-      ipcRenderer.on('nav:goBack', handler);
+      transport.on('nav:goBack', handler);
       return () => {
-        ipcRenderer.removeListener('nav:goBack', handler);
+        transport.removeListener('nav:goBack', handler);
       };
     },
     onNavForward: (callback: () => void) => {
       const handler = () => callback();
-      ipcRenderer.on('nav:goForward', handler);
+      transport.on('nav:goForward', handler);
       return () => {
-        ipcRenderer.removeListener('nav:goForward', handler);
+        transport.removeListener('nav:goForward', handler);
       };
     },
 
-    getAnimationsPaused: () => ipcRenderer.invoke('ui:getAnimationsPaused'),
-    getWindowVisible: () => ipcRenderer.invoke('ui:getWindowVisible'),
+    getAnimationsPaused: () => transport.invoke('ui:getAnimationsPaused'),
+    getWindowVisible: () => transport.invoke('ui:getWindowVisible'),
     onWindowVisible: (callback) => {
       const handler = (_event: unknown, visible: boolean) => callback(visible);
-      ipcRenderer.on('ui:windowVisible', handler);
-      return () => ipcRenderer.removeListener('ui:windowVisible', handler);
+      transport.on('ui:windowVisible', handler);
+      return () => transport.removeListener('ui:windowVisible', handler);
     },
 
     // Theme animation freeze (window minimized / hidden to tray)
     onAnimationsPaused: (callback: (paused: boolean) => void) => {
-      const handler = (_event: any, paused: boolean) => callback(paused);
-      ipcRenderer.on('ui:animationsPaused', handler);
+      const handler = (_event: unknown, paused: boolean) => callback(paused);
+      transport.on('ui:animationsPaused', handler);
       return () => {
-        ipcRenderer.removeListener('ui:animationsPaused', handler);
+        transport.removeListener('ui:animationsPaused', handler);
       };
     },
 
     // Music API & Stream
     search: (query, limit, source, requestId) =>
-      ipcRenderer.invoke('music:search', query, limit, source, requestId),
+      transport.invoke('music:search', query, limit, source, requestId),
     searchArtists: (query, limit, source, requestId) =>
-      ipcRenderer.invoke('music:searchArtists', query, limit, source, requestId),
+      transport.invoke('music:searchArtists', query, limit, source, requestId),
     searchArtistTracks: (artist, source, requestId) =>
-      ipcRenderer.invoke('music:searchArtistTracks', artist, source, requestId),
-    cancelSearch: (requestId) => ipcRenderer.invoke('music:cancelSearch', requestId),
-    getCharts: (region?: ChartRegion) => ipcRenderer.invoke('music:getCharts', region),
-    getGenres: () => ipcRenderer.invoke('music:getGenres'),
-    getGenreTracks: (genreId: number | string, source?: any) =>
-      ipcRenderer.invoke('music:getGenreTracks', genreId, source),
-    getAutocomplete: (query, source) => ipcRenderer.invoke('music:getAutocomplete', query, source),
+      transport.invoke('music:searchArtistTracks', artist, source, requestId),
+    cancelSearch: (requestId) => transport.invoke('music:cancelSearch', requestId),
+    getCharts: (region?: ChartRegion) => transport.invoke('music:getCharts', region),
+    getGenres: () => transport.invoke('music:getGenres'),
+    getGenreTracks: (genreId, source) => transport.invoke('music:getGenreTracks', genreId, source),
+    getAutocomplete: (query, source) => transport.invoke('music:getAutocomplete', query, source),
     getArtist: (idOrName: string | number, artistName?: string, artistSource?: string) =>
-      ipcRenderer.invoke('music:getArtist', idOrName, artistName, artistSource),
+      transport.invoke('music:getArtist', idOrName, artistName, artistSource),
     getArtistAllTracks: (idOrName: string | number, artistName?: string, artistSource?: string) =>
-      ipcRenderer.invoke('music:getArtistAllTracks', idOrName, artistName, artistSource),
+      transport.invoke('music:getArtistAllTracks', idOrName, artistName, artistSource),
     getAlbumTracks: (albumId?: string | number, albumTitle?: string, artistName?: string) =>
-      ipcRenderer.invoke('music:getAlbumTracks', albumId, albumTitle, artistName),
+      transport.invoke('music:getAlbumTracks', albumId, albumTitle, artistName),
     getWaveBatch: (mood, seedTracks, excludeIds, context, requestId) =>
-      ipcRenderer.invoke('music:getWaveBatch', mood, seedTracks, excludeIds, context, requestId),
-    cancelWaveBatch: (requestId) => ipcRenderer.invoke('music:cancelWaveBatch', requestId),
+      transport.invoke('music:getWaveBatch', mood, seedTracks, excludeIds, context, requestId),
+    cancelWaveBatch: (requestId) => transport.invoke('music:cancelWaveBatch', requestId),
     getRecommendedTracks: (previousIds, previousTracks, options) =>
-      ipcRenderer.invoke('music:getRecommendedTracks', previousIds, previousTracks, options),
+      transport.invoke('music:getRecommendedTracks', previousIds, previousTracks, options),
     getFullStreamUrl: (track, options, requestId) =>
-      ipcRenderer.invoke('music:getFullStreamUrl', track, options, requestId),
-    cancelStreamResolve: (requestId) => ipcRenderer.invoke('music:cancelStreamResolve', requestId),
-    downloadAudioFile: (url: string, requestId: string) =>
-      ipcRenderer.invoke('music:downloadAudioFile', url, requestId),
-    getOfflineAudioUrl: (id: string) => ipcRenderer.invoke('music:offlineAudioUrl', id),
-    removeOfflineAudio: (id: string) => ipcRenderer.invoke('music:removeOfflineAudio', id),
+      transport.invoke('music:getFullStreamUrl', track, options, requestId),
+    cancelStreamResolve: (requestId) => transport.invoke('music:cancelStreamResolve', requestId),
+    getOfflineAudioUrl: (id: string) => transport.invoke('music:offlineAudioUrl', id),
     cancelAudioDownload: (requestId: string) =>
-      ipcRenderer.invoke('music:cancelAudioDownload', requestId),
-    downloadAudioBuffer: (url: string, requestId?: string, maxBytes?: number) =>
-      ipcRenderer.invoke('music:downloadAudioBuffer', url, requestId, maxBytes),
+      transport.invoke('music:cancelAudioDownload', requestId),
     onAudioDownloadProgress: (callback) => {
-      const listener = (
-        _event: unknown,
-        progress: { requestId: string; receivedBytes: number; totalBytes: number },
-      ) => callback(progress);
-      ipcRenderer.on('music:audioDownloadProgress', listener);
-      return () => ipcRenderer.removeListener('music:audioDownloadProgress', listener);
+      const listener = (_event: unknown, progress: Parameters<typeof callback>[0]) =>
+        callback(progress);
+      transport.on('music:audioDownloadProgress', listener);
+      return () => transport.removeListener('music:audioDownloadProgress', listener);
     },
 
     // Diagnostics & Playback Logger
-    logPlaybackEvent: (level: string, message: string, meta?: any) =>
-      ipcRenderer.send('logger:logPlaybackEvent', { level, message, meta }),
-    getRecentPlaybackLogs: (limit?: number) => ipcRenderer.invoke('logger:getRecentLogs', limit),
-    openLogFile: () => ipcRenderer.invoke('app:openLogFile'),
+    logPlaybackEvent: (level, message, meta) =>
+      transport.send('logger:logPlaybackEvent', { level, message, meta }),
+    getRecentPlaybackLogs: (limit?: number) => transport.invoke('logger:getRecentLogs', limit),
+    openLogFile: () => transport.invoke('app:openLogFile'),
 
     // Lyrics, Chords & Songsterr Tabs API
+    hasLyrics: (title: string, artist: string, duration?: number) =>
+      transport.invoke('music:hasLyrics', { title, artist, duration }),
     getLyrics: (title: string, artist: string, duration?: number) =>
-      ipcRenderer.invoke('music:getLyrics', { title, artist, duration }),
+      transport.invoke('music:getLyrics', { title, artist, duration }),
     getChords: (payload: { title: string; artist: string }) =>
-      ipcRenderer.invoke('music:getChords', payload),
+      transport.invoke('music:getChords', payload),
     getSongsterrTab: (payload: { title: string; artist: string }) =>
-      ipcRenderer.invoke('music:getSongsterrTab', payload),
+      transport.invoke('music:getSongsterrTab', payload),
     getOfficialVideoClip: (artist: string, title: string, apiKey?: string) =>
-      ipcRenderer.invoke('music:getOfficialVideoClip', artist, title, apiKey),
+      transport.invoke('music:getOfficialVideoClip', artist, title, apiKey),
     getVideoStream: (videoId, options) =>
-      ipcRenderer.invoke('music:getVideoStream', videoId, options),
+      transport.invoke('music:getVideoStream', videoId, options),
 
     // Desktop Mini-Widget
-    toggleWidget: () => ipcRenderer.invoke('widget:toggle'),
-    isWidgetOpen: () => ipcRenderer.invoke('widget:isOpen'),
+    toggleWidget: () => transport.invoke('widget:toggle'),
+    isWidgetOpen: () => transport.invoke('widget:isOpen'),
     onWidgetVisibilityChanged: (callback) => {
       const handler = (_event: unknown, open: boolean) => callback(open);
-      ipcRenderer.on('widget:visibilityChanged', handler);
-      return () => ipcRenderer.removeListener('widget:visibilityChanged', handler);
+      transport.on('widget:visibilityChanged', handler);
+      return () => transport.removeListener('widget:visibilityChanged', handler);
     },
-    sendWidgetState: (state: any) => ipcRenderer.send('widget:sendState', state),
-    sendWidgetProgress: (time) => ipcRenderer.send('widget:sendProgress', time),
+    sendWidgetState: (state) => transport.send('widget:sendState', state),
+    sendWidgetProgress: (time) => transport.send('widget:sendProgress', time),
     onWidgetProgress: (callback) => {
       const handler = (_event: unknown, time: number) => callback(time);
-      ipcRenderer.on('widget:progress', handler);
-      return () => ipcRenderer.removeListener('widget:progress', handler);
+      transport.on('widget:progress', handler);
+      return () => transport.removeListener('widget:progress', handler);
     },
-    sendWidgetCommand: (command: string, data?: any) =>
-      ipcRenderer.send('widget:command', { command, data }),
-    onWidgetCommand: (callback: (command: string, data?: any) => void) => {
-      const handler = (_event: any, command: string, data?: any) => callback(command, data);
-      ipcRenderer.on('widget:command', handler);
-      return () => ipcRenderer.removeListener('widget:command', handler);
+    sendWidgetCommand: (command, data) => transport.send('widget:command', { command, data }),
+    onWidgetCommand: (callback) => {
+      const handler = (_event: unknown, command: string, data?: number) => callback(command, data);
+      transport.on('widget:command', handler);
+      return () => transport.removeListener('widget:command', handler);
     },
-    onWidgetStateUpdate: (callback: (state: any) => void) => {
-      const handler = (_event: any, state: any) => callback(state);
-      ipcRenderer.on('widget:stateUpdate', handler);
-      return () => ipcRenderer.removeListener('widget:stateUpdate', handler);
+    onWidgetStateUpdate: (callback) => {
+      const handler = (_event: unknown, state: WidgetState) => callback(state);
+      transport.on('widget:stateUpdate', handler);
+      return () => transport.removeListener('widget:stateUpdate', handler);
     },
 
-    getLibraryPage: (request) => ipcRenderer.invoke('db:getLibraryPage', request),
-    getLibraryStats: () => ipcRenderer.invoke('db:getLibraryStats'),
-    getLibraryPlaybackTracks: (request) =>
-      ipcRenderer.invoke('db:getLibraryPlaybackTracks', request),
-    getLibraryPlaybackRows: (request) => ipcRenderer.invoke('db:getLibraryPlaybackRows', request),
-    getSavedAlbumIds: () => ipcRenderer.invoke('db:getSavedAlbumIds'),
-    getArtistMembership: () => ipcRenderer.invoke('db:getArtistMembership'),
+    getLibraryPage: (request) => transport.invoke('db:getLibraryPage', request),
+    getLibraryStats: () => transport.invoke('db:getLibraryStats'),
+    getLibraryPlaybackRows: (request) => transport.invoke('db:getLibraryPlaybackRows', request),
+    getSavedAlbumIds: () => transport.invoke('db:getSavedAlbumIds'),
+    getArtistMembership: () => transport.invoke('db:getArtistMembership'),
 
     // SQLite - Liked Tracks
-    getLikedTrackIds: () => ipcRenderer.invoke('db:getLikedTrackIds'),
-    getLikedTracks: () => ipcRenderer.invoke('db:getLikedTracks'),
-    isTrackLiked: (deezerId: string | number) => ipcRenderer.invoke('db:isTrackLiked', deezerId),
-    toggleLikeTrack: (track) => ipcRenderer.invoke('db:toggleLikeTrack', track),
+    getLikedTrackIds: () => transport.invoke('db:getLikedTrackIds'),
+    getLikedTracks: () => transport.invoke('db:getLikedTracks'),
+    isTrackLiked: (deezerId: string | number) => transport.invoke('db:isTrackLiked', deezerId),
+    toggleLikeTrack: async (track) => ({
+      liked: membershipFlag(await transport.invoke('db:toggleLikeTrack', track), 'liked'),
+    }),
 
     // SQLite - Saved Albums
-    getSavedAlbums: () => ipcRenderer.invoke('db:getSavedAlbums'),
-    isAlbumSaved: (albumId: string | number) => ipcRenderer.invoke('db:isAlbumSaved', albumId),
-    toggleSaveAlbum: (album) => ipcRenderer.invoke('db:toggleSaveAlbum', album),
+    getSavedAlbums: () => transport.invoke('db:getSavedAlbums'),
+    isAlbumSaved: (albumId: string | number) => transport.invoke('db:isAlbumSaved', albumId),
+    toggleSaveAlbum: async (album) => ({
+      saved: membershipFlag(await transport.invoke('db:toggleSaveAlbum', album), 'saved'),
+    }),
 
     // SQLite - Followed Artists
-    getFollowedArtists: () => ipcRenderer.invoke('db:getFollowedArtists'),
+    getFollowedArtists: () => transport.invoke('db:getFollowedArtists'),
     isArtistFollowed: (artistId: string | number) =>
-      ipcRenderer.invoke('db:isArtistFollowed', artistId),
-    toggleFollowArtist: (artist) => ipcRenderer.invoke('db:toggleFollowArtist', artist),
+      transport.invoke('db:isArtistFollowed', artistId),
+    toggleFollowArtist: async (artist) => ({
+      followed: membershipFlag(await transport.invoke('db:toggleFollowArtist', artist), 'followed'),
+    }),
 
     // SQLite - Playlists
-    getPlaylists: () => ipcRenderer.invoke('db:getPlaylists'),
+    getPlaylists: () => transport.invoke('db:getPlaylists'),
     getTrackPlaylistIds: (trackId: string | number) =>
-      ipcRenderer.invoke('db:getTrackPlaylistIds', trackId),
+      transport.invoke('db:getTrackPlaylistIds', trackId),
     createPlaylist: (name: string, description?: string) =>
-      ipcRenderer.invoke('db:createPlaylist', name, description),
+      transport.invoke('db:createPlaylist', name, description),
     updatePlaylist: (playlistId, changes) =>
-      ipcRenderer.invoke('db:updatePlaylist', playlistId, changes),
+      transport.invoke('db:updatePlaylist', playlistId, changes),
     setPlaylistCover: (playlistId: string, coverUrl: string) =>
-      ipcRenderer.invoke('db:setPlaylistCover', playlistId, coverUrl),
-    deletePlaylist: (playlistId: string) => ipcRenderer.invoke('db:deletePlaylist', playlistId),
-    getPlaylistTracks: (playlistId: string) =>
-      ipcRenderer.invoke('db:getPlaylistTracks', playlistId),
+      transport.invoke('db:setPlaylistCover', playlistId, coverUrl),
+    deletePlaylist: (playlistId: string) => transport.invoke('db:deletePlaylist', playlistId),
+    getPlaylistTracks: (playlistId: string) => transport.invoke('db:getPlaylistTracks', playlistId),
     addTrackToPlaylist: (playlistId: string, track) =>
-      ipcRenderer.invoke('db:addTrackToPlaylist', playlistId, track),
+      transport.invoke('db:addTrackToPlaylist', playlistId, track),
     removeTrackFromPlaylist: (playlistId: string, trackDeezerId: string | number) =>
-      ipcRenderer.invoke('db:removeTrackFromPlaylist', playlistId, trackDeezerId),
+      transport.invoke('db:removeTrackFromPlaylist', playlistId, trackDeezerId),
 
     // SQLite - Search History
-    getSearchHistory: (limit?: number) => ipcRenderer.invoke('db:getSearchHistory', limit),
-    addSearchHistory: (query: string) => ipcRenderer.invoke('db:addSearchHistory', query),
-    clearSearchHistory: () => ipcRenderer.invoke('db:clearSearchHistory'),
-    removeSearchHistoryItem: (id: number) => ipcRenderer.invoke('db:removeSearchHistoryItem', id),
+    getSearchHistory: (limit?: number) => transport.invoke('db:getSearchHistory', limit),
+    addSearchHistory: (query: string) => transport.invoke('db:addSearchHistory', query),
+    clearSearchHistory: () => transport.invoke('db:clearSearchHistory'),
+    removeSearchHistoryItem: (id: number) => transport.invoke('db:removeSearchHistoryItem', id),
 
     // SQLite - Local Scrobbling & Dislikes
-    recordScrobble: (data: any) => ipcRenderer.invoke('db:recordScrobble', data),
-    recordPlaybackSession: (data: any) => ipcRenderer.invoke('db:recordPlaybackSession', data),
-    dislikeTrack: (track: any) => ipcRenderer.invoke('db:dislikeTrack', track),
-    undislikeTrack: (trackId: any) => ipcRenderer.invoke('db:undislikeTrack', trackId),
-    getDislikedTrackIds: () => ipcRenderer.invoke('db:getDislikedTrackIds'),
+    recordPlaybackSession: (data) => transport.invoke('db:recordPlaybackSession', data),
+    dislikeTrack: (track) => transport.invoke('db:dislikeTrack', track),
+    undislikeTrack: (trackId) => transport.invoke('db:undislikeTrack', trackId),
+    getDislikedTrackIds: () => transport.invoke('db:getDislikedTrackIds'),
 
     // SQLite - Listening History
-    addListeningHistory: (track: any) => ipcRenderer.invoke('db:addListeningHistory', track),
+    addListeningHistory: (track) => transport.invoke('db:addListeningHistory', track),
     getListeningHistory: (limit?: number, uniqueTracks?: boolean) =>
-      ipcRenderer.invoke('db:getListeningHistory', limit, uniqueTracks),
-    clearListeningHistory: () => ipcRenderer.invoke('db:clearListeningHistory'),
+      transport.invoke('db:getListeningHistory', limit, uniqueTracks),
+    clearListeningHistory: () => transport.invoke('db:clearListeningHistory'),
 
     onTrackLoudness: (callback) => {
       const handler = (_event: unknown, data: { trackId: string | number; gainDb: number }) =>
         callback(data);
-      ipcRenderer.on('music:trackLoudness', handler);
-      return () => ipcRenderer.removeListener('music:trackLoudness', handler);
+      transport.on('music:trackLoudness', handler);
+      return () => transport.removeListener('music:trackLoudness', handler);
     },
     onYouTubeSessionReset: (callback) => {
       const handler = () => callback();
-      ipcRenderer.on('music:youtubeSessionReset', handler);
-      return () => ipcRenderer.removeListener('music:youtubeSessionReset', handler);
+      transport.on('music:youtubeSessionReset', handler);
+      return () => transport.removeListener('music:youtubeSessionReset', handler);
     },
-    warmYouTubePlayback: () => ipcRenderer.invoke('music:warmYouTubePlayback'),
+    warmYouTubePlayback: () => transport.invoke('music:warmYouTubePlayback'),
     onSharedListenTrack: (callback) => {
       const handler = (_event: unknown, track: import('../types').Track) => callback(track);
-      ipcRenderer.on('listen:track', handler);
-      void ipcRenderer.invoke('listen:ready');
-      return () => ipcRenderer.removeListener('listen:track', handler);
+      transport.on('listen:track', handler);
+      void transport.invoke('listen:ready');
+      return () => transport.removeListener('listen:track', handler);
     },
 
     // Discord Rich Presence
-    updateDiscordRpc: (data: any) => ipcRenderer.invoke('discord:updateActivity', data),
-    clearDiscordRpc: () => ipcRenderer.invoke('discord:clearActivity'),
-    toggleDiscordRpc: (enabled: boolean) => ipcRenderer.invoke('discord:toggleRpc', enabled),
+    updateDiscordRpc: (data) => transport.invoke('discord:updateActivity', data),
+    clearDiscordRpc: () => transport.invoke('discord:clearActivity'),
+    toggleDiscordRpc: (enabled: boolean) => transport.invoke('discord:toggleRpc', enabled),
 
     // SQLite - Backup & Restore
-    exportDatabase: () => ipcRenderer.invoke('db:exportDatabase'),
-    startLanSync: () => ipcRenderer.invoke('sync:start'),
-    stopLanSync: () => ipcRenderer.invoke('sync:stop'),
-    getLanSyncStatus: () => ipcRenderer.invoke('sync:status'),
-    getLanImportRequest: () => ipcRenderer.invoke('sync:pendingImport'),
-    respondLanImport: (id, accepted) => ipcRenderer.invoke('sync:respondImport', id, accepted),
+    exportDatabase: () => transport.invoke('db:exportDatabase'),
+    startLanSync: () => transport.invoke('sync:start'),
+    stopLanSync: () => transport.invoke('sync:stop'),
+    getLanSyncStatus: () => transport.invoke('sync:status'),
+    getLanImportRequest: () => transport.invoke('sync:pendingImport'),
+    respondLanImport: (id, accepted) => transport.invoke('sync:respondImport', id, accepted),
     onLanImportRequest: (callback) => {
       const handler = (_event: unknown, request: import('../types').LanImportRequest | null) =>
         callback(request);
-      ipcRenderer.on('sync:importRequest', handler);
-      return () => ipcRenderer.removeListener('sync:importRequest', handler);
+      transport.on('sync:importRequest', handler);
+      return () => transport.removeListener('sync:importRequest', handler);
     },
     onLanSyncImported: (callback: () => void) => {
       const handler = () => callback();
-      ipcRenderer.on('sync:imported', handler);
-      return () => ipcRenderer.removeListener('sync:imported', handler);
+      transport.on('sync:imported', handler);
+      return () => transport.removeListener('sync:imported', handler);
     },
-    importDatabase: () => ipcRenderer.invoke('db:importDatabase'),
+    importDatabase: () => transport.invoke('db:importDatabase'),
 
     // Video Wallpaper (Desktop custom themes)
-    selectWallpaperVideo: () => ipcRenderer.invoke('wallpaper:selectVideo'),
+    selectWallpaperVideo: () => transport.invoke('wallpaper:selectVideo'),
 
-    // Listening Stats & Smart Playlists
-    getStats: () => ipcRenderer.invoke('db:getStats'),
-    getSmartPlaylist: (kind: string) => ipcRenderer.invoke('db:getSmartPlaylist', kind),
+    // Listening Stats
+    getStats: () => transport.invoke('db:getStats'),
 
     // Zapret DPI Integration (Flowseal/zapret-discord-youtube)
-    findZapretConfig: () => ipcRenderer.invoke('app:findZapret'),
-    applyZapretDomains: () => ipcRenderer.invoke('app:applyZapret'),
-    selectZapretFile: () => ipcRenderer.invoke('app:selectZapretFile'),
+    findZapretConfig: () => transport.invoke('app:findZapret'),
+    applyZapretDomains: () => transport.invoke('app:applyZapret'),
+    selectZapretFile: () => transport.invoke('app:selectZapretFile'),
   };
 }

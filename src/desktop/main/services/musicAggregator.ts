@@ -160,17 +160,6 @@ export class MusicAggregatorService {
     return uniqueAlbums;
   }
 
-  public static deduplicateArtists(artists: Artist[]): Artist[] {
-    const artistMap = new Map<string, Artist>();
-    for (const a of artists) {
-      const norm = (a.name || '').toLowerCase().replace(/[^a-z0-9а-яё]/g, '');
-      if (norm && !artistMap.has(norm)) {
-        artistMap.set(norm, a);
-      }
-    }
-    return Array.from(artistMap.values());
-  }
-
   /**
    * Rank search tracks by relevance to user query and filter low-quality noise
    */
@@ -395,11 +384,11 @@ export class MusicAggregatorService {
       ...ytAlbums,
       ...scPlaylists
         .filter(
-          (item: any) =>
+          (item) =>
             item?.is_album ||
             ['album', 'ep', 'single'].includes(String(item?.set_type || '').toLowerCase()),
         )
-        .map((item: any) => ({
+        .map((item) => ({
           id: `sc_alb_${item.id}`,
           title: item.title || '',
           cover: String(item.artwork_url || '').replace('-large.', '-t500x500.'),
@@ -524,7 +513,7 @@ export class MusicAggregatorService {
           if (candidate) {
             const stream = await streamWait(SoundCloudService.getFullStreamUrl(candidate, options));
             if (stream) {
-              recordResolvedAlias(track, candidate);
+              await recordResolvedAlias(track, candidate);
               PlaybackLogger.info(
                 `[Aggregator] Deezer track resolved via SoundCloud for "${track.title}" in ${Date.now() - startTime}ms`,
               );
@@ -544,7 +533,7 @@ export class MusicAggregatorService {
               YouTubeMusicService.getFullStreamUrl(candidate, options),
             );
             if (stream) {
-              recordResolvedAlias(track, candidate);
+              await recordResolvedAlias(track, candidate);
               PlaybackLogger.info(
                 `[Aggregator] Deezer track resolved via YouTube Music for "${track.title}" in ${Date.now() - startTime}ms`,
               );
@@ -916,6 +905,7 @@ export class MusicAggregatorService {
     dislikedTracks: { id: string | number; title: string; artist: string }[] = [],
     context: WaveBatchContext = {},
     signal?: AbortSignal,
+    excludeTrack?: (track: Track) => boolean,
   ): Promise<Track[]> {
     return await WaveEngine.getWaveBatch(
       mood,
@@ -926,14 +916,9 @@ export class MusicAggregatorService {
       context,
       true,
       signal,
+      undefined,
+      excludeTrack,
     );
-  }
-
-  /**
-   * Set custom proxy
-   */
-  public static setCustomProxy(url: string) {
-    SoundCloudService.setCustomProxy(url);
   }
 
   /**

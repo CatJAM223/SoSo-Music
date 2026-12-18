@@ -1,5 +1,35 @@
 import { DEFAULT_COVER_SVG_DATA_URI } from './placeholder.ts';
 
+export type ArtworkSource = {
+  id?: unknown;
+  track_deezer_id?: unknown;
+  deezer_id?: unknown;
+  cover_url?: unknown;
+  cover?: unknown;
+  artwork_url?: unknown;
+  album?:
+    | string
+    | null
+    | {
+        title?: unknown;
+        cover?: unknown;
+        cover_medium?: unknown;
+        cover_big?: unknown;
+        cover_xl?: unknown;
+        cover_small?: unknown;
+      };
+  artist?:
+    | string
+    | null
+    | {
+        name?: unknown;
+        picture?: unknown;
+        picture_medium?: unknown;
+        picture_big?: unknown;
+        picture_xl?: unknown;
+      };
+};
+
 const MAX_ARTWORK_CANDIDATES = 10;
 const SOUNDCLOUD_ARTWORK = /^https?:\/\/(?:[a-z\d-]+\.)*sndcdn\.com(?::\d+)?\//i;
 const SOUNDCLOUD_SIZE = /-(?:t\d+x\d+|large|crop|small|badge)\.(?=[a-z\d]+$)/i;
@@ -23,11 +53,12 @@ function artworkUrl(value: unknown): string {
 
 /** Keep real recording artwork ahead of artist portraits and local placeholders. */
 export function trackArtworkCandidates(
-  track?: any,
+  value?: unknown,
   size: 'default' | 'thumbnail' = 'default',
 ): string[] {
-  if (!track) return [];
-  const album = track.album,
+  if (!value || typeof value !== 'object') return [];
+  const track = value as ArtworkSource;
+  const album = typeof track.album === 'object' ? track.album : undefined,
     artist = typeof track.artist === 'object' ? track.artist : undefined;
   const recording = [
     album?.cover_medium,

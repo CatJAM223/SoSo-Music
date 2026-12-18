@@ -1,7 +1,11 @@
+import { runJsonCompute } from '../../compute/jsonCompute.ts';
 import type { Album, StreamResolveOptions, Track } from '../../types/index.ts';
 import { isYouTubeStatisticText } from '../../utils/albumMetadata.ts';
 
-interface YouTubeAudioFormat {
+export interface YouTubeStreamFormat {
+  fps?: number;
+  height?: number;
+  qualityLabel?: string;
   itag?: number;
   url?: string;
   mimeType?: string;
@@ -9,26 +13,18 @@ interface YouTubeAudioFormat {
   audioBitrate?: number;
 }
 
-export function selectYouTubeAudioFormat<T extends YouTubeAudioFormat>(
+export function selectYouTubeAudioFormat<T extends YouTubeStreamFormat>(
   formats: T[],
   options: StreamResolveOptions = {},
 ): T | null {
-  const rank = (format: T, alternate: boolean) => {
-    if (format.itag === (alternate ? 251 : 140)) return 0;
-    if (format.itag === (alternate ? 140 : 251)) return 1;
-    return 2;
-  };
-  const byPreference = (alternate: boolean) => (a: T, b: T) =>
-    rank(a, alternate) - rank(b, alternate) ||
-    (b.bitrate || b.audioBitrate || 0) - (a.bitrate || a.audioBitrate || 0);
-
-  const primary = [...formats].sort(byPreference(false))[0];
-  if (!options.preferAlternateFormat) return primary || null;
-
-  const rejectedItag = options.excludeItag ?? primary?.itag;
-  if (!rejectedItag) return null;
-  const alternatives = formats.filter((format) => format.itag !== rejectedItag);
-  return alternatives.sort(byPreference(true))[0] || null;
+  if (!formats.length) return null;
+  const index = runJsonCompute<number | null>('provider_policy', {
+    op: 'youtube_audio_format',
+    formats: formats.map(({ itag, bitrate, audioBitrate }) => ({ itag, bitrate, audioBitrate })),
+    alternate: options.preferAlternateFormat === true,
+    excludeItag: options.excludeItag,
+  });
+  return index === null ? null : formats[index];
 }
 
 export function isValidYouTubeVideoId(videoId: unknown): videoId is string {
@@ -36,11 +32,11 @@ export function isValidYouTubeVideoId(videoId: unknown): videoId is string {
 }
 
 export function parseDuration(durationStr: string): number {
-  if (!durationStr) return 180;
+  if (!durationStr) return 0;
   const clean = String(durationStr).trim();
-  if (!clean) return 180;
+  if (!clean) return 0;
   const parts = clean.split(':').map((p) => parseInt(p.trim(), 10));
-  if (parts.some(isNaN)) return 180;
+  if (parts.some(isNaN)) return 0;
 
   if (parts.length === 1 && parts[0] > 0) {
     return parts[0];
@@ -49,7 +45,7 @@ export function parseDuration(durationStr: string): number {
   } else if (parts.length === 3) {
     return parts[0] * 3600 + parts[1] * 60 + parts[2];
   }
-  return 180;
+  return 0;
 }
 
 export function cleanYTTitle(rawTitle: string): { artist: string; title: string } {
@@ -413,7 +409,7 @@ export function parseInnerTubeShelfItem(
     id: `yt_${videoId}`,
     title,
     title_short: title,
-    duration: durationSec ?? options.fallbackDuration ?? 180,
+    duration: durationSec ?? options.fallbackDuration ?? 0,
     preview: `https://www.youtube.com/watch?v=${videoId}`,
     artist: {
       id: `yt_art_${artistBrowseId || artistName.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '_')}`,
@@ -454,7 +450,7 @@ export function parsePlaylistPanelItem(
 
   const lengthText = renderer.lengthText?.runs?.[0]?.text || renderer.lengthText?.simpleText || '';
   if (options.requireDuration && !/^\d+:\d+(:\d+)?$/.test(String(lengthText).trim())) return null;
-  const duration = lengthText ? parseDuration(lengthText) : 180;
+  const duration = lengthText ? parseDuration(lengthText) : 0;
 
   const thumbs = renderer.thumbnail?.thumbnails || [];
   const rawThumb = thumbs.slice(-1)[0]?.url || '';

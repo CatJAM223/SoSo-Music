@@ -11,9 +11,9 @@ export function useYouTubeAccountSettings(isOpen: boolean) {
   const [youtubeAccountFeedback, setYoutubeAccountFeedback] = useState('');
 
   useEffect(() => {
-    if (!isOpen || !window.electronAPI?.getYouTubeAccountStatus) return;
+    if (!isOpen || !window.desktopAPI?.getYouTubeAccountStatus) return;
     let active = true;
-    void window.electronAPI
+    void window.desktopAPI
       .getYouTubeAccountStatus()
       .then((status) => {
         if (active) setYoutubeAccount(status);
@@ -21,7 +21,7 @@ export function useYouTubeAccountSettings(isOpen: boolean) {
       .catch(() => {
         if (active) setYoutubeAccountFeedback(t('Не удалось проверить подключение YouTube.'));
       });
-    const unsubscribe = window.electronAPI.onYouTubeAccountChanged?.((status) => {
+    const unsubscribe = window.desktopAPI.onYouTubeAccountChanged?.((status) => {
       if (active) setYoutubeAccount(status);
     });
     return () => {
@@ -35,7 +35,7 @@ export function useYouTubeAccountSettings(isOpen: boolean) {
     setYoutubeAccountBusy(true);
     setYoutubeAccountFeedback('');
     try {
-      const api = window.electronAPI;
+      const api = window.desktopAPI;
       const method =
         action === 'connect'
           ? api?.connectYouTubeAccount

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { LyricsService, cleanLyricText } from '../src/desktop/main/services/lyricsService.ts';
+import { LyricsService, cleanLyricText } from './helpers/lyrics.mjs';
 
 const parseLrc = LyricsService.parseLrc.bind(LyricsService);
 const parsePlainLyrics = LyricsService.parsePlainLyrics.bind(LyricsService);

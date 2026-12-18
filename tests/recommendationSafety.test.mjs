@@ -11,7 +11,7 @@ import {
   createDailyRecommendationLoader,
   selectDailyRecommendations,
 } from '../src/shared/utils/dailyRecommendations.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { albumMatchScore } from '../src/shared/compute/albumSelection.ts';
 
 const track = (

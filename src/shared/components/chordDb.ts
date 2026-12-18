@@ -5,7 +5,7 @@ export interface ChordFretboard {
   barre?: { fret: number; fromString: number; toString: number }; // 1-based string index (1=high E, 6=low E)
 }
 
-export const CHORD_DEFINITIONS: Record<
+const CHORD_DEFINITIONS: Record<
   string,
   {
     frets: number[];

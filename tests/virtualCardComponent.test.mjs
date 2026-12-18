@@ -20,19 +20,20 @@ const source = ts.transpileModule(
 ).outputText;
 function render(props, scroll = 0, focused = null) {
   const exports = {};
-  let state = 0;
   vm.runInNewContext(source, {
     exports,
     require(name) {
       if (name === 'react/jsx-runtime') return jsxRuntime;
-      if (name === 'react')
+      if (name === 'react') return { useState: () => [focused, () => {}] };
+      if (name === '../hooks/useVirtualViewport')
         return {
-          useEffect() {},
-          useRef: () => ({ current: null }),
-          useState: () => [
-            state++ === 0 ? { width: 1000, viewportWidth: 1200, scroll, viewport: 800 } : focused,
-            () => {},
-          ],
+          useVirtualViewport: () => ({
+            ref: { current: null },
+            width: 1000,
+            viewportWidth: 1200,
+            scroll,
+            viewport: 800,
+          }),
         };
       if (name === '../../../shared/utils/virtualCardGrid') return geometry;
       throw Error('Unexpected dependency ' + name);

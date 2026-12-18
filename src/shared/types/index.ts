@@ -14,9 +14,13 @@ export type MusicSource = 'all' | 'soundcloud' | 'youtube';
 export interface Track {
   /** Canonical recording identity; independent of provider and queue occurrence. */
   recordingId?: string;
+  /** Other verified provider IDs, used to find rules saved before the recording was linked. */
+  recordingAliases?: string[];
   waveRecommendation?: import('../services/waveQuality.ts').WaveRecommendation;
   waveProvenance?: WaveProvenance[];
   waveFamiliarity?: WaveFamiliarity;
+  /** Station selection only. Kept through queue reorders, never used as feedback. */
+  waveModeGroup?: 'library' | 'same' | 'nearby' | 'unknown' | 'familiar' | 'outside';
   id: number | string;
   queueEntryId?: string;
   /** Set when an occurrence is inserted into the queue. */
@@ -70,6 +74,10 @@ export interface Track {
 export interface StreamResolveOptions {
   /** Only active playback may reset a challenged YouTube session; speculative prefetch stays inert. */
   allowSessionRecovery?: boolean;
+  /** A user-requested download can try the signed TV stream without resetting active playback. */
+  allowAccountFallback?: boolean;
+  /** Speculative work respects recent empty results and cannot reset the active session. */
+  prefetch?: boolean;
   /** Bypass per-process caches after the media element rejects a signed stream URL. */
   forceRefresh?: boolean;
   /** Try another audio format of the same YouTube video after a refreshed stream fails. */
@@ -100,7 +108,62 @@ export interface WaveBatchContext extends WaveSearchOptions {
   discoveryAdjustment?: number;
 }
 
+export interface LibraryTrackInput {
+  id?: string | number;
+  deezer_id: string | number;
+  title: string;
+  artist: string;
+  album?: string;
+  album_id?: string | number;
+  cover_url?: string;
+  preview_url?: string;
+  duration?: number;
+  source?: 'soundcloud' | 'deezer' | 'youtube';
+}
+
+export interface LibraryAlbumInput {
+  id: string | number;
+  title: string;
+  artist_name?: string;
+  artist?: { id?: string | number; name: string } | string;
+  cover_url?: string;
+  cover?: string;
+  cover_medium?: string;
+  cover_big?: string;
+  cover_xl?: string;
+  release_date?: string;
+  record_type?: string;
+  track_count?: number;
+}
+
+export interface LibraryArtistInput {
+  id: string | number;
+  name: string;
+  picture_url?: string;
+}
+
+export interface DislikedTrackInput {
+  id?: string | number;
+  deezer_id?: string | number;
+  title: string;
+  artist?: string | { name: string };
+  album?: string;
+  cover_url?: string;
+  duration?: number;
+  source?: Track['source'];
+}
+
+export interface TasteProfile {
+  familiarNames?: string[];
+  waveSeeds?: Track[];
+  revision: number;
+  likes: LikedTrack[];
+  artists: { name: string; id?: string | number; score?: number }[];
+}
+
 export interface LikedTrack {
+  tags?: string[];
+  waveMetadataScope?: 'artist' | 'track';
   recordingId?: string;
   id?: number;
   deezer_id: string;
@@ -126,7 +189,9 @@ export interface Playlist {
   track_count?: number;
 }
 
-export type PlaylistChanges = Partial<Pick<Playlist, 'name' | 'description' | 'cover_url'>>;
+export type PlaylistChanges = Partial<Pick<Playlist, 'name' | 'description' | 'cover_url'>> & {
+  trackOrder?: string[];
+};
 
 export interface PlaylistTrack {
   recordingId?: string;
@@ -214,9 +279,9 @@ export interface ArtistDetails {
 export interface ChartData {
   tracks: { data: Track[] };
   ranking?: 'music-videos';
-  albums?: { data: any[] };
-  artists?: { data: any[] };
-  playlists?: { data: any[] };
+  albums?: { data: Album[] };
+  artists?: { data: Artist[] };
+  playlists?: { data: Playlist[] };
 }
 
 export interface AutocompleteSuggestion {
@@ -264,6 +329,7 @@ export interface DatabaseImportResult {
 }
 
 export interface LanImportRequest {
+  direction?: 'import' | 'export';
   id: string;
   address: string;
   tracks: number;
@@ -273,40 +339,14 @@ export interface LanImportRequest {
 }
 
 export interface LanSyncSession {
+  fingerprint?: string;
   active: boolean;
   addresses: string[];
   code?: string;
   port?: number;
 }
 
-export interface DatabaseBackup {
-  version: number;
-  app: string;
-  exported_at: string;
-  data: {
-    liked_tracks: LikedTrack[];
-    saved_albums: SavedAlbum[];
-    followed_artists?: FollowedArtist[];
-    playlists: Playlist[];
-    playlist_tracks: PlaylistTrack[];
-    search_history?: SearchHistoryItem[];
-  };
-}
-
 export type WaveMood = 'default' | 'energy' | 'chill' | 'discover' | 'mix' | 'favorites';
-
-export type SmartPlaylistKind = 'top' | 'recent' | 'forgotten' | 'repeat';
-
-export interface SmartPlaylistTrack {
-  id: string;
-  title: string;
-  artist: string;
-  album: string;
-  cover_url: string;
-  preview_url: string;
-  duration: number;
-  play_count: number;
-}
 
 export interface ListeningStats {
   totalPlays: number;
@@ -360,33 +400,36 @@ export interface ListeningStats {
 
 export interface PlaybackSessionUpdate {
   sessionId: string;
+  startedAtMs?: number;
+  dailyProgress?: { day: string; throughSeconds: number }[];
   origin?: PlaybackOrigin;
   track: Track;
   playedSeconds: number;
   completed?: boolean;
   skipped?: boolean;
+  tasteNeutral?: boolean;
   repeated?: boolean;
 }
 
-export interface TrackScrobble {
-  track_id: string;
+export type ListeningHistoryInput = Omit<
+  ListeningHistoryItem,
+  'id' | 'played_at' | 'track_id' | 'deezer_id'
+> & { track_id: string | number };
+export interface DiscordActivity {
   title: string;
   artist: string;
-  play_count: number;
-  complete_count: number;
-  skip_count: number;
-  repeat_count: number;
-  last_played_at?: string;
-}
-
-export interface DislikedTrack {
-  track_id: string;
-  title: string;
-  artist: string;
-  disliked_at?: string;
+  album?: string;
+  duration?: number;
+  currentTime?: number;
+  isPlaying: boolean;
+  coverUrl?: string;
+  trackId?: string | number;
+  source?: string;
 }
 
 export interface ListeningHistoryItem {
+  /** Older history rows stored the provider identifier under this key. */
+  deezer_id?: string | number;
   recordingId?: string;
   id?: number;
   track_id: string;
@@ -397,12 +440,6 @@ export interface ListeningHistoryItem {
   source?: 'soundcloud' | 'deezer' | 'youtube';
   duration?: number;
   played_at?: string;
-}
-
-export interface LyricsLine {
-  time: number; // seconds
-  text: string;
-  endTime?: number; // explicit end of the vocal line, in seconds
 }
 
 export interface GuitarChordData {
@@ -466,7 +503,17 @@ export type AppUpdateStatus = {
   message: string;
 };
 export type LibraryPersistenceStatus = { state: 'ready' | 'recovered' | 'error'; message?: string };
-export interface ElectronAPI {
+export interface TemporaryAudioStorage {
+  download(
+    url: string,
+    requestId: string,
+    maxBytes: number,
+  ): Promise<{ id: string; url: string; size: number }>;
+  cancel(requestId: string): Promise<void>;
+  remove(fileId: string): Promise<void>;
+}
+
+export interface DesktopAPI {
   listeningRoomRequest?: (request: import('./listeningRoom').RoomRequest) => Promise<unknown>;
   onListeningRoomSession?: (
     callback: (session: import('./listeningRoom').RoomSession) => void,
@@ -495,12 +542,7 @@ export interface ElectronAPI {
   setInterfaceLanguage?: (language: 'ru' | 'en') => Promise<void>;
   getTastePolicy?: () => Promise<TastePolicySnapshot>;
   setTasteExcluded?: (value: TasteExclusionChange) => Promise<TastePolicySnapshot>;
-  getTasteProfile?: () => Promise<{
-    waveSeeds?: Track[];
-    revision: number;
-    likes: LikedTrack[];
-    artists: { name: string; id?: string | number; score?: number }[];
-  }>;
+  getTasteProfile?: (smart?: boolean, compactWave?: boolean) => Promise<TasteProfile>;
   onRecordingAliasesChanged?: (callback: () => void) => () => void;
   onTastePolicyChanged?: (callback: (policy: TastePolicySnapshot) => void) => () => void;
   getLibraryTaste?: () => Promise<LibraryTasteReport>;
@@ -510,6 +552,8 @@ export interface ElectronAPI {
   getLibraryPersistenceStatus?: () => Promise<LibraryPersistenceStatus>;
   onLibraryPersistenceStatus?: (callback: (status: LibraryPersistenceStatus) => void) => () => void;
   checkAppUpdates?: () => Promise<AppUpdateStatus>;
+  getPrivateMode?: () => Promise<{ active: boolean; enabled: boolean }>;
+  setPrivateMode?: (enabled: boolean) => Promise<{ active: boolean; enabled: boolean }>;
   getYouTubeAccountStatus?: () => Promise<YouTubeAccountStatus>;
   connectYouTubeAccount?: () => Promise<YouTubeAccountStatus>;
   refreshYouTubeSession?: () => Promise<YouTubeAccountStatus>;
@@ -576,7 +620,7 @@ export interface ElectronAPI {
   ) => Promise<Track[]>;
   getWaveBatch: (
     mood?: WaveMood,
-    seedTracks?: any[],
+    seedTracks?: Track[],
     excludeIds?: (string | number)[],
     context?: WaveBatchContext,
     requestId?: string,
@@ -600,26 +644,27 @@ export interface ElectronAPI {
     requestId?: string,
   ) => Promise<string>;
   cancelStreamResolve?: (requestId: string) => Promise<void>;
-  downloadAudioFile?: (url: string, requestId: string) => Promise<{ id: string; size: number }>;
+  offlineStorage?: import('./offlineCache').NativeOfflineStorage;
+  temporaryAudio?: TemporaryAudioStorage;
   getOfflineAudioUrl?: (id: string) => Promise<string | null>;
-  removeOfflineAudio?: (id: string) => Promise<void>;
   cancelAudioDownload?: (requestId: string) => Promise<void>;
-  downloadAudioBuffer?: (
-    url: string,
-    requestId?: string,
-    maxBytes?: number,
-  ) => Promise<Uint8Array | ArrayBuffer | null>;
   onAudioDownloadProgress?: (
-    callback: (progress: { requestId: string; receivedBytes: number; totalBytes: number }) => void,
+    callback: (progress: {
+      requestId: string;
+      receivedBytes: number;
+      totalBytes: number;
+      fraction?: number | null;
+    }) => void,
   ) => () => void;
 
   // Diagnostics & Playback Logger
-  logPlaybackEvent?: (level: string, message: string, meta?: any) => void;
+  logPlaybackEvent?: (level: string, message: string, meta?: unknown) => void;
   getRecentPlaybackLogs?: (limit?: number) => Promise<string[]>;
   openLogFile?: () => Promise<{ success: boolean; filePath?: string; error?: string }>;
 
   // Lyrics, Chords & Songsterr Tabs API
-  getLyrics: (title: string, artist: string, duration?: number) => Promise<LyricsLine[] | null>;
+  hasLyrics: (title: string, artist: string, duration?: number) => Promise<boolean>;
+  getLyrics: (title: string, artist: string, duration?: number) => Promise<unknown>;
   getChords?: (payload: { title: string; artist: string }) => Promise<GuitarChordData | null>;
   getSongsterrTab?: (payload: {
     title: string;
@@ -637,8 +682,8 @@ export interface ElectronAPI {
   onWidgetVisibilityChanged?: (callback: (open: boolean) => void) => () => void;
   sendWidgetState: (state: WidgetState) => void;
   sendWidgetProgress?: (time: number) => void;
-  sendWidgetCommand: (command: string, data?: any) => void;
-  onWidgetCommand: (callback: (command: string, data?: any) => void) => () => void;
+  sendWidgetCommand: (command: string, data?: number) => void;
+  onWidgetCommand: (callback: (command: string, data?: number) => void) => () => void;
   onWidgetStateUpdate: (callback: (state: WidgetState) => void) => () => void;
   onWidgetProgress?: (callback: (currentTime: number) => void) => () => void;
 
@@ -646,10 +691,7 @@ export interface ElectronAPI {
     request: import('./libraryPage').LibraryPageRequest<K>,
   ) => Promise<import('./libraryPage').LibraryPage<K>>;
   getLibraryStats: () => Promise<import('./libraryPage').LibraryStats>;
-  getLibraryPlaybackTracks: (
-    request: import('./libraryPage').LibraryPlaybackRequest,
-  ) => Promise<LikedTrack[]>;
-  getLibraryPlaybackRows?: (
+  getLibraryPlaybackRows: (
     request: import('./libraryPage').LibraryPlaybackRequest,
   ) => Promise<import('./libraryPage').LibraryPlaybackRow[]>;
   getSavedAlbumIds: () => Promise<string[]>;
@@ -659,43 +701,17 @@ export interface ElectronAPI {
   getLikedTrackIds?: () => Promise<string[]>;
   getLikedTracks: () => Promise<LikedTrack[]>;
   isTrackLiked: (deezerId: string | number) => Promise<boolean>;
-  toggleLikeTrack: (track: {
-    deezer_id: string | number;
-    title: string;
-    artist: string;
-    album?: string;
-    cover_url?: string;
-    preview_url?: string;
-    duration?: number;
-    source?: 'soundcloud' | 'deezer' | 'youtube';
-  }) => Promise<{ liked: boolean }>;
+  toggleLikeTrack: (track: LibraryTrackInput) => Promise<{ liked: boolean }>;
 
   // SQLite DB - Saved Albums
   getSavedAlbums: () => Promise<SavedAlbum[]>;
   isAlbumSaved: (albumId: string | number) => Promise<boolean>;
-  toggleSaveAlbum: (album: {
-    id: string | number;
-    title: string;
-    artist_name?: string;
-    artist?: { id?: string | number; name: string } | string;
-    cover_url?: string;
-    cover?: string;
-    cover_medium?: string;
-    cover_big?: string;
-    cover_xl?: string;
-    release_date?: string;
-    record_type?: string;
-    track_count?: number;
-  }) => Promise<{ saved: boolean }>;
+  toggleSaveAlbum: (album: LibraryAlbumInput) => Promise<{ saved: boolean }>;
 
   // SQLite DB - Followed Artists
   getFollowedArtists: () => Promise<FollowedArtist[]>;
   isArtistFollowed: (artistId: string | number) => Promise<boolean>;
-  toggleFollowArtist: (artist: {
-    id: string | number;
-    name: string;
-    picture_url?: string;
-  }) => Promise<{ followed: boolean }>;
+  toggleFollowArtist: (artist: LibraryArtistInput) => Promise<{ followed: boolean }>;
 
   // SQLite DB - Playlists
   getPlaylists: () => Promise<Playlist[]>;
@@ -705,20 +721,7 @@ export interface ElectronAPI {
   setPlaylistCover: (playlistId: string, coverUrl: string) => Promise<boolean>;
   deletePlaylist: (playlistId: string) => Promise<boolean>;
   getPlaylistTracks: (playlistId: string) => Promise<PlaylistTrack[]>;
-  addTrackToPlaylist: (
-    playlistId: string,
-    track: {
-      id?: string | number;
-      deezer_id: string | number;
-      title: string;
-      artist: string;
-      album?: string;
-      cover_url?: string;
-      preview_url?: string;
-      duration?: number;
-      source?: 'soundcloud' | 'deezer' | 'youtube';
-    },
-  ) => Promise<boolean>;
+  addTrackToPlaylist: (playlistId: string, track: LibraryTrackInput) => Promise<boolean>;
   removeTrackFromPlaylist: (playlistId: string, trackDeezerId: string | number) => Promise<boolean>;
 
   // SQLite DB - Search History
@@ -727,38 +730,14 @@ export interface ElectronAPI {
   clearSearchHistory: () => Promise<void>;
   removeSearchHistoryItem: (id: number) => Promise<void>;
 
-  // SQLite DB - Local Scrobbling & Dislikes
-  recordScrobble?: (data: {
-    track: {
-      id?: string | number;
-      deezer_id?: string | number;
-      title: string;
-      artist?: string | { name: string };
-    };
-    completed?: boolean;
-    skipped?: boolean;
-    repeated?: boolean;
-  }) => Promise<void>;
+  // SQLite DB - Playback sessions and dislikes
   recordPlaybackSession?: (data: PlaybackSessionUpdate) => Promise<void>;
-  dislikeTrack?: (track: {
-    id?: string | number;
-    deezer_id?: string | number;
-    title: string;
-    artist?: string | { name: string };
-  }) => Promise<boolean>;
+  dislikeTrack?: (track: DislikedTrackInput) => Promise<boolean>;
   undislikeTrack?: (trackId: string | number) => Promise<boolean>;
   getDislikedTrackIds?: () => Promise<string[]>;
 
   // SQLite DB - Listening History
-  addListeningHistory?: (track: {
-    track_id: string | number;
-    title: string;
-    artist: string;
-    album?: string;
-    cover_url?: string;
-    source?: 'soundcloud' | 'deezer' | 'youtube';
-    duration?: number;
-  }) => Promise<void>;
+  addListeningHistory?: (track: ListeningHistoryInput) => Promise<void>;
   getListeningHistory?: (limit?: number, uniqueTracks?: boolean) => Promise<ListeningHistoryItem[]>;
   clearListeningHistory?: () => Promise<void>;
 
@@ -781,22 +760,11 @@ export interface ElectronAPI {
     fileName?: string;
   }>;
 
-  // Listening Stats & Smart Playlists (Desktop)
+  // Listening Stats (Desktop)
   getStats?: () => Promise<ListeningStats>;
-  getSmartPlaylist?: (kind: SmartPlaylistKind) => Promise<SmartPlaylistTrack[]>;
 
   // Discord Rich Presence
-  updateDiscordRpc: (data: {
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    currentTime?: number;
-    isPlaying: boolean;
-    coverUrl?: string;
-    trackId?: string | number;
-    source?: string;
-  }) => Promise<void>;
+  updateDiscordRpc: (data: DiscordActivity) => Promise<void>;
   onTrackLoudness?: (
     callback: (data: { trackId: string | number; gainDb: number }) => void,
   ) => () => void;

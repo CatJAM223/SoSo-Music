@@ -18,7 +18,7 @@ To show changes in the player, add a `## Главное` (or `## Highlights`) se
 
 ## Structure
 
-Electron main owns native services. Preload exposes typed contracts; the renderer uses the shared bridge. Shared modules cannot depend on desktop implementations. npm run architecture:check verifies these boundaries.
+Tauri owns native services and exposes desktop commands through the shared bridge. The Node sidecar hosts providers that still require JavaScript. Shared modules cannot depend on desktop implementations. npm run architecture:check verifies these boundaries.
 
 ## Moving computations to Rust
 
@@ -34,4 +34,4 @@ Include the app version, operating system version, exact steps and relevant log 
 
 ## TypeScript compiler and tooling API
 
-The `tsc` command uses TypeScript 7 through `@typescript/native`. The `typescript` dependency aliases the official `@typescript/typescript6` compatibility package because architecture checks and regression fixtures use the compiler API that TypeScript 7 no longer exposes. Keep both dependencies when upgrading; `npm run lint` checks the application with the native compiler.
+The `tsc` command uses TypeScript 7 through `@typescript/native`. The `typescript` dependency aliases the official `@typescript/typescript6` compatibility package because architecture checks and regression fixtures use the compiler API that TypeScript 7 no longer exposes. Keep both dependencies when upgrading. Run `npm run lint` for the native type checker and Oxlint, including the React hook and JSX key rules.

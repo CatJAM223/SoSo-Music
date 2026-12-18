@@ -1,5 +1,5 @@
 let sequence = 0;
-/** Keep AbortSignal renderer-local; only a per-invocation ID crosses Electron IPC. */
+/** Keep AbortSignal renderer-local; only a per-invocation ID crosses desktop IPC. */
 export function invokeStreamRequest(
   invoke: (requestId?: string) => Promise<string>,
   cancel: ((requestId: string) => unknown) | undefined,

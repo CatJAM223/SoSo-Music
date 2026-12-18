@@ -1,23 +1,14 @@
-const { app, BrowserWindow } = require('electron');
+const { fixture, ChromiumPage, network } = require('../testing/browserFixture.cjs');
 const fs = require('fs'),
   path = require('path');
 const [input, output] = process.argv.slice(2);
-app.setPath('userData', path.join(input, 'profile'));
-app
-  .whenReady()
+fixture
+  .start()
   .then(async () => {
     fs.mkdirSync(output, { recursive: true });
-    const window = new BrowserWindow({
-      show: false,
+    const window = new ChromiumPage({
       width: 768,
       height: 432,
-      useContentSize: true,
-      webPreferences: {
-        offscreen: true,
-        sandbox: true,
-        contextIsolation: true,
-        backgroundThrottling: false,
-      },
     });
     await window.loadFile(path.join(input, 'index.html'));
     for (const [preset, mode, weather, name] of [
@@ -30,19 +21,16 @@ app
       ['nighttrain', 'dark', 'clear', 'nighttrain'],
       ['cassette', 'dark', 'clear', 'cassette'],
     ]) {
-      await window.webContents.executeJavaScript(
+      await window.evaluate(
         `window.renderTheme(${JSON.stringify(preset)},${JSON.stringify(mode)},${JSON.stringify(weather)})`,
       );
       await new Promise((r) => setTimeout(r, 1000));
-      fs.writeFileSync(
-        path.join(output, name + '.png'),
-        (await window.webContents.capturePage()).toPNG(),
-      );
+      fs.writeFileSync(path.join(output, name + '.png'), (await window.capturePage()).toPNG());
       console.log('Captured', name);
     }
-    app.exit(0);
+    fixture.exit(0);
   })
   .catch((e) => {
     console.error(e);
-    app.exit(1);
+    fixture.exit(1);
   });

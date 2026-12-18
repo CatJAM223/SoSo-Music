@@ -1,16 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cleanYTTitle, parseDuration } from '../src/desktop/main/services/youtubeMusic.ts';
 import {
-  YouTubeMusicService,
-  cleanYTTitle,
-  parseDuration,
-} from '../src/desktop/main/services/youtubeMusic.ts';
-import {
+  parseInnerTubeShelfItem,
   extractArtistsFromRuns,
   parsePlaylistPanelItem,
 } from '../src/shared/services/parsers/youtubeMusicParser.ts';
+import { readYouTubeCatalogPage } from '../src/shared/services/parsers/youtubeCatalog.ts';
 import { resolveTrackCover } from '../src/shared/utils/formatters.ts';
 import { extractAllArtists } from '../src/shared/utils/artistParser.ts';
+
+test('YouTube catalog skips malformed rows and ignores pagination from menus', () => {
+  const song = { musicResponsiveListItemRenderer: { id: 'song' } };
+  const page = readYouTubeCatalogPage({
+    menu: {
+      gridRenderer: {
+        items: [song],
+        continuations: [{ nextContinuationData: { continuation: 'menu' } }],
+      },
+    },
+    musicShelfRenderer: {
+      contents: [
+        null,
+        12,
+        [],
+        song,
+        {
+          continuationItemRenderer: {
+            continuationEndpoint: { continuationCommand: { token: 123 } },
+          },
+        },
+      ],
+      continuations: [{ reloadContinuationData: { continuation: 'next' } }],
+    },
+    appendContinuationItemsAction: { continuationItems: 'invalid' },
+  });
+  assert.deepEqual(page, { items: [song], continuation: 'next' });
+});
 
 test('YouTube Music: Clean title extraction from raw video titles', () => {
   const t1 = cleanYTTitle('Nirvana - Smells Like Teen Spirit (Official Music Video)');
@@ -30,7 +56,7 @@ test('YouTube Music: Duration string parsing into seconds', () => {
   assert.equal(parseDuration('4:39'), 279);
   assert.equal(parseDuration('3:05'), 185);
   assert.equal(parseDuration('1:02:15'), 3735);
-  assert.equal(parseDuration(''), 180);
+  assert.equal(parseDuration(''), 0);
   assert.equal(parseDuration(' 3:33 '), 213);
   assert.equal(parseDuration('236'), 236);
 });
@@ -78,9 +104,7 @@ test('YouTube Music: ytmusicapi WEB_REMIX responsive shelf parser', () => {
     ],
   };
 
-  const track = YouTubeMusicService.parseShelfItem(
-    mockShelf.contents[0].musicResponsiveListItemRenderer,
-  );
+  const track = parseInnerTubeShelfItem(mockShelf.contents[0].musicResponsiveListItemRenderer);
   assert.ok(track !== null);
   assert.equal(track.title, 'Denial');
   assert.equal(track.artist.name, 'Sevendust');
@@ -112,7 +136,7 @@ test('YouTube Music Search: Earshot - Wait verification (WEB_REMIX parsing)', ()
     },
   };
 
-  const parsed = YouTubeMusicService.parseShelfItem(earshotItem.musicResponsiveListItemRenderer);
+  const parsed = parseInnerTubeShelfItem(earshotItem.musicResponsiveListItemRenderer);
   assert.ok(parsed !== null);
   assert.equal(parsed.title, 'Wait');
   assert.equal(parsed.artist.name, 'Earshot');
@@ -171,14 +195,14 @@ test('YouTube Music Search: Headplate and Sevendust official tracks parsing', ()
     },
   };
 
-  const hp = YouTubeMusicService.parseShelfItem(headplateItem.musicResponsiveListItemRenderer);
+  const hp = parseInnerTubeShelfItem(headplateItem.musicResponsiveListItemRenderer);
   assert.ok(hp !== null);
   assert.equal(hp.title, 'Retina');
   assert.equal(hp.artist.name, 'Headplate');
   assert.equal(hp.album.title, 'Delicate');
   assert.equal(hp.duration, 195);
 
-  const sd = YouTubeMusicService.parseShelfItem(sevendustItem.musicResponsiveListItemRenderer);
+  const sd = parseInnerTubeShelfItem(sevendustItem.musicResponsiveListItemRenderer);
   assert.ok(sd !== null);
   assert.equal(sd.title, 'Waffle');
   assert.equal(sd.artist.name, 'Sevendust');
@@ -219,11 +243,11 @@ test('YouTube Music Parser: Extracts duration from fixedColumns (runs and simple
     ],
   };
 
-  const parsed1 = YouTubeMusicService.parseShelfItem(itemWithRuns);
+  const parsed1 = parseInnerTubeShelfItem(itemWithRuns);
   assert.ok(parsed1 !== null);
   assert.equal(parsed1.duration, 225); // 3:45 = 225s
 
-  const parsed2 = YouTubeMusicService.parseShelfItem(itemWithSimpleText);
+  const parsed2 = parseInnerTubeShelfItem(itemWithSimpleText);
   assert.ok(parsed2 !== null);
   assert.equal(parsed2.duration, 252); // 4:12 = 252s
 });
@@ -258,7 +282,7 @@ test('YouTube Music: Multiple collaborating artists (feats) extraction from flex
     ],
   };
 
-  const parsed = YouTubeMusicService.parseShelfItem(multiArtistShelfItem);
+  const parsed = parseInnerTubeShelfItem(multiArtistShelfItem);
   assert.ok(parsed !== null);
   assert.equal(parsed.title, 'грустная история');
   assert.equal(parsed.artist.name, 'madk1d, VILLIAN');

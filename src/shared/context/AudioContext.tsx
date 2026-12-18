@@ -1,3 +1,4 @@
+import { measureTrack } from '../services/measureTrack';
 import { PlaybackIssueNotice } from '../components/PlaybackIssueNotice';
 import {
   createContext,
@@ -18,7 +19,6 @@ import {
   AudioProgressContextType,
   AudioStateContextType,
   AudioControlsContextType,
-  AudioContextType,
 } from './audioTypes';
 export * from './audioTypes';
 export { isPlayableDirectAudioUrl };
@@ -34,18 +34,20 @@ import { useSleepTimer } from '../hooks/useSleepTimer';
 import { useSnippetController } from '../hooks/useSnippetController';
 import { useAudioPlayerCore } from '../hooks/useAudioPlayerCore';
 import { useDiscordRpc } from '../hooks/useDiscordRpc';
-import { useMediaSessionIntegration } from '../hooks/useMediaSessionIntegration';
+import { usePlaybackCommands } from '../hooks/usePlaybackCommands';
 import { useDesktopWidgetSync } from '../hooks/useDesktopWidgetSync';
 import { useAudioKeyboardShortcuts } from '../hooks/useAudioKeyboardShortcuts';
 
 export const AudioStateContext = createContext<AudioStateContextType | undefined>(undefined);
-export const AudioProgressContext = createContext<AudioProgressContextType | undefined>(undefined);
+const AudioProgressContext = createContext<AudioProgressContextType | undefined>(undefined);
 export const AudioControlsContext = createContext<AudioControlsContextType | undefined>(undefined);
-export const AudioContext = createContext<AudioContextType | undefined>(undefined);
+const SnippetProgressContext = createContext(0);
+export const useSnippetProgress = () => useContext(SnippetProgressContext);
 
 export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const [initialPlayback] = useState(readPlaybackSession);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const snippetAudioRef = useRef<HTMLAudioElement | null>(null);
   const roomFollowerRef = useRef(false);
   const setRoomFollower = useCallback((enabled: boolean) => {
     roomFollowerRef.current = enabled;
@@ -61,12 +63,14 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const queueManager = useQueueManager(initialPlayback);
 
   // 2. Audio settings, volume, muting, fader, normalizer, scrobble flags
-  const audioSettings = useAudioSettings({ audioRef });
+  const audioSettings = useAudioSettings({ audioRef, snippetAudioRef });
 
   useEffect(
     () =>
-      window.electronAPI?.onTrackLoudness?.((data) => {
-        trackVolumeNormalization().remember({ id: data.trackId, source: 'youtube' }, data.gainDb);
+      window.desktopAPI?.onTrackLoudness?.((data) => {
+        trackVolumeNormalization().remember({ id: data.trackId, source: 'youtube' }, data.gainDb, {
+          provisional: true,
+        });
       }),
     [],
   );
@@ -100,39 +104,17 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     resetWaveQueueModes,
   });
 
-  // Mutable refs for library manager
-  const currentTrackRef = useRef<Track | null>(null);
-  const nextTrackActionRef = useRef<() => void>(() => {});
-  const onNextTrack = useCallback(() => nextTrackActionRef.current(), []);
-
-  // 5. Library manager (likes, dislikes, albums, artists, offline cache)
-  const libraryManager = useLibraryManager({
-    currentTrackRef,
-    nextTrack: onNextTrack,
-    onDislike: waveEngine.handleWaveDislike,
-    onUndislike: waveEngine.handleWaveUndislike,
-    onLike: waveEngine.handleWaveLike,
-  });
-
-  // 6. Core audio player (HTML5 Audio, HLS, streams, events, queue progression)
+  // 5. Core audio player (HTML5 Audio, HLS, streams, events, queue progression)
   const playerCore = useAudioPlayerCore({
     roomFollowerRef,
     initialPlayback,
-    repeatMode: queueManager.repeatMode,
-    isShuffle: queueManager.isShuffle,
-    sleepTimerMode: sleepTimer.sleepTimerMode,
-    sleepTimerDeadline: sleepTimer.sleepTimerDeadline,
-    isVolumeNormalizationEnabled: audioSettings.isVolumeNormalizationEnabled,
-    queue: queueManager.queue,
     setQueue: queueManager.setQueue,
-    queueIndex: queueManager.queueIndex,
     setQueueIndex: queueManager.setQueueIndex,
     queueRef: queueManager.queueRef,
     queueIndexRef: queueManager.queueIndexRef,
     repeatModeRef: queueManager.repeatModeRef,
     isShuffleRef: queueManager.isShuffleRef,
     shuffleCycleRef: queueManager.shuffleCycleRef,
-    isWaveActive: waveEngine.isWaveActive,
     setIsWaveActive: waveEngine.setIsWaveActive,
     isWaveActiveRef: waveEngine.isWaveActiveRef,
     isWaveStartingRef: waveEngine.isWaveStartingRef,
@@ -148,29 +130,43 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     isCrossfadingRef: audioSettings.isCrossfadingRef,
     isScrobblingRef: audioSettings.isScrobblingRef,
     fadeIn: audioSettings.fadeIn,
-    fadeOut: audioSettings.fadeOut,
     cancelFade: audioSettings.cancelFade,
     shouldStopOnTrackEnd: sleepTimer.shouldStopOnTrackEnd,
     sleepTimerModeRef: sleepTimer.sleepTimerModeRef,
     stopSnippetRef,
     isSnippetPlayingRef,
-    refreshCachedTracks: libraryManager.refreshCachedTracks,
     audioRef,
     playTrackRef,
+  });
+
+  // 6. Library manager (likes, dislikes, albums, artists, offline cache)
+  const libraryManager = useLibraryManager({
+    currentTrackRef: playerCore.currentTrackRef,
+    nextTrack: playerCore.nextTrack,
+    onDislike: waveEngine.handleWaveDislike,
+    onUndislike: waveEngine.handleWaveUndislike,
+    onLike: waveEngine.handleWaveLike,
   });
 
   useEffect(() => {
     wavePlaybackRef.current = {
       currentTrackRef: playerCore.currentTrackRef,
+      isTrackDisliked: libraryManager.isTrackDisliked,
       prepareWaveMix: playerCore.prepareWaveMix,
       refreshWaveContinuation: playerCore.refreshWaveContinuation,
     };
     return () => {
       wavePlaybackRef.current = null;
     };
-  }, [playerCore.currentTrackRef, playerCore.prepareWaveMix, playerCore.refreshWaveContinuation]);
+  }, [
+    playerCore.currentTrackRef,
+    playerCore.prepareWaveMix,
+    playerCore.refreshWaveContinuation,
+    libraryManager.isTrackDisliked,
+  ]);
 
-  const getPlaybackTime = playerCore.getPlaybackPosition;
+  const { getPlaybackPosition: getPlaybackTime, pauseMainAudio, seek, playTrack } = playerCore;
+  const { clearQueue: clearQueueExcept } = queueManager;
   const getEndedPlaybackEntryId = useCallback(
     () =>
       audioRef.current?.ended
@@ -183,7 +179,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     return track
       ? {
           track,
-          position: playerCore.getPlaybackPosition(),
+          position: getPlaybackTime(),
           queue: queueManager.queueRef.current,
           queueIndex: queueManager.queueIndexRef.current,
           repeatMode: queueManager.repeatModeRef.current,
@@ -192,12 +188,17 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       : null;
   }, [
     playerCore.currentTrackRef,
-    playerCore.getPlaybackPosition,
+    getPlaybackTime,
     queueManager.queueRef,
     queueManager.queueIndexRef,
     queueManager.repeatModeRef,
     queueManager.isShuffleRef,
   ]);
+  useEffect(() => {
+    const track = playerCore.currentTrack,
+      audio = playerCore.audioElement;
+    if (track && audio && playerCore.isPlaying) return measureTrack(audio, track);
+  }, [playerCore.currentTrack, playerCore.audioElement, playerCore.isPlaying]);
   usePlaybackPersistence({
     audio: playerCore.audioElement,
     getSnapshot: getPlaybackSnapshot,
@@ -208,24 +209,13 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     isShuffle: queueManager.isShuffle,
   });
 
-  useEffect(() => {
-    nextTrackActionRef.current = playerCore.nextTrack;
-  }, [playerCore.nextTrack]);
-
-  // Keep library manager currentTrackRef synchronized with core player
-  useEffect(() => {
-    currentTrackRef.current = playerCore.currentTrack;
-  }, [playerCore.currentTrack]);
-
-  const pauseForSnippet = useCallback(
-    () => playerCore.pauseMainAudio(false),
-    [playerCore.pauseMainAudio],
-  );
+  const pauseForSnippet = useCallback(() => pauseMainAudio(false), [pauseMainAudio]);
 
   // 7. Snippet preview controller (10-second modal and player)
   const snippetController = useSnippetController({
-    volume: audioSettings.volume,
-    isMuted: audioSettings.isMuted,
+    snippetAudioRef,
+    volumeRef: audioSettings.volumeRef,
+    isMutedRef: audioSettings.isMutedRef,
     onPauseMainAudio: pauseForSnippet,
     resolvedStreamCache: playerCore.resolvedStreamCache,
     loadStreamIntoAudio: playerCore.loadStreamIntoAudio,
@@ -239,8 +229,8 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
 
   // Clear queue helper (preserves current playing track)
   const clearQueue = useCallback(() => {
-    return queueManager.clearQueue(playerCore.currentTrackRef.current);
-  }, [queueManager.clearQueue, playerCore.currentTrackRef]);
+    return clearQueueExcept(playerCore.currentTrackRef.current);
+  }, [clearQueueExcept, playerCore.currentTrackRef]);
 
   // 8. Discord RPC synchronization
   useDiscordRpc({
@@ -250,60 +240,17 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     audio: playerCore.audioElement,
   });
 
-  const roomControlHandler = useRef<((action: string, position?: number) => void) | null>(null);
-  const setRoomControlHandler = useCallback(
-    (handler: ((action: string, position?: number) => void) | null) => {
-      roomControlHandler.current = handler;
-    },
-    [],
+  const { userNext, userPrev, userSeek, userToggle, setRoomControlHandler } = usePlaybackCommands(
+    playerCore,
+    waveEngine,
   );
-  const userToggle = useCallback(() => {
-    if (roomControlHandler.current) roomControlHandler.current('toggle');
-    else playerCore.togglePlay();
-  }, [playerCore.togglePlay]);
-  const userNext = useCallback(() => {
-    if (roomControlHandler.current) roomControlHandler.current('next');
-    else playerCore.nextTrack();
-  }, [playerCore.nextTrack]);
-  const userPrev = useCallback(() => {
-    if (roomControlHandler.current) roomControlHandler.current('previous');
-    else playerCore.prevTrack();
-  }, [playerCore.prevTrack]);
-  const userSeek = useCallback(
-    (position: number) => {
-      if (roomControlHandler.current) roomControlHandler.current('seek', position);
-      else playerCore.seek(position);
-    },
-    [playerCore.seek],
-  );
-  // 9. Media Session & Android Native Notification Integration
-  useMediaSessionIntegration({
-    currentTrack: playerCore.currentTrack,
-    isPlaying: playerCore.isPlaying,
-    isLoadingTrack: playerCore.isLoadingTrack,
-    duration: playerCore.duration,
-    getCurrentTime: () => audioRef.current?.currentTime || 0,
-    onPlay: () =>
-      roomControlHandler.current
-        ? roomControlHandler.current('play')
-        : playerCore.resumeMainAudio(),
-    onPause: () =>
-      roomControlHandler.current
-        ? roomControlHandler.current('pause')
-        : playerCore.pauseMainAudio(),
-    onNext: userNext,
-    onPrev: userPrev,
-    onSeek: userSeek,
-    isTransitioningTrackRef: playerCore.isTransitioningTrackRef,
-    trackTransitionTimestampRef: playerCore.trackTransitionTimestampRef,
-  });
 
   useEffect(() => {
     if (window.location.hash === '#/widget') return;
-    return window.electronAPI?.onSharedListenTrack?.((track) => {
-      void playerCore.playTrack(track, [track]);
+    return window.desktopAPI?.onSharedListenTrack?.((track) => {
+      void playTrack(track, [track]);
     });
-  }, [playerCore.playTrack]);
+  }, [playTrack]);
 
   // 10. Desktop Mini-Widget Synchronization
   useDesktopWidgetSync({
@@ -341,14 +288,8 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       currentTime: playerCore.currentTime,
       duration: playerCore.duration,
       bufferedRanges: playerCore.bufferedRanges,
-      snippetProgress: snippetController.snippetProgress,
     }),
-    [
-      playerCore.currentTime,
-      playerCore.duration,
-      playerCore.bufferedRanges,
-      snippetController.snippetProgress,
-    ],
+    [playerCore.currentTime, playerCore.duration, playerCore.bufferedRanges],
   );
 
   const stateValue = useMemo<AudioStateContextType>(
@@ -369,7 +310,6 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       isWaveStarting: waveEngine.isWaveStarting,
       waveMood: waveEngine.waveMood,
       waveSource: waveEngine.waveSource,
-      waveNovelty: waveEngine.waveNovelty,
       waveHiddenArtists: waveEngine.waveHiddenArtists,
       snippetTrack: snippetController.snippetTrack,
       isSnippetPlaying: snippetController.isSnippetPlaying,
@@ -401,7 +341,6 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       waveEngine.isWaveActive,
       waveEngine.waveMood,
       waveEngine.waveSource,
-      waveEngine.waveNovelty,
       waveEngine.waveHiddenArtists,
       snippetController.snippetTrack,
       snippetController.isSnippetPlaying,
@@ -426,24 +365,24 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       hideWaveArtist: waveEngine.hideWaveArtist,
       unhideWaveArtist: waveEngine.unhideWaveArtist,
       setWaveSource: waveEngine.setWaveSource,
-      setWaveNovelty: waveEngine.setWaveNovelty,
       waveSearchOptions: waveEngine.waveSearchOptions,
       stopWave: waveEngine.stopWave,
       dislikeTrack: libraryManager.dislikeTrack,
       undislikeTrack: libraryManager.undislikeTrack,
       isTrackDisliked: libraryManager.isTrackDisliked,
       refreshDislikedTracks: libraryManager.refreshDislikedTracks,
-      playTrack: playerCore.playTrack,
+      playTrack,
       togglePlay: userToggle,
-      pausePlayback: playerCore.pauseMainAudio,
+      pausePlayback: pauseMainAudio,
       selectPausedTrack: playerCore.selectPausedTrack,
       preparePlayback: playerCore.preparePlayback,
       isPlaybackReady: playerCore.isPlaybackReady,
+      getPlaybackDuration: () => audioRef.current?.duration ?? 0,
       getEndedPlaybackEntryId,
       resumePlayback: playerCore.resumeMainAudio,
       setRoomFollower,
       setRoomControlHandler,
-      seekPlayback: playerCore.seek,
+      seekPlayback: seek,
       getPlaybackTime,
       seek: userSeek,
       setVolume: audioSettings.setVolume,
@@ -489,21 +428,19 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       waveEngine.hideWaveArtist,
       waveEngine.unhideWaveArtist,
       waveEngine.setWaveSource,
-      waveEngine.setWaveNovelty,
       waveEngine.waveSearchOptions,
       waveEngine.stopWave,
       libraryManager.dislikeTrack,
       libraryManager.undislikeTrack,
       libraryManager.isTrackDisliked,
       libraryManager.refreshDislikedTracks,
-      playerCore.playTrack,
+      playTrack,
       userToggle,
       userNext,
       userPrev,
       userSeek,
       setRoomControlHandler,
-      playerCore.togglePlay,
-      playerCore.pauseMainAudio,
+      pauseMainAudio,
       playerCore.selectPausedTrack,
       playerCore.preparePlayback,
       playerCore.isPlaybackReady,
@@ -512,11 +449,9 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
       setRoomFollower,
 
       getPlaybackTime,
-      playerCore.seek,
+      seek,
       audioSettings.setVolume,
       audioSettings.toggleMute,
-      playerCore.nextTrack,
-      playerCore.prevTrack,
       queueManager.setRepeatMode,
       queueManager.cycleRepeatMode,
       queueManager.toggleShuffle,
@@ -551,27 +486,18 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     ],
   );
 
-  const fullContextValue = useMemo<AudioContextType>(
-    () => ({
-      ...stateValue,
-      ...progressValue,
-      ...controlsValue,
-    }),
-    [stateValue, progressValue, controlsValue],
-  );
-
   return (
     <AudioControlsContext.Provider value={controlsValue}>
       <AudioStateContext.Provider value={stateValue}>
         <AudioProgressContext.Provider value={progressValue}>
-          <AudioContext.Provider value={fullContextValue}>
+          <SnippetProgressContext.Provider value={snippetController.snippetProgress}>
             {children}
             <PlaybackIssueNotice
               issue={playerCore.playbackIssue}
               onRetry={playerCore.resumeMainAudio}
-              onPause={playerCore.pauseMainAudio}
+              onPause={pauseMainAudio}
             />
-          </AudioContext.Provider>
+          </SnippetProgressContext.Provider>
         </AudioProgressContext.Provider>
       </AudioStateContext.Provider>
     </AudioControlsContext.Provider>
@@ -598,14 +524,6 @@ export const useAudioControls = (): AudioControlsContextType => {
   const context = useContext(AudioControlsContext);
   if (!context) {
     throw new Error('useAudioControls must be used within an AudioProvider');
-  }
-  return context;
-};
-
-export const useAudio = (): AudioContextType => {
-  const context = useContext(AudioContext);
-  if (!context) {
-    throw new Error('useAudio must be used within an AudioProvider');
   }
   return context;
 };

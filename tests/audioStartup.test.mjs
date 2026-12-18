@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { watchAudioStartup } from '../src/shared/utils/audioStartup.ts';
-import { isSoundCloudUrl } from '../src/shared/utils/soundcloudUrl.ts';
 function fixture(t) {
   const audio = new EventTarget(),
     controller = new AbortController();
@@ -59,22 +58,4 @@ test('An initial pause event cannot cancel HLS startup, while a replaced source 
   next.stale();
   t.mock.timers.tick(8000);
   assert.equal(next.failures(), 0);
-});
-test('SoundCloud delivery headers cover the new CDN without matching lookalike domains', () => {
-  for (const host of [
-    'api-v2.soundcloud.com',
-    'cf-media.sndcdn.com',
-    'playback.media-streaming.soundcloud.cloud',
-    'soundcloud.com',
-  ])
-    assert.equal(isSoundCloudUrl('https://' + host + '/audio'), true);
-  for (const value of [
-    'https://soundcloud.cloud.evil.test/audio',
-    'https://evil.test/?url=soundcloud.com',
-    'https://fakesoundcloud.com/audio',
-    'file:///soundcloud.com',
-    'http://soundcloud.cloud/audio',
-    'invalid',
-  ])
-    assert.equal(isSoundCloudUrl(value), false);
 });

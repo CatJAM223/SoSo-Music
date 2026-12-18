@@ -1,12 +1,13 @@
-import { decodeQueueId, encodeQueueId, runQueuePolicy } from '../compute/queuePolicy.ts';
+import {
+  decodeQueueId,
+  encodeQueueId,
+  queuePolicy,
+  type QueueEdit,
+  type QueueEditPlan,
+  type QueueEntryChanges,
+} from '../compute/queuePolicy.ts';
 
 export type QueueItem = { id: string | number; queueEntryId?: string };
-export type QueueEntryChanges = [index: number, entry: string][];
-type QueueEdit =
-  | { action: 'insert' | 'remove'; at?: number }
-  | { action: 'play_next' }
-  | { action: 'move'; from: number; to: number };
-type QueueEditPlan = { index: number; cursor: number };
 let serial = 0;
 
 export function planQueueEdit(
@@ -24,15 +25,7 @@ export function planQueueEdit(
   cursor: number,
   edit: QueueEdit,
 ): QueueEditPlan | null {
-  const integer = (index?: number) => (Number.isSafeInteger(index) ? index : undefined);
-  const action = edit.action;
-  const positions =
-    action === 'move'
-      ? { from: integer(edit.from), to: integer(edit.to) }
-      : action === 'play_next'
-        ? {}
-        : { at: integer(edit.at) };
-  return runQueuePolicy<QueueEditPlan | null>({ op: 'edit', length, cursor, action, ...positions });
+  return queuePolicy.edit(length, cursor, edit);
 }
 
 export function readQueueEntryId(item: object | undefined): string | undefined {
@@ -86,11 +79,10 @@ export function ensureQueueEntries<T extends QueueItem>(
   if (queue.length === 0) return queue as T[];
   return applyQueueEntryChanges(
     queue,
-    runQueuePolicy<QueueEntryChanges>({
-      op: 'ensure',
-      queue: queue.map(queueEntryInput),
-      previous: previous === queue ? [] : previous.map(queueEntryInput),
-      nonce: newQueueEntryId(),
-    }),
+    queuePolicy.ensure(
+      queue.map(queueEntryInput),
+      previous === queue ? [] : previous.map(queueEntryInput),
+      newQueueEntryId(),
+    ),
   );
 }

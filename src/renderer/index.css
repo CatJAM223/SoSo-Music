@@ -1,8 +1,10 @@
 @import 'tailwindcss' source(none);
 @import '../desktop/ui/visual-refresh.css';
 @import '../shared/components/theme-atmosphere.css';
+@import '../../native/karaoke/src/player.css';
 @config "../../tailwind.config.js";
 @source "..";
+@source "../../native/karaoke/src";
 
 /* Preserve the previous default border color when no color utility is set. */
 @layer base {
@@ -175,37 +177,6 @@
   animation: heartBreakRight 0.65s cubic-bezier(0.25, 1, 0.5, 1) forwards;
 }
 
-/* Instrumental cue: media-clock SVG morph, shared by desktop and Android. */
-.karaoke-wait {
-  width: 64px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  background: none;
-  border: 0;
-}
-.karaoke-wait-motion {
-  display: block;
-  overflow: visible;
-}
-.karaoke-wait-still {
-  display: none;
-  font-size: 20px;
-  line-height: 40px;
-  font-weight: 600;
-}
-.karaoke-wait[data-phase='hidden'] {
-  visibility: hidden;
-}
-@media (prefers-reduced-motion: reduce) {
-  .karaoke-wait-motion {
-    display: none;
-  }
-  .karaoke-wait-still {
-    display: block;
-  }
-}
-
 /* Card & Button interactive physics */
 .touch-spring,
 .spring-press {
@@ -339,42 +310,24 @@ input[type='range']:active::-webkit-slider-thumb {
   overflow: hidden;
 }
 
-/* Freeze decorative CSS animations while the window is minimized / hidden (targeted classes, avoids * style recalcs) */
-html[data-anim-paused] [class*='animate-'],
-html[data-anim-paused] .animate-spin-slow,
-html[data-anim-paused] .theme-flow-to-light,
-html[data-anim-paused] .theme-flow-to-dark,
-html[data-anim-paused] .sakura-petal,
-html[data-anim-paused] .weather-rain,
-html[data-anim-paused] .weather-snow,
-html[data-anim-paused] .cursor-glow,
-html[data-anim-paused] .animated {
+/* A visible window can start without focus. Only pause repeating effects:
+   entrance animations must finish even before the first user interaction. */
+html[data-anim-paused]
+  :is(
+    .animate-spin,
+    .animate-spin-slow,
+    .animate-pulse,
+    .animate-pulse-slow,
+    .animate-pulse-subtle,
+    .animate-soundwave-1,
+    .animate-soundwave-2,
+    .animate-soundwave-3
+  ) {
   animation-play-state: paused !important;
-}
-
-/* Mobile Safe Area insets (Status Bar & Navigation Gesture Curtain) */
-.h-safe-top {
-  height: env(safe-area-inset-top, 0px);
-}
-
-.safe-area-pt {
-  padding-top: max(env(safe-area-inset-top, 0px), 14px);
-}
-
-.native-mobile-app .h-safe-top {
-  height: max(env(safe-area-inset-top, 0px), 38px);
-}
-
-.native-mobile-app .safe-area-pt {
-  padding-top: max(env(safe-area-inset-top, 0px), 38px);
 }
 
 .safe-area-pb {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
-}
-
-.mobile-content-pb {
-  padding-bottom: calc(140px + max(env(safe-area-inset-bottom, 0px), 12px));
 }
 
 /* ==========================================================================
@@ -905,11 +858,17 @@ html:not(.dark) .soso-search-input:focus {
 @media (min-width: 768px) {
   .track-grid {
     display: grid;
-    grid-template-columns: 28px 40px minmax(0, 1.35fr) minmax(0, 1fr) 80px 32px 32px 32px 48px;
-    column-gap: 16px;
+    --track-metadata: minmax(0, 1.35fr) minmax(0, 1fr);
+    grid-template-columns: 28px 40px var(--track-metadata) 80px repeat(3, 32px) 48px;
+    column-gap: clamp(6px, 5vw - 40px, 16px);
+  }
+  @media (max-width: 1080px) {
+    .track-grid {
+      --track-metadata: minmax(0, 1.8fr) minmax(0, 1fr);
+    }
   }
   .track-grid--no-album {
-    grid-template-columns: 28px 40px minmax(0, 1fr) 80px 32px 32px 32px 48px;
+    --track-metadata: minmax(0, 1fr);
   }
 }
 /* Size the wave card against the space beside the sidebar, not the window. */
@@ -965,231 +924,6 @@ html:not(.dark) .soso-search-input:focus {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
-}
-
-/* Mobile shell: one shared dock height, independent of desktop breakpoints. */
-.soso-mobile-app {
-  --mobile-nav-height: 64px;
-  --mobile-safe-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
-}
-.soso-mobile-app .mobile-bottom-navigation {
-  height: calc(var(--mobile-nav-height) + var(--mobile-safe-bottom));
-  padding-top: 4px;
-  padding-bottom: var(--mobile-safe-bottom);
-}
-.soso-mobile-app .mobile-mini-player {
-  bottom: calc(var(--mobile-nav-height) + var(--mobile-safe-bottom) + 8px);
-  min-height: 64px;
-}
-.soso-mobile-app .mobile-main-content {
-  padding-bottom: calc(var(--mobile-nav-height) + var(--mobile-safe-bottom) + 24px);
-}
-.soso-mobile-app .mobile-main-content--playing {
-  padding-bottom: calc(var(--mobile-nav-height) + var(--mobile-safe-bottom) + 96px);
-}
-.soso-mobile-app .mobile-header-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 48px;
-  min-width: 48px;
-  border-radius: 16px;
-  flex-shrink: 0;
-  color: var(--text-secondary);
-  background: var(--bg-card);
-  padding: 0 12px;
-}
-.soso-mobile-app .mobile-wave-card {
-  background:
-    radial-gradient(ellipse at 100% 0%, rgba(var(--theme-accent-rgb), 0.16), transparent 68%),
-    var(--bg-card);
-  border-color: rgba(var(--theme-accent-rgb), 0.18);
-}
-.soso-mobile-app .mobile-track-row {
-  min-height: 68px;
-  height: auto;
-  padding-top: 8px;
-  padding-bottom: 8px;
-  border-radius: 14px;
-}
-.soso-mobile-app .mobile-track-row button[aria-label],
-.soso-mobile-app .mobile-library-tabs button {
-  min-height: 44px;
-  min-width: 44px;
-}
-.mobile-player-sheet {
-  --player-cover-size: min(292px, 36dvh, calc(100vw - 96px));
-}
-.mobile-player-cover {
-  width: var(--player-cover-size);
-}
-.mobile-player-artwork {
-  min-height: calc(var(--player-cover-size) + 24px);
-}
-.mobile-player-layout {
-  gap: 10px;
-}
-.mobile-player-primary-actions > button {
-  min-height: 44px;
-  justify-content: center;
-  padding: 8px 4px;
-  white-space: nowrap;
-}
-.mobile-player-tabs button {
-  min-height: 44px;
-}
-.mobile-player-secondary-actions > button {
-  min-height: 52px;
-  justify-content: flex-start;
-  font-size: 14px;
-  border-radius: 14px;
-}
-.mobile-player-secondary-actions > button svg {
-  width: 20px;
-  height: 20px;
-  margin-right: 6px;
-}
-.mobile-player-action-sheet {
-  max-height: calc(100dvh - max(env(safe-area-inset-top, 0px), 38px) - 20px);
-  overflow-y: auto;
-  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-}
-@media (max-height: 740px) {
-  .mobile-player-sheet {
-    --player-cover-size: min(240px, 31dvh, calc(100vw - 96px));
-  }
-  .mobile-player-layout {
-    gap: 4px;
-  }
-  .mobile-player-body {
-    padding-top: 4px;
-    padding-bottom: 4px;
-  }
-}
-
-/* One karaoke screen, compact phone layout, unchanged desktop columns. */
-.mobile-karaoke .karaoke-header {
-  padding: max(env(safe-area-inset-top, 0px), 14px) 20px 10px;
-  gap: 8px;
-}
-.native-mobile-app .mobile-karaoke .karaoke-header {
-  padding-top: max(env(safe-area-inset-top, 0px), 38px);
-}
-.mobile-karaoke .karaoke-header button {
-  min-height: 44px;
-  min-width: 44px;
-}
-.mobile-karaoke .karaoke-body {
-  flex-direction: column;
-}
-.mobile-karaoke .karaoke-media {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
-  gap: 8px 16px;
-  padding: 8px 20px 16px;
-  align-items: center;
-}
-.mobile-karaoke .karaoke-media > * {
-  margin: 0;
-}
-.mobile-karaoke .karaoke-art {
-  width: 104px;
-  height: 104px;
-  grid-row: 1 / 3;
-  border-radius: 18px;
-}
-.mobile-karaoke .karaoke-art button {
-  bottom: 4px;
-  right: 4px;
-  padding: 6px 8px;
-  min-height: 36px;
-  font-size: 11px;
-}
-.mobile-karaoke .karaoke-track-info {
-  text-align: left;
-  padding: 0;
-}
-.mobile-karaoke .karaoke-track-info h2 {
-  white-space: normal;
-  font-size: 16px;
-  line-height: 1.25;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.mobile-karaoke .karaoke-track-info p {
-  text-transform: none;
-  letter-spacing: 0;
-}
-.mobile-karaoke .karaoke-progress {
-  max-width: none;
-}
-.mobile-karaoke .karaoke-progress > div:last-child {
-  padding-top: 0;
-  justify-content: flex-end;
-}
-.mobile-karaoke .karaoke-media[data-video='true'] {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.mobile-karaoke .karaoke-media[data-video='true'] .karaoke-art {
-  grid-row: auto;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  max-height: 24dvh;
-}
-.mobile-karaoke .karaoke-media[data-video='true'] .karaoke-track-info {
-  display: none;
-}
-.mobile-karaoke .karaoke-media[data-video='true'] .karaoke-progress {
-  position: relative;
-  padding-right: 56px;
-}
-.mobile-karaoke .karaoke-media[data-video='true'] .karaoke-progress > div:last-child {
-  position: absolute;
-  right: 0;
-  top: 0;
-}
-.mobile-karaoke .karaoke-lyrics-column {
-  padding: 0 24px max(env(safe-area-inset-bottom, 0px), 16px);
-}
-.mobile-karaoke .karaoke-lyrics-scroll p {
-  font-size: 24px;
-  line-height: 1.35;
-}
-
-.mobile-player-tabs {
-  width: 100%;
-  max-width: 360px;
-}
-.mobile-player-tabs button {
-  flex: 1;
-  min-width: 0;
-  justify-content: center;
-  padding-left: 8px;
-  padding-right: 8px;
-}
-.soso-mobile-app .soso-search-input {
-  min-height: 48px;
-}
-
-.soso-mobile-app .mobile-library-tabs button svg {
-  color: inherit;
-}
-
-.soso-mobile-app .mobile-track-row {
-  display: flex;
-  height: 68px;
-  gap: 8px;
-  padding-left: 6px;
-  padding-right: 6px;
-}
-.soso-mobile-app .mobile-track-row > .hidden,
-.soso-mobile-app .mobile-track-table-header {
-  display: none;
 }
 
 /* Unavailable YouTube items remain visible and are removed from interaction via inert. */
@@ -1455,16 +1189,4 @@ html:not(.dark) .soso-search-input:focus {
   to {
     opacity: 1;
   }
-}
-html[data-anim-paused] .soso-view-enter,
-html[data-anim-paused] .soso-track-enter,
-html[data-anim-paused] .soso-art-enter {
-  animation-play-state: paused !important;
-}
-
-/* Pause decoration, including pseudo-elements, when another window owns focus. */
-html[data-anim-paused] *,
-html[data-anim-paused] *::before,
-html[data-anim-paused] *::after {
-  animation-play-state: paused !important;
 }

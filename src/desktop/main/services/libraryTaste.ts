@@ -1,4 +1,4 @@
-import type { LibraryDatabase as Database } from '../db/libraryDatabase.ts';
+import type { TasteDatabase as Database } from '../db/libraryDatabase.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { Track } from '../../../shared/types/index.ts';
 import type { LibraryTasteReport } from '../../../shared/types/libraryTaste.ts';
@@ -7,12 +7,15 @@ import {
   libraryArtistKey,
   lastFmTrackTitle,
   libraryGenreNames,
-  summarizeLibraryGenres,
   type LibraryTasteTrack,
 } from '../../../shared/utils/libraryTaste.ts';
 import { mapConcurrentSettled } from '../../../shared/utils/concurrentTasks.ts';
 import { requestSignal } from '../../../shared/utils/requestSignal.ts';
-import { LibraryTasteStore, type LibraryTasteSnapshot } from './libraryTasteStore.ts';
+import {
+  LibraryTasteStore,
+  type LibraryTasteSnapshot,
+  type LibraryTasteWrites,
+} from './libraryTasteStore.ts';
 import { LastFmService } from './lastfm.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,57 +40,28 @@ export class LibraryTasteService {
   private retryAfter = 0;
   private pausedKeys = new Set<string>();
   private autoChecked = new WeakSet<LibraryTasteSnapshot>();
-  private summaries = new WeakMap<
-    LibraryTasteSnapshot,
-    {
-      known: number;
-      matched: number;
-      updatedAt: number | null;
-      genres: LibraryTasteReport['genres'];
-    }
-  >();
 
   constructor(
     database: () => Database | null,
-    save: () => void,
+    writes: LibraryTasteWrites,
     tags = (artist: string, title: string | undefined, signal: AbortSignal) =>
       LastFmService.getTopTags(artist, title, signal),
     delayMs = 350,
     available: () => boolean = () => true,
     revision?: () => number,
   ) {
-    this.store = new LibraryTasteStore(database, save, revision);
+    this.store = new LibraryTasteStore(database, writes, revision);
     this.tags = tags;
     this.delayMs = delayMs;
     this.available = available;
   }
 
   report(): LibraryTasteReport {
-    const snapshot = this.store.snapshot();
-    const { tracks, entries } = snapshot;
-    let summary = this.summaries.get(snapshot);
-    if (!summary) {
-      const known = tracks.flatMap((track) => {
-        const entry = entries.get(libraryTasteKey(track));
-        return entry ? [entry] : [];
-      });
-      summary = {
-        known: known.length,
-        matched: known.filter((entry) => entry.genres.length > 0).length,
-        updatedAt: known.length
-          ? known.reduce((latest, entry) => Math.max(latest, entry.updatedAt), 0)
-          : null,
-        genres: summarizeLibraryGenres(
-          tracks,
-          (track) => entries.get(libraryTasteKey(track))?.genres || [],
-        ),
-      };
-      this.summaries.set(snapshot, summary);
-    }
+    const summary = this.store.summary();
     return {
-      autoAnalyze: snapshot.autoAnalyze,
+      autoAnalyze: summary.autoAnalyze,
       running: Boolean(this.controller),
-      totalTracks: tracks.length,
+      totalTracks: summary.totalTracks,
       processedTracks: this.controller ? this.progress : summary.known,
       matchedTracks: summary.matched,
       missingTracks: summary.known - summary.matched,
@@ -165,12 +139,15 @@ export class LibraryTasteService {
         if (!genres.length && (!fallback || Date.now() - fallback.updatedAt > 30 * DAY_MS)) {
           await wait(this.delayMs, undefined, { signal });
           const artistGenres = libraryGenreNames(await this.tags(track.artist, undefined, signal));
-          this.store.put(artistKey, artistGenres);
+          await this.store.put(artistKey, artistGenres);
           fallback = { genres: artistGenres, updatedAt: Date.now() };
           entries.set(artistKey, fallback);
         }
         signal.throwIfAborted();
-        this.store.put(libraryTasteKey(track), genres.length ? genres : fallback?.genres || []);
+        await this.store.put(
+          libraryTasteKey(track),
+          genres.length ? genres : fallback?.genres || [],
+        );
         consecutiveFailures = 0;
       } catch (error) {
         if (signal.aborted) break;
@@ -193,14 +170,17 @@ export class LibraryTasteService {
     }
   }
 
-  setAutoAnalyze(enabled: boolean): LibraryTasteReport {
-    this.store.setAutoAnalyze(enabled);
-    if (enabled) {
-      this.retryAfter = 0;
-      this.pausedKeys.clear();
-      this.libraryChanged();
-    }
-    return this.report();
+  setAutoAnalyze(enabled: boolean): LibraryTasteReport | Promise<LibraryTasteReport> {
+    const saved = this.store.setAutoAnalyze(enabled);
+    const report = () => {
+      if (enabled) {
+        this.retryAfter = 0;
+        this.pausedKeys.clear();
+        this.libraryChanged();
+      }
+      return this.report();
+    };
+    return saved ? saved.then(report) : report();
   }
 
   libraryChanged(): void {
@@ -253,19 +233,22 @@ export class LibraryTasteService {
     return tracks.map((track) => {
       const identity = { title: track.title || '', artist: track.artist?.name || '' };
       const trackGenres = entries.get(libraryTasteKey(identity))?.genres;
+      // Older caches copied an artist fallback into each track's genre array.
+      // Treat an exact copy conservatively when the catalog has no direct evidence.
+      const artistGenres = entries.get(ARTIST_PREFIX + libraryArtistKey(identity.artist))?.genres;
+      const copied =
+        !!artistGenres?.length &&
+        artistGenres.length === trackGenres?.length &&
+        artistGenres.every((genre, i) => genre === trackGenres[i]);
       const hasTrackEvidence =
         track.waveMetadataScope !== 'artist' &&
         libraryGenreNames([track.genre || '', ...(track.tags || [])]).length > 0;
-      const genres = trackGenres?.length
-        ? trackGenres
-        : hasTrackEvidence
-          ? []
-          : entries.get(ARTIST_PREFIX + libraryArtistKey(identity.artist))?.genres || [];
+      const genres = trackGenres?.length ? trackGenres : hasTrackEvidence ? [] : artistGenres || [];
       return genres.length
         ? {
             ...track,
             waveMetadataScope:
-              trackGenres?.length ||
+              (trackGenres?.length && !copied) ||
               (track.waveMetadataScope !== 'artist' &&
                 libraryGenreNames([track.genre || '', ...(track.tags || [])]).length)
                 ? 'track'
@@ -274,6 +257,28 @@ export class LibraryTasteService {
           }
         : track;
     });
+  }
+
+  async checkEnergyTracks(tracks: Track[], signal?: AbortSignal): Promise<Track[]> {
+    if (!this.available() || !tracks.length) return [];
+    const timeout = requestSignal(signal, 1500);
+    const replies = await mapConcurrentSettled(
+      tracks.slice(0, 6),
+      async (track) => {
+        timeout.throwIfAborted();
+        const artist = track.artist.name;
+        const tags = await this.tags(artist, lastFmTrackTitle(track.title, artist), timeout);
+        return {
+          ...track,
+          genre: undefined,
+          tags: tags.slice(0, 16),
+          waveMetadataScope: 'track' as const,
+        };
+      },
+      2,
+    );
+    signal?.throwIfAborted();
+    return replies.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
   }
 
   async enrichCandidates(tracks: Track[], signal?: AbortSignal): Promise<Track[]> {

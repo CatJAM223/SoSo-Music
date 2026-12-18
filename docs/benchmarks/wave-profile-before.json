@@ -1,0 +1,237 @@
+{
+  "dislikes": [
+    {
+      "seconds": 5,
+      "skipped": 1,
+      "completed": 0,
+      "neutral": 0,
+      "score": -1,
+      "refill": {
+        "seeds": [],
+        "tasteTracks": [],
+        "artists": [],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-5"
+        ]
+      },
+      "afterRestart": {
+        "seeds": [],
+        "tasteTracks": [],
+        "artists": [],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-5"
+        ]
+      }
+    },
+    {
+      "seconds": 31,
+      "skipped": 0,
+      "completed": 0,
+      "neutral": 1,
+      "score": 0,
+      "refill": {
+        "seeds": [],
+        "tasteTracks": [
+          "yt_dislike-31"
+        ],
+        "artists": [],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-31"
+        ]
+      },
+      "afterRestart": {
+        "seeds": [],
+        "tasteTracks": [],
+        "artists": [],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-31"
+        ]
+      }
+    },
+    {
+      "seconds": 96,
+      "skipped": 0,
+      "completed": 1,
+      "neutral": 0,
+      "score": 4,
+      "refill": {
+        "seeds": [],
+        "tasteTracks": [
+          "yt_dislike-96"
+        ],
+        "artists": [
+          "Fixture"
+        ],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-96"
+        ]
+      },
+      "afterRestart": {
+        "seeds": [],
+        "tasteTracks": [],
+        "artists": [
+          "Fixture"
+        ],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-96"
+        ]
+      }
+    },
+    {
+      "seconds": 115,
+      "skipped": 0,
+      "completed": 1,
+      "neutral": 0,
+      "score": 4,
+      "refill": {
+        "seeds": [],
+        "tasteTracks": [
+          "yt_dislike-115"
+        ],
+        "artists": [
+          "Fixture"
+        ],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-115"
+        ]
+      },
+      "afterRestart": {
+        "seeds": [],
+        "tasteTracks": [],
+        "artists": [
+          "Fixture"
+        ],
+        "learned": [],
+        "excluded": [
+          "yt_dislike-115"
+        ]
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "mood": "default",
+      "state": "completed",
+      "seeds": [
+        "yt_silver"
+      ],
+      "tasteTracks": [],
+      "artists": [
+        "Fixture"
+      ],
+      "learned": [],
+      "excluded": []
+    },
+    {
+      "mood": "discover",
+      "state": "completed",
+      "seeds": [
+        "yt_silver"
+      ],
+      "tasteTracks": [],
+      "artists": [
+        "Fixture"
+      ],
+      "learned": [],
+      "excluded": []
+    },
+    {
+      "mood": "favorites",
+      "state": "completed",
+      "seeds": [
+        "yt_silver"
+      ],
+      "tasteTracks": [],
+      "artists": [
+        "Fixture"
+      ],
+      "learned": [],
+      "excluded": []
+    },
+    {
+      "mood": "default",
+      "state": "disliked",
+      "seeds": [
+        "yt_silver"
+      ],
+      "tasteTracks": [
+        "yt_silver"
+      ],
+      "artists": [
+        "Fixture",
+        "Fixture"
+      ],
+      "learned": [
+        "yt_silver"
+      ],
+      "excluded": [
+        "yt_silver"
+      ]
+    },
+    {
+      "mood": "discover",
+      "state": "disliked",
+      "seeds": [
+        "yt_silver"
+      ],
+      "tasteTracks": [
+        "yt_silver"
+      ],
+      "artists": [
+        "Fixture",
+        "Fixture"
+      ],
+      "learned": [
+        "yt_silver"
+      ],
+      "excluded": [
+        "yt_silver"
+      ]
+    },
+    {
+      "mood": "favorites",
+      "state": "disliked",
+      "seeds": [
+        "yt_silver"
+      ],
+      "tasteTracks": [
+        "yt_silver"
+      ],
+      "artists": [
+        "Fixture",
+        "Fixture"
+      ],
+      "learned": [
+        "yt_silver"
+      ],
+      "excluded": [
+        "yt_silver"
+      ]
+    }
+  ],
+  "duration": {
+    "playedTrack": 120,
+    "history": 120,
+    "seed": 180
+  },
+  "restored": {
+    "seeds": [
+      "yt_silver"
+    ],
+    "tasteTracks": [
+      "yt_silver"
+    ],
+    "artists": [
+      "Fixture"
+    ],
+    "learned": [],
+    "excluded": []
+  }
+}

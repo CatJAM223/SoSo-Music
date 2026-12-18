@@ -200,8 +200,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   // Fetch search history on mount
   const loadHistory = async () => {
     try {
-      if (window.electronAPI?.getSearchHistory) {
-        const items = await window.electronAPI.getSearchHistory(10);
+      if (window.desktopAPI?.getSearchHistory) {
+        const items = await window.desktopAPI.getSearchHistory(10);
         setHistory(items || []);
       }
     } catch (e) {
@@ -265,7 +265,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
     const timer = setTimeout(async () => {
       setIsLoadingSuggestions(true);
       try {
-        const res: unknown = await window.electronAPI?.getAutocomplete?.(query, source);
+        const res: unknown = await window.desktopAPI?.getAutocomplete?.(query, source);
         if (!current) return;
         const items = res && typeof res === 'object' && 'data' in res ? res.data : res;
         setAutocomplete({
@@ -299,8 +299,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
     // Add to SQLite search history
     try {
-      if (window.electronAPI?.addSearchHistory) {
-        await window.electronAPI.addSearchHistory(searchQuery);
+      if (window.desktopAPI?.addSearchHistory) {
+        await window.desktopAPI.addSearchHistory(searchQuery);
         loadHistory();
       }
     } catch (e) {
@@ -366,8 +366,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
   const handleClearHistory = async (button: HTMLButtonElement) => {
     try {
-      if (window.electronAPI?.clearSearchHistory) {
-        await window.electronAPI.clearSearchHistory();
+      if (window.desktopAPI?.clearSearchHistory) {
+        await window.desktopAPI.clearSearchHistory();
         if (document.activeElement === button) inputRef.current?.focus();
         setHistory([]);
       }
@@ -378,8 +378,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
   const handleDeleteHistoryItem = async (button: HTMLButtonElement, id: number) => {
     try {
-      if (window.electronAPI?.removeSearchHistoryItem) {
-        await window.electronAPI.removeSearchHistoryItem(id);
+      if (window.desktopAPI?.removeSearchHistoryItem) {
+        await window.desktopAPI.removeSearchHistoryItem(id);
         if (document.activeElement === button) inputRef.current?.focus();
         setHistory((prev) => prev.filter((item) => item.id !== id));
       }

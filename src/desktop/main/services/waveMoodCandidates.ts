@@ -1,3 +1,4 @@
+import type { WaveModePlan } from './waveModePlan.ts';
 import type { Track, WaveMood } from '../../../shared/types/index.ts';
 import type { WaveMethod, WaveMethodScores } from '../../../shared/types/wavePolicy.ts';
 import { allocateWaveArtistSearch } from './waveSearchPolicy.ts';
@@ -52,6 +53,7 @@ const DISCOVERY_QUERIES = [
 
 export interface WaveMoodCandidates {
   mood: WaveMood;
+  plan?: WaveModePlan;
   seeds: Track[];
   artists: string[];
   hasTaste: boolean;
@@ -305,7 +307,9 @@ export async function fillDiscoverFallback(options: WaveMoodCandidates): Promise
       ...options.seeds.flatMap((track) => [...waveMusicProfile(track).styles]),
     ]),
   ];
-  const queries = [...genres, ...shuffled(DISCOVERY_QUERIES)].slice(0, 3);
+  const queries = options.plan?.queries.length
+    ? options.plan.queries
+    : [...genres, ...shuffled(DISCOVERY_QUERIES)].slice(0, 3);
   const fallback = await mapConcurrentSettled(
     queries,
     (query) => searchCatalog(options, 'fallback', query, 10),

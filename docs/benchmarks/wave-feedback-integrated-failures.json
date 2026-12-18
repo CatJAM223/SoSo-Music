@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "control",
+    "attempts": [
+      {
+        "seconds": 30,
+        "skipped": false,
+        "tasteNeutral": false,
+        "reject": false
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": true,
+        "reject": false
+      }
+    ],
+    "savedSeconds": 31,
+    "skipped": 0,
+    "score": 0,
+    "positive": false
+  },
+  {
+    "scenario": "failed-intermediate",
+    "attempts": [
+      {
+        "seconds": 30,
+        "skipped": false,
+        "tasteNeutral": false,
+        "reject": true
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": false,
+        "reject": false
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": true,
+        "reject": false
+      }
+    ],
+    "savedSeconds": 31,
+    "skipped": 0,
+    "score": 0,
+    "positive": false
+  },
+  {
+    "scenario": "failed-final",
+    "attempts": [
+      {
+        "seconds": 30,
+        "skipped": false,
+        "tasteNeutral": false,
+        "reject": false
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": true,
+        "reject": true
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": true,
+        "reject": false
+      }
+    ],
+    "savedSeconds": 31,
+    "skipped": 0,
+    "score": 0,
+    "positive": false
+  },
+  {
+    "scenario": "lost-reply",
+    "attempts": [
+      {
+        "seconds": 30,
+        "skipped": false,
+        "tasteNeutral": false,
+        "reject": false
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": true,
+        "reject": true
+      },
+      {
+        "seconds": 31,
+        "skipped": false,
+        "tasteNeutral": true,
+        "reject": false
+      }
+    ],
+    "savedSeconds": 31,
+    "skipped": 0,
+    "score": 0,
+    "positive": false
+  }
+]

@@ -1,44 +1,13 @@
+import { tasteWrites } from './fixtures/library/tasteWrites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { restrictedIpc } from '../src/desktop/main/ipc/restrictedIpc.ts';
 import { WaveBatchRequestRegistry } from '../src/desktop/main/services/waveBatchRequestRegistry.ts';
 import { validateWaveContext, validateWaveSeeds } from '../src/desktop/main/ipc/waveInput.ts';
 import { createWaveRefreshPolicy } from '../src/shared/services/waveRefreshPolicy.ts';
 import { LibraryTasteService } from '../src/desktop/main/services/libraryTaste.ts';
 import { waveMusicProfile } from '../src/shared/utils/waveMusicProfile.ts';
 import { sequenceWaveTracks } from '../src/shared/utils/waveQueue.ts';
-
-test('All privileged IPC handlers reject secondary windows and child frames before side effects', () => {
-  const handlers = new Map(),
-    events = new Map();
-  let writes = 0;
-  const contents = { mainFrame: {} };
-  const main = { isDestroyed: () => false, webContents: contents };
-  const bridge = restrictedIpc(
-    { handle: (key, fn) => handlers.set(key, fn), on: (key, fn) => events.set(key, fn) },
-    () => main,
-    () => false,
-  );
-  for (const channel of [
-    'db:deletePlaylist',
-    'music:getWaveBatch',
-    'app:applyZapret',
-    'db:exportDatabase',
-  ]) {
-    bridge.handle(channel, () => ++writes);
-    assert.throws(() => handlers.get(channel)({ sender: {}, senderFrame: {} }), /main application/);
-    assert.throws(
-      () => handlers.get(channel)({ sender: contents, senderFrame: {} }),
-      /main application/,
-    );
-    handlers.get(channel)({ sender: contents, senderFrame: contents.mainFrame });
-  }
-  assert.equal(writes, 4);
-  bridge.on('logger:logPlaybackEvent', () => ++writes);
-  events.get('logger:logPlaybackEvent')({ sender: {} });
-  assert.equal(writes, 4);
-});
 
 test('Legacy requests share the eight-operation budget and are aborted when the sender closes', () => {
   const owner = new EventEmitter(),
@@ -84,7 +53,10 @@ test('Navigation before half a second does not redirect discovery or consume ski
 test('Artist fallback cannot neutralize the track own musical evidence', () => {
   const service = new LibraryTasteService(
     () => null,
-    () => {},
+    tasteWrites(
+      () => null,
+      () => {},
+    ),
   );
   service.store.snapshot = () => ({
     entries: new Map([['artist:fixture band', { genres: ['metal'] }]]),

@@ -1,4 +1,4 @@
-/** Stable codes survive Electron's Error serialization; no URL or credentials are carried. */
+/** Stable codes survive IPC error serialization; no URL or credentials are carried. */
 export type StreamResolveFailure = 'network' | 'timeout' | 'provider' | 'rate-limit';
 export const STREAM_NETWORK_UNAVAILABLE = 'STREAM_NETWORK_UNAVAILABLE';
 export const STREAM_REQUEST_TIMEOUT = 'STREAM_REQUEST_TIMEOUT';

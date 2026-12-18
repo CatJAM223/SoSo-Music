@@ -40,11 +40,11 @@ export function useDesktopWidgetSync({
   useEffect(() => {
     let active = true;
     let receivedEvent = false;
-    const unsubscribe = window.electronAPI?.onWidgetVisibilityChanged?.((open) => {
+    const unsubscribe = window.desktopAPI?.onWidgetVisibilityChanged?.((open) => {
       receivedEvent = true;
       if (active) setWidgetOpen(open);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.isWidgetOpen?.()
       .then((open) => {
         if (active && !receivedEvent) setWidgetOpen(open);
@@ -58,14 +58,14 @@ export function useDesktopWidgetSync({
 
   // Sync playback state to Desktop Mini-Widget (only on discrete state changes, avoiding IPC flooding)
   useEffect(() => {
-    if (window.electronAPI?.sendWidgetState) {
+    if (window.desktopAPI?.sendWidgetState) {
       const idStr = currentTrack ? String(currentTrack.id) : '';
       const isLiked = likedTrackIds.has(idStr);
-      window.electronAPI.sendWidgetState({
+      window.desktopAPI.sendWidgetState({
         track: currentTrack,
         isPlaying,
         currentTime: audioRef.current?.currentTime || 0,
-        duration: duration || 180,
+        duration: duration || 0,
         isLiked,
         volume,
       });
@@ -74,7 +74,7 @@ export function useDesktopWidgetSync({
 
   // Only an open widget needs progress correction; the overlay uses discrete metadata above.
   useEffect(() => {
-    const send = window.electronAPI?.sendWidgetProgress;
+    const send = window.desktopAPI?.sendWidgetProgress;
     if (!widgetOpen || !audio || !send) return;
     const sync = () => send(audio.currentTime);
     audio.addEventListener('seeked', sync);
@@ -87,22 +87,22 @@ export function useDesktopWidgetSync({
 
   // Listen to remote commands from Desktop Mini-Widget
   useEffect(() => {
-    if (window.electronAPI?.onWidgetCommand) {
-      const cleanup = window.electronAPI.onWidgetCommand((command, data) => {
+    if (window.desktopAPI?.onWidgetCommand) {
+      const cleanup = window.desktopAPI.onWidgetCommand((command, data) => {
         if (['next', 'prev', 'togglePlay'].includes(command))
-          window.electronAPI?.logPlaybackEvent?.('DEBUG', '[Desktop:Command] Received', {
+          window.desktopAPI?.logPlaybackEvent?.('DEBUG', '[Desktop:Command] Received', {
             command,
           });
         switch (command) {
           case 'requestState':
-            if (window.electronAPI?.sendWidgetState) {
+            if (window.desktopAPI?.sendWidgetState) {
               const idStr = currentTrackRef.current ? String(currentTrackRef.current.id) : '';
               const isLiked = likedTrackIds.has(idStr);
-              window.electronAPI.sendWidgetState({
+              window.desktopAPI.sendWidgetState({
                 track: currentTrackRef.current,
                 isPlaying: isPlayingRef.current,
                 currentTime: audioRef.current?.currentTime || 0,
-                duration: audioRef.current?.duration || duration || 180,
+                duration: audioRef.current?.duration || duration || 0,
                 isLiked,
                 volume: audioRef.current?.volume ?? 1,
               });

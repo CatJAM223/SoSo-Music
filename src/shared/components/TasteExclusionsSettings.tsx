@@ -1,70 +1,46 @@
 import { useState } from 'react';
-import './TasteExclusionsSettings.css';
-import { useLocale } from '../i18n/useLocale';
+import { ListMusic, Music } from 'lucide-react';
 import { t } from '../i18n/locale';
-import { useTastePolicy, setTasteExcluded, refreshTastePolicy } from '../hooks/useTastePolicy';
-export function TasteExclusionsSettings() {
-  useLocale();
-  const policy = useTastePolicy(),
-    [busy, setBusy] = useState(''),
-    [error, setError] = useState('');
+import { useTastePolicy, refreshTastePolicy } from '../hooks/useTastePolicy';
+import { useYouTubeAvailability } from '../hooks/useYouTubeAvailability';
+import { isYouTubeItemDisabled } from '../services/youtubeAvailability';
+import { TasteContextMenu } from './TasteContextMenu';
+import './TasteExclusionsSettings.css';
+
+// Playlist-wide rules are not individual tracks. Disabled YouTube rows are inert,
+// so their restore action must also be reachable outside the playback table.
+export function OtherTasteExclusions({ query }: { query: string }) {
+  const policy = useTastePolicy();
+  const youtubeDisabled = useYouTubeAvailability();
+  const [failed, setFailed] = useState(false);
+  if (policy.revision < 0)
+    return (
+      <button type="button" onClick={() => void refreshTastePolicy().catch(() => setFailed(true))}>
+        {failed && t('Не удалось загрузить настройки вкуса.')} {t('Повторить')}
+      </button>
+    );
+  const rules = policy.exclusions.filter(
+    (rule) =>
+      (rule.scope === 'playlist' || isYouTubeItemDisabled(rule, youtubeDisabled)) &&
+      (!query || (rule.label || rule.id).toLowerCase().includes(query)),
+  );
+  if (!rules.length) return null;
   return (
-    <div className="taste-exclusions">
-      <strong className="taste-exclusions-title">{t('Исключения из профиля вкуса')}</strong>
-      <p className="taste-exclusions-description">
-        {t('Исключённая музыка остаётся в медиатеке и доступна для воспроизведения.')}
-      </p>
-      {policy.revision < 0 ? (
-        <button
-          type="button"
-          className="settings-action taste-exclusions-action"
-          onClick={() =>
-            void refreshTastePolicy().catch(() =>
-              setError(t('Не удалось загрузить настройки вкуса.')),
-            )
-          }
-        >
-          {t('Повторить')}
-        </button>
-      ) : policy.exclusions.length === 0 ? (
-        <p className="taste-exclusions-empty">{t('Исключений пока нет')}</p>
-      ) : (
-        <ul className="taste-exclusions-list">
-          {policy.exclusions.map((rule) => {
-            const key = rule.scope + ':' + rule.id;
-            return (
-              <li key={key} className="taste-exclusions-item">
-                <span className="taste-exclusions-label">
-                  {rule.scope === 'track' ? t('Трек') : t('Плейлист')}: {rule.label || rule.id}
-                </span>
-                <button
-                  type="button"
-                  disabled={!!busy}
-                  className="settings-action taste-exclusions-action"
-                  onClick={async () => {
-                    setBusy(key);
-                    setError('');
-                    try {
-                      await setTasteExcluded({ ...rule, excluded: false });
-                    } catch {
-                      setError(t('Не удалось изменить настройку вкуса.'));
-                    } finally {
-                      setBusy('');
-                    }
-                  }}
-                >
-                  {t('Снова учитывать во вкусе')}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {error && (
-        <p role="alert" className="taste-exclusions-error">
-          {error}
-        </p>
-      )}
-    </div>
+    <section className="taste-exclusions">
+      <h2 className="mb-2 text-sm font-bold">{t('Исключения из профиля вкуса')}</h2>
+      {rules.map((rule) => {
+        const Icon = rule.scope === 'playlist' ? ListMusic : Music;
+        return (
+          <div
+            key={rule.scope + ':' + rule.id}
+            className="flex items-center gap-3 px-4 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800"
+          >
+            <Icon size={18} aria-hidden />
+            <span className="truncate flex-1 text-sm">{rule.label || rule.id}</span>
+            <TasteContextMenu scope={rule.scope} id={rule.id} label={rule.label} />
+          </div>
+        );
+      })}
+    </section>
   );
 }

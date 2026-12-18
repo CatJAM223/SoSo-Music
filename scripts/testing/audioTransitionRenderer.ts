@@ -10,8 +10,9 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   AudioProvider,
-  useAudio,
-  type AudioContextType,
+  useAudioState,
+  useAudioProgress,
+  useAudioControls,
 } from '../../src/shared/context/AudioContext';
 import { ToastProvider, useToast, type ToastItem } from '../../src/shared/context/ToastContext';
 import { platformBridge } from '../../src/shared/bridge/platformBridge';
@@ -25,7 +26,7 @@ const assert = (condition: boolean, message: string) => {
 };
 const descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume')!;
 const raw = (audio: HTMLAudioElement) => descriptor.get!.call(audio) as number;
-function sineWave(): string {
+export function sineWave(): string {
   const rate = 24000,
     frames = rate * 24,
     buffer = new ArrayBuffer(44 + frames * 2),
@@ -80,7 +81,11 @@ async function verifyWaveTransitions(url: string) {
   const responses = new Map<WaveMood, () => Track[] | Promise<Track[]>>();
   let policy: TastePolicySnapshot = { revision: 0, exclusions: [] };
   const original = { ...platformBridge };
-  let latest: AudioContextType | undefined;
+  let latest:
+    | (ReturnType<typeof useAudioState> &
+        ReturnType<typeof useAudioProgress> &
+        ReturnType<typeof useAudioControls>)
+    | undefined;
   let toasts: ToastItem[] = [];
   const player = () => latest!;
   const wait = async (predicate: () => boolean, condition: string) => {
@@ -97,7 +102,7 @@ async function verifyWaveTransitions(url: string) {
   document.body.append(host);
   const root = createRoot(host);
   const Probe = () => {
-    latest = useAudio();
+    latest = { ...useAudioState(), ...useAudioProgress(), ...useAudioControls() };
     toasts = useToast().toasts;
     return null;
   };

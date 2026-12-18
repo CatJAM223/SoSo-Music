@@ -37,8 +37,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   useEffect(() => {
     const checkMaximized = async () => {
-      if (window.electronAPI?.isWindowMaximized) {
-        const max = await window.electronAPI.isWindowMaximized();
+      if (window.desktopAPI?.isWindowMaximized) {
+        const max = await window.desktopAPI.isWindowMaximized();
         setIsMaximized(max);
       }
     };
@@ -46,18 +46,18 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   }, []);
 
   const handleMinimize = () => {
-    window.electronAPI?.minimizeWindow();
+    window.desktopAPI?.minimizeWindow();
   };
 
   const handleMaximize = async () => {
-    if (window.electronAPI?.maximizeWindow) {
-      const state = await window.electronAPI.maximizeWindow();
+    if (window.desktopAPI?.maximizeWindow) {
+      const state = await window.desktopAPI.maximizeWindow();
       setIsMaximized(state);
     }
   };
 
   const handleClose = () => {
-    window.electronAPI?.closeWindow();
+    window.desktopAPI?.closeWindow();
   };
 
   return (

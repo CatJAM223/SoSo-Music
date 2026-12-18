@@ -1,11 +1,11 @@
 import { identifyCatalogTracks } from '../services/recordingCatalog.ts';
-import type { IpcMain } from 'electron';
+import type { DesktopCommandRegistry } from './desktopCommand.ts';
 import type { MusicAggregatorService } from '../services/musicAggregator.ts';
 import { StreamRequestRegistry } from '../services/streamRequestRegistry.ts';
 import { runStreamResolve, streamWait } from '../services/streamResolveContext.ts';
 
 export function registerSearchHandlers(
-  ipc: Pick<IpcMain, 'handle'>,
+  ipc: DesktopCommandRegistry,
   service: Pick<
     typeof MusicAggregatorService,
     'search' | 'searchArtists' | 'getSearchArtistTracks'
@@ -40,6 +40,7 @@ export function registerSearchHandlers(
                 ...result,
                 data: identifyCatalogTracks(
                   result.data as import('../../../shared/types/index.ts').Track[],
+                  true,
                 ),
               };
         } finally {
@@ -70,7 +71,7 @@ export function registerSearchHandlers(
         const tracks = await runStreamResolve(request.signal, () =>
           streamWait(service.getSearchArtistTracks(id, name, source)),
         );
-        return identifyCatalogTracks(tracks);
+        return identifyCatalogTracks(tracks, true);
       } finally {
         request.finish();
       }

@@ -1,5 +1,6 @@
 mod download;
 mod files;
+pub mod provider_http;
 mod youtube_signature;
 
 use axum::{
@@ -20,7 +21,8 @@ use std::{
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-pub use download::Downloads;
+pub(crate) use download::audio_extension;
+pub use download::{Destination, Downloads};
 pub use files::WALLPAPER_EXTENSIONS;
 const MAX_GRANTS: usize = 4096;
 const MAX_MANIFEST: usize = 2 * 1024 * 1024;
@@ -38,9 +40,10 @@ struct Inner {
     port: u16,
     authority: String,
     dev_origin: Option<String>,
-    client: Client,
+    client: Mutex<Client>,
     remote: Mutex<RemoteGrants>,
     youtube_scripts: youtube_signature::PlayerScripts,
+    temporary_downloads: Downloads,
     pub files: files::LocalFiles,
 }
 
@@ -57,12 +60,7 @@ impl Media {
         let address = listener.local_addr()?;
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(8))
-            .read_timeout(Duration::from_secs(25))
-            .build()
-            .map_err(io::Error::other)?;
+        let client = Mutex::new(Self::build_client()?);
         let media = Self(Arc::new(Inner {
             port: address.port(),
             authority: address.to_string(),
@@ -70,6 +68,7 @@ impl Media {
             dev_origin: dev_url.map(|url| url.origin().ascii_serialization()),
             remote: Mutex::default(),
             youtube_scripts: youtube_signature::PlayerScripts::new(profile),
+            temporary_downloads: Downloads::default(),
             files: files::LocalFiles::new(profile),
         }));
         let router = Router::new().fallback(serve).with_state(media.clone());
@@ -89,15 +88,46 @@ impl Media {
         &self.0.files
     }
 
-    pub fn client(&self) -> &Client {
-        &self.0.client
+    pub fn temporary_downloads(&self) -> &Downloads {
+        &self.0.temporary_downloads
+    }
+
+    pub async fn clear_temporary(&self) {
+        self.0
+            .temporary_downloads
+            .clear_temporary(&self.0.files.temporary)
+            .await;
+    }
+
+    fn build_client() -> io::Result<Client> {
+        Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .read_timeout(Duration::from_secs(25))
+            .build()
+            .map_err(io::Error::other)
+    }
+
+    // Clones share a pool. In-flight requests keep the previous pool until they finish.
+    pub fn client(&self) -> Client {
+        self.0
+            .client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn recover_network(&self) -> io::Result<()> {
+        let fresh = Self::build_client()?;
+        *self.0.client.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
+        Ok(())
     }
 
     pub async fn resolve_youtube_tv(&self, input: serde_json::Value) -> Result<String, String> {
         let input = serde_json::from_value(input).map_err(|_| "Invalid YouTube TV request")?;
         self.0
             .youtube_scripts
-            .resolve_tv(&self.0.client, input)
+            .resolve_tv(&self.client(), input)
             .await
             .map_err(str::to_owned)
     }
@@ -281,7 +311,7 @@ fn youtube_user_agent(url: &Url) -> Option<&'static str> {
     youtube_client_user_agent(client)
 }
 
-fn provider(url: &Url) -> Option<&'static str> {
+fn provider_host(url: &Url) -> Option<&str> {
     if url.scheme() != "https"
         || url.port().is_some()
         || !url.username().is_empty()
@@ -289,11 +319,18 @@ fn provider(url: &Url) -> Option<&'static str> {
     {
         return None;
     }
-    let host = url.host_str()?;
-    if ["soundcloud.com", "soundcloud.cloud", "sndcdn.com"]
+    url.host_str()
+}
+
+fn soundcloud_host(host: &str) -> bool {
+    ["soundcloud.com", "soundcloud.cloud", "sndcdn.com"]
         .iter()
         .any(|suffix| domain(host, suffix))
-    {
+}
+
+fn provider(url: &Url) -> Option<&'static str> {
+    let host = provider_host(url)?;
+    if soundcloud_host(host) {
         Some("https://soundcloud.com")
     } else if youtube_media(url) {
         Some("https://www.youtube.com")
@@ -322,8 +359,7 @@ async fn fetch_stream(
     for redirects in 0..=5 {
         let origin = provider(&target).ok_or(StatusCode::FORBIDDEN)?;
         let request = media
-            .0
-            .client
+            .client()
             .request(method.clone(), target.clone())
             .header(header::ORIGIN, origin)
             .header(header::REFERER, format!("{origin}/"))
@@ -442,6 +478,7 @@ mod tests {
         let media = Media::start(profile.path(), None).await.unwrap();
         let youtube = "https://rr1.googlevideo.com/videoplayback";
         let grant = media.wrap(youtube);
+        media.recover_network().unwrap();
         assert!(grant.contains("/stream/youtube/"));
         assert_eq!(media.unwrap(&grant).as_deref(), Some(youtube));
         assert!(media.unwrap(&grant.replace("/youtube/", "/")).is_none());

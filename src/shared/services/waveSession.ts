@@ -6,6 +6,26 @@ interface WaveModeSession {
   artistFeedback: Map<string, number>;
   positiveTracks: Track[];
   skippedTracks: Track[];
+  briefSkips: Set<string>;
+}
+
+// Keep rapid navigation as a refresh signal. Only repeated evidence from
+// the same recording and mode should change a listener's taste profile.
+export function acceptWaveReaction(
+  session: WaveModeSession,
+  id: string,
+  seconds: number,
+  reaction: number,
+) {
+  if (reaction >= 0 || seconds >= 2) {
+    if (reaction > 0) session.briefSkips.delete(id);
+    return reaction;
+  }
+  if (session.briefSkips.has(id)) return reaction;
+  session.briefSkips.add(id);
+  if (session.briefSkips.size > 40)
+    session.briefSkips.delete(session.briefSkips.values().next().value!);
+  return 0;
 }
 
 /** Short-lived station reactions are separate from the shared, lasting taste profile. */
@@ -21,10 +41,20 @@ export function createWaveSessionState() {
     forMode(mood: WaveMood): WaveModeSession {
       let session = modes.get(mood);
       if (!session) {
-        session = { artistFeedback: new Map(), positiveTracks: [], skippedTracks: [] };
+        session = {
+          artistFeedback: new Map(),
+          positiveTracks: [],
+          skippedTracks: [],
+          briefSkips: new Set(),
+        };
         modes.set(mood, session);
       }
       return session;
+    },
+    removePositive(matches: (track: Track) => boolean) {
+      for (const session of modes.values()) {
+        session.positiveTracks = session.positiveTracks.filter((track) => !matches(track));
+      }
     },
     clearFeedback() {
       modes.clear();

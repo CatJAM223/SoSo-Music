@@ -5,7 +5,6 @@ import {
   isValidTrackForArtist,
   transformSCTrack,
 } from '../src/shared/services/parsers/soundCloudParser.ts';
-import { downloadAudioBytes } from '../src/desktop/main/services/audioDownload.ts';
 import { trackArtworkCandidates, advanceTrackArtwork } from '../src/shared/utils/trackArtwork.ts';
 
 test('Album recovery rejects unrelated playlists and another artist even when marked as an album', async (t) => {
@@ -30,7 +29,7 @@ test('Album recovery rejects unrelated playlists and another artist even when ma
 
 test('Old numeric track-as-album IDs cannot open an unrelated existing playlist', async (t) => {
   t.mock.method(sc, 'getSoundCloudKey', async () => 'fixture');
-  t.mock.method(sc, 'fetchWithRelay', async () => ({
+  t.mock.method(sc, 'fetchProviderJson', async () => ({
     id: 123,
     title: 'Other album',
     user: { username: 'Other' },
@@ -76,7 +75,7 @@ test('Artist filtering preserves exact names across scripts and Unicode compatib
 test('All artist tracks follows next_href, deduplicates tracks and stops repeated pages', async (t) => {
   const calls = [];
   t.mock.method(sc, 'getSoundCloudKey', async () => 'fixture');
-  t.mock.method(sc, 'fetchWithRelay', async (raw) => {
+  t.mock.method(sc, 'fetchProviderJson', async (raw) => {
     const url = new URL(raw);
     calls.push(url.href);
     if (url.pathname !== '/users/123/tracks') return { collection: [] };
@@ -90,23 +89,6 @@ test('All artist tracks follows next_href, deduplicates tracks and stops repeate
   });
   assert.deepEqual((await sc.getArtistAllTracks(123, 'Singer')).map((t) => t.id).sort(), [1, 2]);
   assert.equal(calls.filter((url) => new URL(url).pathname === '/users/123/tracks').length, 2);
-});
-
-test('Native downloads accept the current SoundCloud CDN with the provider headers', async () => {
-  const bytes = new Uint8Array(20000);
-  let requests = 0;
-  const result = await downloadAudioBytes(
-    'https://playback.media-streaming.soundcloud.cloud/audio.m4s',
-    {
-      fetcher: async (_url, init) => {
-        requests++;
-        assert.equal(init.headers.Referer, 'https://soundcloud.com/');
-        return new Response(bytes, { headers: { 'content-type': 'audio/mp4' } });
-      },
-    },
-  );
-  assert.equal(requests, 1);
-  assert.equal(result.byteLength, bytes.byteLength);
 });
 
 test('Small artwork requests use small provider images and retain the same fallback sequence', () => {

@@ -104,7 +104,7 @@ export function attributeWaveBatch(
   familiarArtists: readonly string[],
   emit: Write = logWaveQuality,
   positions?: readonly number[],
-  context?: { source: MusicSource; revision: number; enabled: boolean; surface?: 'daily' },
+  context?: { source: MusicSource; revision: number; surface?: 'daily' },
 ): Track[] {
   const batch = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + ':' + ++serial;
   const familiar = new Set(familiarArtists.map(normalizeWaveArtist));
@@ -112,7 +112,7 @@ export function attributeWaveBatch(
     if (track.waveRecommendation) return track;
     const recommendation = readWaveRecommendation({
       id: batch + ':' + rank,
-      ranker: context?.enabled ? 'rust-sequence-v3' : 'rust-sequence-v2',
+      ranker: 'rust-sequence-v3',
       mood,
       rank: positions?.[rank] ?? rank,
       familiar: track.waveFamiliarity

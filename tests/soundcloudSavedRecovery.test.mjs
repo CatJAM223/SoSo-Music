@@ -29,7 +29,7 @@ function setup(t, candidates = [replacement]) {
     searches++;
     return { data: candidates, total: candidates.length };
   });
-  t.mock.method(sc, 'fetchWithRelay', async (url, _retry, _transient, _signal, onStatus) => {
+  t.mock.method(sc, 'fetchProviderJson', async (url, _retry, _transient, _signal, onStatus) => {
     requests.push(url);
     if (url.includes('/tracks/900100?')) {
       onStatus?.(404);
@@ -83,10 +83,10 @@ test('SoundCloud recovery rejects a different artist, remix, duration, provider,
 });
 test('SoundCloud does not search around subscription restrictions, temporary failures or downloads', async (t) => {
   const f = setup(t);
-  t.mock.method(sc, 'fetchWithRelay', async () => ({ id: 900100, policy: 'BLOCK' }));
+  t.mock.method(sc, 'fetchProviderJson', async () => ({ id: 900100, policy: 'BLOCK' }));
   assert.equal(await sc.getFullStreamUrl({ ...original, id: '900100-block' }), '');
   assert.equal(f.searches, 0);
-  t.mock.method(sc, 'fetchWithRelay', async () => {
+  t.mock.method(sc, 'fetchProviderJson', async () => {
     throw createStreamResolveError('network');
   });
   await assert.rejects(
@@ -94,7 +94,7 @@ test('SoundCloud does not search around subscription restrictions, temporary fai
     /STREAM_NETWORK_UNAVAILABLE/,
   );
   assert.equal(f.searches, 0);
-  t.mock.method(sc, 'fetchWithRelay', async (_url, _retry, _transient, _signal, onStatus) => {
+  t.mock.method(sc, 'fetchProviderJson', async (_url, _retry, _transient, _signal, onStatus) => {
     onStatus?.(404);
     return null;
   });
@@ -104,7 +104,7 @@ test('SoundCloud does not search around subscription restrictions, temporary fai
 test('SoundCloud missing-ID recovery is bounded and cancelled responses cannot populate URL caches', async (t) => {
   const f = setup(t),
     controller = new AbortController();
-  t.mock.method(sc, 'fetchWithRelay', async (_url, _retry, _transient, _signal, onStatus) => {
+  t.mock.method(sc, 'fetchProviderJson', async (_url, _retry, _transient, _signal, onStatus) => {
     onStatus?.(404);
     return null;
   });
@@ -135,7 +135,7 @@ test('SoundCloud recovery changes rendition of the same recording and still excl
   t.after(() => sc.streamCache.clear());
   t.mock.method(sc, 'getSoundCloudKey', async () => 'fixture-key');
   const calls = [];
-  t.mock.method(sc, 'fetchWithRelay', async (url) => {
+  t.mock.method(sc, 'fetchProviderJson', async (url) => {
     calls.push(url);
     if (url.includes('/tracks/900101?'))
       return {

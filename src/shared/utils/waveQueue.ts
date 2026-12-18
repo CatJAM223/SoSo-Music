@@ -131,6 +131,8 @@ export function matchesDislikedWaveTrack(track: Track, disliked: DislikedWaveTra
 export interface WaveQueueOptions {
   protectQueueEntries?: boolean;
   novelty?: WaveNovelty;
+  /** Present only when starting a station or switching its mode. */
+  openingTracks?: readonly Track[];
   tasteTracks?: readonly Track[];
   libraryGenres?: readonly LibraryTasteGenre[];
   learnedTracks?: readonly Track[];
@@ -222,6 +224,7 @@ export function resequenceWaveQueue(
     | 'learnedTracks'
     | 'discoveryAdjustment'
     | 'novelty'
+    | 'openingTracks'
     | 'protectQueueEntries'
   > = {},
 ): Track[] {

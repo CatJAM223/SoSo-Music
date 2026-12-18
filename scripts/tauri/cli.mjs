@@ -38,13 +38,29 @@ if (process.platform === 'win32') {
   if (!env.WindowsSdkDir) useLocalWindowsSdk();
 }
 const args = process.argv.slice(2);
-const rustTest = args[0] === 'test' || args[0] === 'test-library';
-const manifest =
-  args[0] === 'test-library' ? 'native/library-db/Cargo.toml' : 'src-tauri/Cargo.toml';
+const manifests = new Map([
+  ['test', 'src-tauri/Cargo.toml'],
+  ['test-library', 'native/library-db/Cargo.toml'],
+  ['test-karaoke', 'native/karaoke/Cargo.toml'],
+  ['test-compute', 'native/compute-core/Cargo.toml'],
+]);
+const manifest = manifests.get(args[0]);
+const rustTest = Boolean(manifest);
+// Cargo tests run before the desktop bundle and use their own fixtures.
+// The runtime directory only exists after the Tauri preparation step.
+if (args[0] === 'test') {
+  const config = JSON.parse(env.TAURI_CONFIG || '{}');
+  env.TAURI_CONFIG = JSON.stringify({
+    ...config,
+    bundle: { ...config.bundle, resources: [] },
+  });
+}
 const executable = rustTest ? 'cargo' : process.execPath;
 const commandArgs = rustTest
   ? ['test', '--locked', '--manifest-path', manifest, ...args.slice(1)]
-  : [require.resolve('@tauri-apps/cli/tauri.js'), ...args];
+  : args[0] === 'build-fixture'
+    ? ['scripts/tauri/prepare.mjs', '--build-fixture']
+    : [require.resolve('@tauri-apps/cli/tauri.js'), ...args];
 
 function run(program, parameters) {
   return new Promise((resolve) => {
@@ -59,12 +75,10 @@ function run(program, parameters) {
 
 let status = await run(executable, commandArgs);
 if (status === 0 && args[0] === 'test' && args.length === 1) {
-  status = await run('cargo', [
-    'test',
-    '--locked',
-    '--manifest-path',
-    'native/library-db/Cargo.toml',
-  ]);
+  for (const name of ['test-compute', 'test-karaoke', 'test-library']) {
+    if (status !== 0) break;
+    status = await run('cargo', ['test', '--locked', '--manifest-path', manifests.get(name)]);
+  }
   if (status === 0) {
     status = await run(process.execPath, ['scripts/tauri/prepare.mjs', '--test-library']);
   }

@@ -59,7 +59,7 @@ be cached as complete audio files. SoSo already has URL caches and bounded audio
 caching, so the useful follow-up is measuring actual cache reuse and wasted
 preparations before expanding either cache.
 
-## Electron wrapper findings and SoSo-specific optimization
+## Desktop window behavior and SoSo widget optimization
 
 The inspected desktop entry creates a BrowserWindow with ordinary isolated,
 sandboxed web preferences. It does not explicitly disable background throttling
@@ -68,10 +68,7 @@ events track hide/minimize/focus, and an application suspension blocker follows
 playback state. Static inspection cannot establish the application's total RAM
 usage or rule out additional runtime policies elsewhere.
 
-The useful lesson is to give resources a specific owner and lifecycle. This
-also follows the [Electron performance guidance](https://www.electronjs.org/docs/latest/tutorial/performance)
-on allocating work only when needed. The following implementation addresses a
-SoSo-specific issue; it is not a claim about Yandex having the same widget.
+SoSo assigns each resource to the window that uses it and starts work when that window needs it.
 
 SoSo's desktop widget previously entered mountPlayer before DesktopApp selected
 the widget view. Consequently its renderer imported the main application and
@@ -80,7 +77,7 @@ It now has its own lazy route. The widget retains ThemeProvider for its saved
 appearance, but the main player, audio/HLS engine and recommendation WASM are
 outside its startup graph.
 
-An Electron regression opens the real renderer entry three times with a minimal
+A desktop regression test opens the real renderer entry three times with a minimal
 widget bridge. It checks all remote controls, incoming paused/liked state and
 saved accent. Requested JavaScript is mapped to bundler input modules: zero main
 player modules and zero external requests are permitted. The current esbuild

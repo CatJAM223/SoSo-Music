@@ -1,18 +1,14 @@
+import { WaveRequests, type WaveRequestKind } from '../services/waveRequests.ts';
+import { personalWave } from '../services/wavePersonal.ts';
 import { recordingKey } from '../types/musicDomain.ts';
 import {
   attributeWaveBatch,
   logWaveQuality,
   markWaveDislike,
   markWaveLike,
-  type WaveQualityEvent,
 } from '../services/waveQuality.ts';
-import {
-  createWaveLearning,
-  loadWaveNovelty,
-  saveWaveNovelty,
-  wavePolicyEnabled,
-} from '../services/waveLearning.ts';
-import type { WaveNovelty } from '../types/wavePolicy.ts';
+import { useWaveLearning } from './useWaveLearning.ts';
+import { createWaveTasteProfile } from '../services/waveTasteProfile.ts';
 import {
   matchesWaveSource,
   normalizeWaveSource,
@@ -22,7 +18,7 @@ import {
 import { readTastePolicy, refreshTastePolicy, useTastePolicy } from './useTastePolicy.ts';
 import { createTasteTrackExclusionMatcher, isTasteEligible } from '../utils/tastePolicy.ts';
 import { createWavePreferences } from '../services/wavePreferences.ts';
-import { createWaveSessionState } from '../services/waveSession.ts';
+import { acceptWaveReaction, createWaveSessionState } from '../services/waveSession.ts';
 import {
   createWaveRefreshPolicy,
   fullWaveRefreshEnabled,
@@ -35,7 +31,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MusicSource, Track, WaveMood } from '../types/index.ts';
 import { platformBridge } from '../bridge/platformBridge.ts';
 import { emitToast } from '../context/ToastContext.tsx';
-import { matchesDislikedWaveTrack, mergeWaveUpcoming } from '../utils/waveQueue.ts';
+import { mergeWaveUpcoming } from '../utils/waveQueue.ts';
 import { createQueueEntry, queueEntryKey } from '../utils/queueEntry.ts';
 import { beginPlaybackIntent } from '../utils/playbackIntent.ts';
 import { resequenceWaveQueueInWorker, disposeWaveWorker } from '../compute/waveWorkerClient.ts';
@@ -45,13 +41,14 @@ import {
   createWaveShowMatcher,
   getWaveArtistKeys,
   getWaveArtistNames,
+  getWaveArtistNamesBatch,
   hasHiddenWaveArtist,
 } from '../utils/waveIdentity.ts';
 import { PlaybackLogger } from '../services/playbackLogger.ts';
 import { createWaveMemory } from '../services/waveMemory.ts';
 import { waveExclusionKey, waveExclusions } from '../utils/waveHistoryLimits.ts';
 import { t } from '../i18n/locale.ts';
-import { normalizeWaveSeed, waveFamiliarArtists } from '../utils/waveRecommendations.ts';
+import { normalizeWaveSeed } from '../utils/waveRecommendations.ts';
 import {
   decayWaveArtistFeedback,
   getWavePlaybackFeedback,
@@ -70,6 +67,7 @@ export interface UseWaveEngineOptions {
   >;
   wavePlaybackRef: React.MutableRefObject<{
     currentTrackRef: { current: Track | null };
+    isTrackDisliked: (id: Track['id']) => boolean;
     prepareWaveMix: (
       track: Track,
       signal: AbortSignal,
@@ -78,8 +76,6 @@ export interface UseWaveEngineOptions {
   } | null>;
   resetWaveQueueModes: () => void;
 }
-
-type WaveRequestKind = 'station' | 'mix' | 'mood';
 
 export function useWaveEngine({
   queueRef,
@@ -98,45 +94,8 @@ export function useWaveEngine({
   const [isWaveActive, setIsWaveActive] = useState<boolean>(false);
   const [isWaveStarting, setIsWaveStarting] = useState(false);
   const [waveSource, setWaveSourceState] = useState<MusicSource>(readWaveSource);
-  const [adaptiveWave] = useState(wavePolicyEnabled);
   const [fullRefreshTrial] = useState(fullWaveRefreshEnabled);
-  const [waveNovelty, setWaveNoveltyState] = useState(loadWaveNovelty);
-  const noveltyRef = useRef(waveNovelty);
-  const [learning] = useState(() => (adaptiveWave ? createWaveLearning() : undefined));
-  useEffect(() => {
-    if (!learning) return;
-    window.addEventListener('pagehide', learning.flush);
-    return () => {
-      window.removeEventListener('pagehide', learning.flush);
-      learning.flush();
-    };
-  }, [learning]);
-  const observeWaveQuality = useCallback(
-    (track: Track, event: WaveQualityEvent) => {
-      if (
-        learning &&
-        (event.event === 'started' ||
-          event.event === 'outcome' ||
-          event.event === 'liked' ||
-          event.event === 'disliked') &&
-        isTasteEligible(track, readTastePolicy())
-      ) {
-        learning.observe(event, readTastePolicy().revision);
-      }
-    },
-    [learning],
-  );
-  const waveSearchOptions = useCallback(
-    (mood: WaveMood, source: MusicSource) => {
-      const tasteRevision = readTastePolicy().revision;
-      return {
-        tasteRevision,
-        novelty: adaptiveWave ? noveltyRef.current : undefined,
-        methodScores: learning?.scores(mood, source, tasteRevision),
-      };
-    },
-    [adaptiveWave, learning],
-  );
+  const { observeWaveQuality, waveSearchOptions } = useWaveLearning(policy.revision);
   const waveSourceRef = useRef<MusicSource>(waveSource);
   const updateWaveSource = useCallback((source: MusicSource) => {
     waveSourceRef.current = source;
@@ -147,17 +106,8 @@ export function useWaveEngine({
   const isWaveActiveRef = useRef<boolean>(false);
   const waveMoodRef = useRef<WaveMood>('default');
   const mixSeedRef = useRef<Track | null>(null);
-  const isFetchingMoreWaveRef = useRef<boolean>(false);
-  const waveRequestIdRef = useRef<number>(0);
+  const [requests] = useState(() => new WaveRequests());
   const isWaveStartingRef = useRef(false);
-  const waveStartRef = useRef<{
-    kind: WaveRequestKind;
-    mood: WaveMood;
-    seed?: Track;
-    source: MusicSource;
-    sent: boolean;
-    wait?: Promise<void>;
-  } | null>(null);
   const waveSessionsRef = useRef<ReturnType<typeof createWaveSessionState> | null>(null);
   if (!waveSessionsRef.current) waveSessionsRef.current = createWaveSessionState();
   const waveSessions = waveSessionsRef.current;
@@ -173,34 +123,29 @@ export function useWaveEngine({
   const refreshPolicyRef = useRef<ReturnType<typeof createWaveRefreshPolicy> | null>(null);
   if (!refreshPolicyRef.current) refreshPolicyRef.current = createWaveRefreshPolicy();
   const refreshPolicy = refreshPolicyRef.current;
-  const tasteTracksRef = useRef<Track[]>([]);
-  const familiarArtistsRef = useRef<string[]>([]);
   const memoryRef = useRef<ReturnType<typeof createWaveMemory> | null>(null);
   if (!memoryRef.current) memoryRef.current = createWaveMemory();
   const waveMemory = memoryRef.current;
   const recentPlayedTracksRef = useRef<Track[]>([]);
-  const knownRecordingsRef = useRef<Set<string> | null>(null);
   const lastFeedbackTrackRef = useRef<string | null>(null);
-  const waveFetchPromiseRef = useRef<Promise<void> | null>(null);
-  const waveControllerRef = useRef<AbortController | null>(null);
-  const waveRefreshPendingRef = useRef(false);
-  const requestDislikes = useRef(
-    new Map<string, { id: Track['id']; title: string; artist: string; recordingId: string }>(),
+  const [profile] = useState(() =>
+    createWaveTasteProfile(
+      eligibleTaste,
+      (track) => wavePlaybackRef.current?.isTrackDisliked?.(track.id) ?? false,
+    ),
   );
-  const isWaveDisliked = useCallback(
-    (track: Track) =>
-      Array.from(requestDislikes.current.values()).some((disliked) =>
-        matchesDislikedWaveTrack(track, disliked),
-      ),
-    [],
-  );
-  const handleWaveUndislike = useCallback((id: string | number) => {
-    requestDislikes.current.delete(String(id));
-  }, []);
-
+  const { isWaveDisliked, eligibleSeed, handleWaveUndislike, isNovelTrack } = profile;
   const preferencesRef = useRef<ReturnType<typeof createWavePreferences> | null>(null);
   if (!preferencesRef.current) preferencesRef.current = createWavePreferences();
   const preferences = preferencesRef.current;
+  const applyTasteProfile = useCallback(
+    (data: Awaited<ReturnType<typeof platformBridge.getTasteProfile>> | undefined) => {
+      const learned = preferences.learnedTracks(eligibleSeed);
+      profile.apply(data, learned);
+      return learned;
+    },
+    [preferences, eligibleSeed, profile],
+  );
   const refreshWaveSession = useCallback(() => {
     if (!preferences.touchSession()) return;
     waveSessions.clear();
@@ -214,33 +159,18 @@ export function useWaveEngine({
       positive = waveSession(mood).positiveTracks,
       mixSeed = mixSeedRef.current,
     ) => ({
-      novelty: adaptiveWave ? noveltyRef.current : undefined,
-      tasteTracks: mixSeed ? [mixSeed] : tasteTracksRef.current.filter(eligibleTaste),
-      positiveTracks: mixSeed ? [mixSeed] : positive,
+      novelty: 'balanced' as const,
+      tasteTracks: mixSeed ? [mixSeed] : profile.tracks.filter(eligibleSeed),
+      positiveTracks: mixSeed ? [mixSeed] : positive.filter(eligibleSeed),
       skippedTracks: waveSession(mood).skippedTracks,
-      learnedTracks: mixSeed ? [] : preferences.learnedTracks(eligibleTaste),
+      learnedTracks: mixSeed ? [] : preferences.learnedTracks(eligibleSeed),
       discoveryAdjustment: mixSeed ? 0 : preferences.discoveryAdjustment(mood),
     }),
-    [preferences, waveSession, adaptiveWave, eligibleTaste],
+    [preferences, waveSession, eligibleSeed, profile],
   );
-  const isNovelTrack = useCallback((track: Track): number => {
-    const id = recordingKey(track);
-    if (
-      knownRecordingsRef.current?.has(id) ||
-      tasteTracksRef.current.some((known) => recordingKey(known) === id)
-    )
-      return 0;
-    const familiar = new Set(
-      familiarArtistsRef.current.flatMap((name) => getWaveArtistKeys({ artist: name })),
-    );
-    return getWaveArtistKeys(track).some((artist) => familiar.has(artist)) ? 0.5 : 1;
-  }, []);
-
   const reorderVersionRef = useRef(0);
-  const noveltyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(
     () => () => {
-      clearTimeout(noveltyTimerRef.current);
       reorderVersionRef.current++;
       disposeWaveWorker();
     },
@@ -249,27 +179,28 @@ export function useWaveEngine({
   const reorderPending = useCallback(
     async (preserveNext: boolean): Promise<Track[] | null> => {
       const version = ++reorderVersionRef.current;
-      const request = waveRequestIdRef.current;
+      const request = requests.version;
       const mood = waveMoodRef.current;
       const mixSeed = mixSeedRef.current;
       // Navigation can change the preserved prefix during computation. Rebase on the latest queue.
       for (let attempt = 0; attempt < 3; attempt++) {
         const original = queueRef.current,
           index = queueIndexRef.current;
+        const announced = preserveNext
+          ? Math.max(
+              Math.min(index + 1, original.length - 1),
+              availableQueueIndex(original, index + 1, 1, false),
+            )
+          : index;
         const next = await resequenceWaveQueueInWorker(
           original,
-          preserveNext
-            ? Math.max(
-                Math.min(index + 1, original.length - 1),
-                availableQueueIndex(original, index + 1, 1, false),
-              )
-            : index,
+          announced,
           mood,
           mixSeed
             ? getWaveArtistNames(mixSeed)
             : [
-                ...familiarArtistsRef.current,
-                ...waveSession().positiveTracks.flatMap(getWaveArtistNames),
+                ...profile.familiarArtists,
+                ...getWaveArtistNamesBatch(waveSession().positiveTracks).flat(),
               ],
           waveSession().artistFeedback,
           recentPlayedTracksRef.current,
@@ -278,7 +209,7 @@ export function useWaveEngine({
         );
         if (
           version !== reorderVersionRef.current ||
-          request !== waveRequestIdRef.current ||
+          request !== requests.version ||
           mood !== waveMoodRef.current ||
           !isWaveActiveRef.current ||
           isWaveStartingRef.current
@@ -286,18 +217,20 @@ export function useWaveEngine({
           return null;
         if (queueRef.current !== original || queueIndexRef.current !== index) continue;
         const excludedByTaste = createTasteTrackExclusionMatcher(readTastePolicy());
+        // Keep the worker's reaction to a skip or full listen. Smoothing against
+        // the announced song here could immediately undo that feedback.
         const visible = next.filter(
           (track, position) =>
             position <= index ||
             track.queueEntryRole !== 'wave' ||
-            (!isHidden(track) && !excludedByTaste(track)),
+            (!isHidden(track) && !excludedByTaste(track) && personalWave.allowed(track, mood)),
         );
         setQueue(visible);
         return visible;
       }
       return null;
     },
-    [queueRef, queueIndexRef, setQueue, waveSession, musicOptions, isHidden],
+    [requests, queueRef, queueIndexRef, setQueue, waveSession, musicOptions, isHidden, profile],
   );
   const logReorderError = useCallback((error: unknown) => {
     if (!(error instanceof DOMException && error.name === 'AbortError'))
@@ -305,25 +238,6 @@ export function useWaveEngine({
         '[Wave:Compute] ' + (error instanceof Error ? error.message : String(error)),
       );
   }, []);
-  const setWaveNovelty = useCallback(
-    (value: WaveNovelty) => {
-      if (!adaptiveWave || value === noveltyRef.current) return;
-      noveltyRef.current = value;
-      setWaveNoveltyState(value);
-      saveWaveNovelty(value);
-      if (isWaveActiveRef.current && !isWaveStartingRef.current) {
-        reorderVersionRef.current++;
-        clearTimeout(noveltyTimerRef.current);
-        noveltyTimerRef.current = setTimeout(() => {
-          noveltyTimerRef.current = undefined;
-          if (isWaveActiveRef.current && !isWaveStartingRef.current)
-            void reorderPending(true).catch(logReorderError);
-        }, 120);
-      }
-    },
-    [adaptiveWave, reorderPending, logReorderError],
-  );
-
   const observeWavePlayback = useCallback(
     (track: Track, playedSeconds: number) => {
       if (!isWaveActiveRef.current || isWaveStartingRef.current) return;
@@ -336,11 +250,11 @@ export function useWaveEngine({
   const fetchWaveTracks = useCallback(
     async (kind: 'refill' | 'refresh') => {
       let waitedForOpening = false;
-      for (let opening = waveStartRef.current; opening; opening = waveStartRef.current) {
+      for (let opening = requests.start; opening; opening = requests.start) {
         if (!opening.wait) return;
         waitedForOpening = true;
         await opening.wait;
-        if (waveStartRef.current === opening) return;
+        if (requests.start === opening) return;
       }
       if (
         waitedForOpening &&
@@ -375,46 +289,34 @@ export function useWaveEngine({
         if (deferred) return;
       }
       // Every waiter keeps the same operation, including a refresh superseding its HTTP request.
-      if (waveFetchPromiseRef.current) {
-        if (kind === 'refresh') {
-          waveRefreshPendingRef.current = true;
-          waveControllerRef.current?.abort();
-        }
-        return waveFetchPromiseRef.current;
-      }
-      isFetchingMoreWaveRef.current = true;
-      const requestId = waveRequestIdRef.current;
+      const pending = requests.joinRefill(kind === 'refresh');
+      if (pending) return pending;
+      const requestId = requests.version;
       const mood = waveMoodRef.current;
       const source = waveSourceRef.current;
       const mixSeed = mixSeedRef.current;
       const isCurrent = () =>
         isWaveActiveRef.current &&
         !isWaveStartingRef.current &&
-        requestId === waveRequestIdRef.current &&
+        requestId === requests.version &&
         mood === waveMoodRef.current &&
         source === waveSourceRef.current;
       const request = (async () => {
         let batchKind = kind;
         do {
           if (!isCurrent()) return;
-          waveRefreshPendingRef.current = false;
-          const controller = new AbortController();
-          requestDislikes.current.clear();
-          waveControllerRef.current = controller;
+          const controller = requests.beginBatch();
+          profile.beginRequest();
           try {
             recentPlayedTracksRef.current = waveMemory.playedTracks();
             const session = waveSession(mood);
             const adjustment = preferences.discoveryAdjustment(mood);
             const options = waveSearchOptions(mood, source);
-            if (mixSeed && !eligibleTaste(mixSeed)) return;
+            const learnedTracks = preferences.learnedTracks(eligibleSeed);
+            if (mixSeed && !eligibleSeed(mixSeed)) return;
             const more = await platformBridge.getWaveBatch(
               mood,
-              mixSeed
-                ? [mixSeed]
-                : [
-                    ...session.positiveTracks,
-                    ...preferences.learnedTracks(eligibleTaste).slice(0, 6),
-                  ],
+              mixSeed ? [mixSeed] : [...session.positiveTracks, ...learnedTracks.slice(0, 6)],
               waveExclusions(
                 queueRef.current,
                 queueIndexRef.current,
@@ -425,11 +327,11 @@ export function useWaveEngine({
                 ...options,
                 source,
                 mixSeedId: mixSeed ? String(mixSeed.id) : undefined,
-                tasteTracks: tasteTracksRef.current,
+                tasteTracks: profile.tracks,
                 recentTracks: recentPlayedTracksRef.current,
-                offeredTracks: waveMemory.offeredTracks(),
+                offeredTracks: waveMemory.rotationTracks(),
                 artistFeedback: Object.fromEntries(session.artistFeedback),
-                learnedTracks: preferences.learnedTracks(eligibleTaste),
+                learnedTracks,
                 discoveryAdjustment: adjustment,
                 positiveTracks: session.positiveTracks,
                 skippedTracks: session.skippedTracks,
@@ -456,8 +358,8 @@ export function useWaveEngine({
                   : [];
               const existingIds = new Set(prev.map((track) => waveExclusionKey(track.id)));
               const knownArtists = [
-                ...familiarArtistsRef.current,
-                ...(more || []).flatMap(getWaveArtistNames),
+                ...profile.familiarArtists,
+                ...getWaveArtistNamesBatch(more || []).flat(),
               ];
               const inQueue = createWaveShowMatcher(
                 [...recentPlayedTracksRef.current, ...prev, ...(mixSeed ? [mixSeed] : [])],
@@ -498,8 +400,8 @@ export function useWaveEngine({
                   mixSeed
                     ? getWaveArtistNames(mixSeed)
                     : [
-                        ...familiarArtistsRef.current,
-                        ...waveSession(mood).positiveTracks.flatMap(getWaveArtistNames),
+                        ...profile.familiarArtists,
+                        ...getWaveArtistNamesBatch(waveSession(mood).positiveTracks).flat(),
                       ],
                   waveSession(mood).artistFeedback,
                   recentPlayedTracksRef.current,
@@ -520,7 +422,10 @@ export function useWaveEngine({
                 const added = new Set(filtered);
                 const excludedByTaste = createTasteTrackExclusionMatcher(readTastePolicy());
                 const allowed = (track: Track) =>
-                  !isWaveDisliked(track) && !isHidden(track) && !excludedByTaste(track);
+                  !isWaveDisliked(track) &&
+                  !isHidden(track) &&
+                  !excludedByTaste(track) &&
+                  personalWave.allowed(track, mood);
                 let combined: Track[];
                 if (replacements.length) {
                   const fresh = reordered.filter((track) => added.has(track) && allowed(track));
@@ -533,18 +438,18 @@ export function useWaveEngine({
                       index <= rankIndex || track.queueEntryRole !== 'wave' || allowed(track),
                   );
                 }
-                const accepted = combined.filter((track) => added.has(track));
+                const slots: number[] = [];
+                for (let i = 0; i < combined.length; i++) if (added.has(combined[i])) slots.push(i);
+                const accepted = personalWave.rotateSlots(combined, slots, mood);
                 const attributed = attributeWaveBatch(
                   accepted,
                   mood,
-                  familiarArtistsRef.current,
+                  profile.familiarArtists,
                   undefined,
-                  accepted.map((track) => combined.indexOf(track) - queueIndexRef.current - 1),
-                  { source, revision: options.tasteRevision, enabled: adaptiveWave },
+                  slots.map((slot) => slot - queueIndexRef.current - 1),
+                  { source, revision: options.tasteRevision },
                 );
-                const byTrack = new Map(accepted.map((track, index) => [track, attributed[index]]));
-                for (let i = 0; i < combined.length; i++)
-                  combined[i] = byTrack.get(combined[i]) || combined[i];
+                for (const [index, slot] of slots.entries()) combined[slot] = attributed[index];
                 waveMemory.recordOffered(attributed);
                 setQueue(combined);
                 acceptedCount = accepted.length;
@@ -569,7 +474,7 @@ export function useWaveEngine({
                 ', pending=' +
                 (queueRef.current.length - queueIndexRef.current - 1) +
                 ', artistsNext25=' +
-                new Set(pending.flatMap(getWaveArtistNames)).size,
+                new Set(getWaveArtistNamesBatch(pending).flat()).size,
             );
           } catch (error) {
             if (!controller.signal.aborted) {
@@ -583,23 +488,15 @@ export function useWaveEngine({
               console.error('Error fetching wave tracks:', error);
             }
           } finally {
-            if (waveControllerRef.current === controller) waveControllerRef.current = null;
+            requests.release(controller);
           }
           batchKind = 'refresh';
-        } while (isCurrent() && waveRefreshPendingRef.current);
+        } while (isCurrent() && requests.needsRefresh);
       })();
-      waveFetchPromiseRef.current = request;
-      try {
-        await request;
-      } finally {
-        if (waveFetchPromiseRef.current === request) {
-          waveFetchPromiseRef.current = null;
-          waveRefreshPendingRef.current = false;
-          isFetchingMoreWaveRef.current = false;
-        }
-      }
+      await requests.trackRefill(request);
     },
     [
+      requests,
       queueIndexRef,
       queueRef,
       setQueue,
@@ -608,10 +505,11 @@ export function useWaveEngine({
       refreshWaveSession,
       musicOptions,
       waveSession,
-      adaptiveWave,
       waveSearchOptions,
+      profile,
       isWaveDisliked,
       isHidden,
+      eligibleSeed,
       waveSessions,
       fullRefreshTrial,
     ],
@@ -691,14 +589,21 @@ export function useWaveEngine({
       recentPlayedTracksRef.current = waveMemory.playedTracks();
       if (lastFeedbackTrackRef.current === occurrence) return;
       lastFeedbackTrackRef.current = occurrence;
-      const artists = getWaveArtistKeys(track, queueRef.current.flatMap(getWaveArtistNames));
+      const artists = getWaveArtistKeys(track, getWaveArtistNamesBatch(queueRef.current).flat());
       if (!artists.length) {
         if (refresh) void fetchWaveTracks('refresh');
         return;
       }
       const session = waveSession(mood);
       const feedback = session.artistFeedback;
-      const reaction = getWavePlaybackFeedback(playedSeconds, durationSeconds, reason, mood);
+      const reaction = acceptWaveReaction(
+        session,
+        recordingKey(track),
+        playedSeconds,
+        getWavePlaybackFeedback(playedSeconds, durationSeconds, reason, mood),
+      );
+      if (reaction && (reason === 'skip' || reason === 'ended'))
+        personalWave.rate(track, mood, reaction);
       if (reaction) decayWaveArtistFeedback(feedback);
       preferences.record(track, reaction, isNovelTrack(track), 'listen', mood);
       if (reaction) rememberWaveArtistFeedback(feedback, artists, reaction);
@@ -723,17 +628,17 @@ export function useWaveEngine({
           .catch(logReorderError);
       }
       if (refresh) void fetchWaveTracks('refresh');
+      return reaction;
     },
     [
       reorderPending,
       logReorderError,
       queueIndexRef,
       queueRef,
-      setQueue,
       waveMemory,
       preferences,
       refreshWaveSession,
-      musicOptions,
+      eligibleTaste,
       isNovelTrack,
       waveSession,
       refreshPolicy,
@@ -743,21 +648,16 @@ export function useWaveEngine({
 
   const handleWaveDislike = useCallback(
     (track: Track) => {
-      const disliked = {
-        id: track.id,
-        title: track.title,
-        artist: track.artist?.name || '',
-        recordingId: recordingKey(track),
-      };
-      if (waveControllerRef.current) requestDislikes.current.set(String(track.id), disliked);
+      const matches = profile.dislike(track, requests.busy);
+      if (mixSeedRef.current && matches(mixSeedRef.current)) mixSeedRef.current = null;
+      waveSessions.removePositive(matches);
       markWaveDislike(track, (event) => {
         logWaveQuality(event);
         observeWaveQuality(track, event);
       });
       if (!isWaveActiveRef.current) return;
       const remaining = queueRef.current.filter(
-        (candidate, index) =>
-          index <= queueIndexRef.current || !matchesDislikedWaveTrack(candidate, disliked),
+        (candidate, index) => index <= queueIndexRef.current || !matches(candidate),
       );
       queueRef.current = remaining;
       setQueue(remaining);
@@ -768,15 +668,12 @@ export function useWaveEngine({
       const feedback = waveSession().artistFeedback;
       rememberWaveArtistFeedback(
         feedback,
-        getWaveArtistKeys(track, queueRef.current.flatMap(getWaveArtistNames)),
+        getWaveArtistKeys(track, getWaveArtistNamesBatch(queueRef.current).flat()),
         -0.75,
       );
       waveSession().skippedTracks = rememberPositiveWaveTrack(waveSession().skippedTracks, track);
-      waveSession().positiveTracks = waveSession().positiveTracks.filter(
-        (candidate) => !matchesDislikedWaveTrack(candidate, disliked),
-      );
       const current = queueRef.current[queueIndexRef.current];
-      if (current && matchesDislikedWaveTrack(current, disliked)) {
+      if (current && matches(current)) {
         // The dislike already supplies feedback; the automatic next must not add another reaction.
         lastFeedbackTrackRef.current = queueEntryKey(current) ?? String(current.id);
         // The audio observer records actual listening; clicking dislike alone is not playback.
@@ -784,6 +681,8 @@ export function useWaveEngine({
       void reorderPending(false).catch(logReorderError);
     },
     [
+      requests,
+      profile,
       reorderPending,
       logReorderError,
       queueIndexRef,
@@ -791,9 +690,10 @@ export function useWaveEngine({
       setQueue,
       preferences,
       refreshWaveSession,
-      musicOptions,
+      eligibleTaste,
       isNovelTrack,
       waveSession,
+      waveSessions,
       observeWaveQuality,
     ],
   );
@@ -809,12 +709,14 @@ export function useWaveEngine({
         });
       if (!active || track.waveRecommendation?.surface === 'daily') return;
       refreshWaveSession();
+      personalWave.rate(track, waveMoodRef.current, 1, 'like');
+      waveSession().briefSkips.delete(recordingKey(track));
       preferences.record(track, 1, isNovelTrack(track), 'like', waveMoodRef.current);
       refreshPolicy.accept();
       const feedback = waveSession().artistFeedback;
       rememberWaveArtistFeedback(
         feedback,
-        getWaveArtistKeys(track, queueRef.current.flatMap(getWaveArtistNames)),
+        getWaveArtistKeys(track, getWaveArtistNamesBatch(queueRef.current).flat()),
         1,
       );
       waveSession().positiveTracks = rememberPositiveWaveTrack(waveSession().positiveTracks, track);
@@ -827,12 +729,10 @@ export function useWaveEngine({
     [
       reorderPending,
       logReorderError,
-      queueIndexRef,
       queueRef,
-      setQueue,
       preferences,
       refreshWaveSession,
-      musicOptions,
+      eligibleTaste,
       isNovelTrack,
       waveSession,
       refreshPolicy,
@@ -842,17 +742,11 @@ export function useWaveEngine({
 
   useEffect(
     () => () => {
-      waveRequestIdRef.current++;
-      waveStartRef.current = null;
-      waveControllerRef.current?.abort();
-      waveControllerRef.current = null;
-      waveFetchPromiseRef.current = null;
-      waveRefreshPendingRef.current = false;
+      requests.cancel();
       refreshPolicy.reset();
       waveSessions.clear();
-      isFetchingMoreWaveRef.current = false;
     },
-    [refreshPolicy, waveSessions],
+    [requests, refreshPolicy, waveSessions],
   );
 
   const prepareWave = useCallback(
@@ -863,9 +757,6 @@ export function useWaveEngine({
       requestedSource: MusicSource,
     ) => {
       // Own the intent and detach old bookkeeping before the asynchronous policy preflight.
-      const reqId = ++waveRequestIdRef.current;
-      waveControllerRef.current?.abort();
-      const controller = new AbortController();
       const intent = {
         kind,
         mood,
@@ -873,6 +764,7 @@ export function useWaveEngine({
         source: normalizeWaveSource(requestedSource),
         sent: false,
       };
+      const { controller, version: reqId } = requests.begin(intent);
       const playback = wavePlaybackRef.current;
       const playingTrack = () =>
         playback ? playback.currentTrackRef.current : queueRef.current[queueIndexRef.current];
@@ -886,24 +778,19 @@ export function useWaveEngine({
             })
           : undefined;
       const isCurrent = () =>
-        reqId === waveRequestIdRef.current &&
+        reqId === requests.version &&
         !controller.signal.aborted &&
         (kind !== 'mix' ||
           (queueEntryKey(openingTrack ?? undefined) ===
             queueEntryKey(playingTrack() ?? undefined) &&
             (keepCurrent || ownsPlayback?.())));
-      waveStartRef.current = intent;
-      requestDislikes.current.clear();
-      waveControllerRef.current = controller;
-      waveFetchPromiseRef.current = null;
-      waveRefreshPendingRef.current = false;
-      isFetchingMoreWaveRef.current = false;
+      profile.beginRequest();
       isWaveStartingRef.current = kind === 'station';
       setIsWaveStarting(kind === 'station' || (kind === 'mix' && !isWaveActiveRef.current));
       setWaveMood(mood);
       setWaveSourceState(intent.source);
       const finishStart = () => {
-        waveStartRef.current = null;
+        requests.finishStart(intent);
         isWaveStartingRef.current = false;
         setIsWaveStarting(false);
         setWaveMood(waveMoodRef.current);
@@ -917,7 +804,7 @@ export function useWaveEngine({
           return;
         }
         if (!isCurrent()) return;
-        const seedTrack = seed && eligibleTaste(seed) ? seed : undefined;
+        const seedTrack = seed && eligibleSeed(seed) ? seed : undefined;
         const mixSeed = kind === 'mix' && seedTrack ? normalizeWaveSeed(seedTrack) : null;
         if (kind === 'mix' && !mixSeed) {
           emitToast(t('Этот трек исключён из рекомендаций.'), 'warning', 4000);
@@ -929,32 +816,19 @@ export function useWaveEngine({
         const positiveTracks = seedTrack
           ? rememberPositiveWaveTrack(session.positiveTracks, seedTrack)
           : session.positiveTracks;
-        const profile = await Promise.allSettled([platformBridge.getTasteProfile()]);
+        const loadedProfile = await platformBridge
+          .getTasteProfile(false, true)
+          .catch(() => undefined);
         if (!isCurrent()) return;
-        const currentProfile = profile[0];
-        const data =
-          currentProfile.status === 'fulfilled' &&
-          currentProfile.value.revision === readTastePolicy().revision
-            ? currentProfile.value
-            : { likes: [], artists: [], waveSeeds: [] as Track[] };
-        tasteTracksRef.current = (data.waveSeeds || data.likes)
-          .map(normalizeWaveSeed)
-          .filter((track): track is Track => Boolean(track && eligibleTaste(track)))
-          .slice(0, 54)
-          .map((track) => ({ ...track, waveSeedWeight: track.waveSeedWeight ?? 2 }));
-        familiarArtistsRef.current = waveFamiliarArtists(
-          data.likes,
-          data.artists,
-          preferences.learnedTracks(eligibleTaste),
+        const learnedTracks = applyTasteProfile(
+          loadedProfile?.revision === readTastePolicy().revision ? loadedProfile : undefined,
         );
         const source = intent.source;
         intent.sent = true;
         const options = waveSearchOptions(mood, source);
         const fetched = await platformBridge.getWaveBatch(
           mood,
-          seedTrack
-            ? [mixSeed ?? seedTrack]
-            : [...positiveTracks, ...preferences.learnedTracks(eligibleTaste).slice(0, 6)],
+          seedTrack ? [mixSeed ?? seedTrack] : [...positiveTracks, ...learnedTracks.slice(0, 6)],
           kind === 'station'
             ? waveExclusions(
                 openingTrack ? [openingTrack] : [],
@@ -972,11 +846,11 @@ export function useWaveEngine({
             ...options,
             source,
             mixSeedId: mixSeed ? String(mixSeed.id) : undefined,
-            tasteTracks: tasteTracksRef.current,
+            tasteTracks: profile.tracks,
             recentTracks: recentPlayedTracksRef.current,
-            offeredTracks: waveMemory.offeredTracks(),
+            offeredTracks: waveMemory.rotationTracks(),
             artistFeedback: Object.fromEntries(session.artistFeedback),
-            learnedTracks: preferences.learnedTracks(eligibleTaste),
+            learnedTracks,
             discoveryAdjustment: preferences.discoveryAdjustment(mood),
             positiveTracks,
             skippedTracks: session.skippedTracks,
@@ -985,7 +859,7 @@ export function useWaveEngine({
           controller.signal,
         );
         if (!isCurrent()) return;
-        knownRecordingsRef.current = new Set(recentPlayedTracksRef.current.map(recordingKey));
+        profile.rememberPlayed(recentPlayedTracksRef.current);
         const seedSong = seed ? buildWaveSongIdentity(seed) : null;
         const candidates = seed
           ? fetched.filter(
@@ -1007,24 +881,23 @@ export function useWaveEngine({
             !isHidden(track),
         );
         const mixArtists = mixSeed ? getWaveArtistNames(mixSeed) : null;
-        const rank = () =>
-          resequenceWaveQueueInWorker(
-            playable,
-            -1,
-            mood,
-            mixArtists ?? [
-              ...familiarArtistsRef.current,
-              ...positiveTracks.flatMap(getWaveArtistNames),
-            ],
-            session.artistFeedback,
-            recentPlayedTracksRef.current,
-            waveMemory.offeredTracks(),
-            musicOptions(mood, positiveTracks, mixSeed),
-          );
-        const requestedNovelty = noveltyRef.current;
-        let batch = await rank();
-        if (!isCurrent()) return;
-        if (requestedNovelty !== noveltyRef.current) batch = await rank();
+        const openingTracks = mixSeed ? undefined : waveMemory.openingTracks();
+        let batch = await resequenceWaveQueueInWorker(
+          playable,
+          -1,
+          mood,
+          mixArtists ?? [
+            ...profile.familiarArtists,
+            ...getWaveArtistNamesBatch(positiveTracks).flat(),
+          ],
+          session.artistFeedback,
+          recentPlayedTracksRef.current,
+          waveMemory.rotationTracks(),
+          {
+            ...musicOptions(mood, positiveTracks, mixSeed),
+            openingTracks,
+          },
+        );
         if (!isCurrent()) return;
         batch = batch.filter((track) => !isWaveDisliked(track) && !isHidden(track));
         const transition =
@@ -1046,9 +919,10 @@ export function useWaveEngine({
           (track) =>
             track.queueEntryRole === 'manual' || (preserveUnknown && !track.queueEntryRole),
         );
+        const played = waveMemory.playedTracks();
         const boundary = createWaveShowMatcher([
           ...(kind === 'station' ? [] : protectedTracks),
-          ...waveMemory.playedTracks(),
+          ...played,
           ...(current ? [current] : []),
         ]);
         const latestTasteExclusion = createTasteTrackExclusionMatcher(readTastePolicy());
@@ -1062,6 +936,19 @@ export function useWaveEngine({
         if (kind === 'mix' && !keepCurrent && !transition && batch.length)
           throw Error('Wave mix seed could not be prepared');
         if (batch.length) {
+          const anchor = transition ? seed : kind !== 'station' ? current : undefined;
+          batch = personalWave.rotate(
+            batch,
+            mood,
+            anchor ? [...played.slice(-4), anchor] : played,
+            openingTracks,
+            anchor ? upcoming : [],
+            preserveUnknown,
+          );
+          if (!batch.length) {
+            if (isCurrent()) emitToast(t('Нет доступных треков'), 'info', 3500);
+            return;
+          }
           const recommendations = attributeWaveBatch(
             batch.map((track): Track => ({
               ...track,
@@ -1069,13 +956,12 @@ export function useWaveEngine({
               queueOrigin: { kind: 'wave' },
             })),
             mood,
-            familiarArtistsRef.current,
+            profile.familiarArtists,
             undefined,
             undefined,
             {
               source,
               revision: options.tasteRevision,
-              enabled: adaptiveWave,
             },
           );
           const activate = () => {
@@ -1087,16 +973,16 @@ export function useWaveEngine({
             if (kind === 'station' || (kind === 'mix' && !keepCurrent))
               lastFeedbackTrackRef.current = null;
             if (kind !== 'mood' || mood !== waveMoodRef.current) refreshPolicy.reset();
-            waveMemory.recordOffered(recommendations);
+            waveMemory.recordOffered(recommendations, !mixSeed);
             waveMoodRef.current = mood;
-            mixSeedRef.current = mixSeed;
+            mixSeedRef.current = mixSeed && !isWaveDisliked(mixSeed) ? mixSeed : null;
             updateWaveSource(source);
             resetWaveQueueModes();
             isWaveActiveRef.current = true;
             setIsWaveActive(true);
             finishStart();
             PlaybackLogger.info(
-              `[Wave:Start] mode=${kind}, mood=${mood}, tracks=${recommendations.length}, artists=${new Set(recommendations.flatMap(getWaveArtistNames)).size}`,
+              `[Wave:Start] mode=${kind}, mood=${mood}, tracks=${recommendations.length}, artists=${new Set(getWaveArtistNamesBatch(recommendations).flat()).size}`,
             );
           };
           if (transition && seed) {
@@ -1145,21 +1031,23 @@ export function useWaveEngine({
         }
       } finally {
         if (kind === 'mix') controller.abort();
-        if (reqId === waveRequestIdRef.current && waveStartRef.current === intent) finishStart();
-        if (waveControllerRef.current === controller) waveControllerRef.current = null;
+        if (reqId === requests.version && requests.start === intent) finishStart();
+        requests.release(controller);
       }
     },
     [
+      requests,
       playTrackRef,
       waveMemory,
+      applyTasteProfile,
       preferences,
       refreshWaveSession,
       musicOptions,
       updateWaveSource,
       waveSession,
       refreshPolicy,
-      adaptiveWave,
       waveSearchOptions,
+      profile,
       isWaveDisliked,
       queueRef,
       queueIndexRef,
@@ -1168,6 +1056,7 @@ export function useWaveEngine({
       wavePlaybackRef,
       resetWaveQueueModes,
       eligibleTaste,
+      eligibleSeed,
       isHidden,
       waveSessions,
     ],
@@ -1178,24 +1067,13 @@ export function useWaveEngine({
       kind: WaveRequestKind,
       mood: WaveMood,
       seed?: Track,
-      source = waveStartRef.current?.source ?? waveSourceRef.current,
+      source = requests.start?.source ?? waveSourceRef.current,
     ) => {
       const pending = prepareWave(kind, mood, seed, source);
-      const opening = waveStartRef.current;
-      const signal = waveControllerRef.current?.signal;
-      if (opening && signal) {
-        opening.wait = new Promise<void>((resolve) => {
-          const finish = () => {
-            signal.removeEventListener('abort', finish);
-            resolve();
-          };
-          signal.addEventListener('abort', finish, { once: true });
-          void pending.then(finish, finish);
-        });
-      }
+      requests.waitForStart(pending);
       return pending;
     },
-    [prepareWave],
+    [requests, prepareWave],
   );
 
   const startWave = useCallback(
@@ -1206,13 +1084,13 @@ export function useWaveEngine({
 
   const startTrackMix = useCallback(
     (track: Track) => {
-      const source = waveStartRef.current?.source ?? waveSourceRef.current;
+      const source = requests.start?.source ?? waveSourceRef.current;
       const mixSource = matchesWaveSource(track, source)
         ? source
         : normalizeWaveSource(normalizeWaveSeed(track)?.source);
       return requestWave('mix', 'default', track, mixSource);
     },
-    [requestWave],
+    [requests, requestWave],
   );
 
   const changeWaveMood = useCallback(
@@ -1220,19 +1098,19 @@ export function useWaveEngine({
       if (
         isWaveActiveRef.current &&
         mood === waveMoodRef.current &&
-        !waveStartRef.current &&
+        !requests.start &&
         !mixSeedRef.current
       )
         return Promise.resolve();
       return requestWave(isWaveActiveRef.current ? 'mood' : 'station', mood);
     },
-    [requestWave],
+    [requests, requestWave],
   );
 
   const setWaveSource = useCallback(
     (value: MusicSource) => {
       const source = normalizeWaveSource(value);
-      const intent = waveStartRef.current;
+      const intent = requests.start;
       if (intent) {
         if (source === intent.source) return;
         if (intent.sent) void requestWave(intent.kind, intent.mood, intent.seed, source);
@@ -1246,19 +1124,13 @@ export function useWaveEngine({
       if (isWaveActiveRef.current) void startWave(waveMoodRef.current, undefined, source);
       else updateWaveSource(source);
     },
-    [requestWave, startWave, updateWaveSource],
+    [requests, requestWave, startWave, updateWaveSource],
   );
 
   const stopWave = useCallback(() => {
-    waveRequestIdRef.current++;
-    waveStartRef.current = null;
+    requests.cancel();
     mixSeedRef.current = null;
-    waveControllerRef.current?.abort();
-    waveControllerRef.current = null;
-    waveFetchPromiseRef.current = null;
-    waveRefreshPendingRef.current = false;
     refreshPolicy.reset();
-    isFetchingMoreWaveRef.current = false;
     waveSessions.clearHiddenArtists();
     setWaveHiddenArtists(waveSessions.hiddenArtists());
     setWaveMood(waveMoodRef.current);
@@ -1267,11 +1139,31 @@ export function useWaveEngine({
     isWaveStartingRef.current = false;
     setIsWaveActive(false);
     isWaveActiveRef.current = false;
-  }, [refreshPolicy, waveSessions]);
+  }, [requests, refreshPolicy, waveSessions]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (!isWaveActiveRef.current) return;
+      const queue = queueRef.current;
+      const next = queue.filter(
+        (track, i) =>
+          i <= queueIndexRef.current ||
+          track.queueEntryRole !== 'wave' ||
+          personalWave.allowed(track, waveMoodRef.current),
+      );
+      if (next.length !== queue.length) {
+        reorderVersionRef.current++;
+        setQueue(next);
+        wavePlaybackRef.current?.refreshWaveContinuation();
+        void fetchWaveTracks('refill');
+      }
+    };
+    window.addEventListener('soso:wave-rule', refresh);
+    return () => window.removeEventListener('soso:wave-rule', refresh);
+  }, [queueRef, queueIndexRef, setQueue, wavePlaybackRef, fetchWaveTracks]);
 
   const previousTasteRevision = useRef(policy.revision);
   useEffect(() => {
-    learning?.sync(policy.revision);
     const previous = previousTasteRevision.current;
     previousTasteRevision.current = policy.revision;
     if (previous === policy.revision || previous < 0 || policy.revision < 0) return;
@@ -1279,16 +1171,9 @@ export function useWaveEngine({
     preferences.clearObservations();
     refreshPolicy.reset();
     lastFeedbackTrackRef.current = null;
-    tasteTracksRef.current = [];
-    familiarArtistsRef.current = [];
-    waveRequestIdRef.current++;
-    const wasStarting = waveStartRef.current !== null;
-    waveStartRef.current = null;
-    waveControllerRef.current?.abort();
-    waveControllerRef.current = null;
-    waveFetchPromiseRef.current = null;
-    waveRefreshPendingRef.current = false;
-    isFetchingMoreWaveRef.current = false;
+    profile.clearTaste();
+    const wasStarting = requests.start !== null;
+    requests.cancel();
     if (wasStarting) {
       isWaveStartingRef.current = false;
       setIsWaveStarting(false);
@@ -1297,6 +1182,7 @@ export function useWaveEngine({
     }
     if (isWaveActiveRef.current) {
       const excludedByTaste = createTasteTrackExclusionMatcher(readTastePolicy());
+      if (mixSeedRef.current && excludedByTaste(mixSeedRef.current)) mixSeedRef.current = null;
       const queue = queueRef.current;
       const next = queue.filter(
         (track, index) =>
@@ -1311,19 +1197,10 @@ export function useWaveEngine({
     }
     let disposed = false;
     void platformBridge
-      .getTasteProfile()
+      .getTasteProfile(false, true)
       .then((data) => {
         if (disposed || data.revision !== readTastePolicy().revision) return;
-        tasteTracksRef.current = (data.waveSeeds || data.likes)
-          .map(normalizeWaveSeed)
-          .filter((track): track is Track => Boolean(track && eligibleTaste(track)))
-          .slice(0, 54)
-          .map((track) => ({ ...track, waveSeedWeight: track.waveSeedWeight ?? 2 }));
-        familiarArtistsRef.current = waveFamiliarArtists(
-          data.likes,
-          data.artists,
-          preferences.learnedTracks(eligibleTaste),
-        );
+        applyTasteProfile(data);
         if (isWaveActiveRef.current) void fetchWaveTracks('refill');
       })
       .catch(() => {});
@@ -1332,6 +1209,9 @@ export function useWaveEngine({
     };
   }, [
     policy.revision,
+    profile,
+    requests,
+    applyTasteProfile,
     eligibleTaste,
     waveSessions,
     preferences,
@@ -1341,8 +1221,6 @@ export function useWaveEngine({
     queueIndexRef,
     setQueue,
     wavePlaybackRef,
-    adaptiveWave,
-    learning,
   ]);
 
   return {
@@ -1353,14 +1231,12 @@ export function useWaveEngine({
     isWaveActiveRef,
     waveMood,
     waveSource,
-    waveNovelty: adaptiveWave ? waveNovelty : undefined,
     waveHiddenArtists,
-    setWaveNovelty,
     waveSearchOptions,
     setWaveSource,
     setWaveMood,
     waveMoodRef,
-    isFetchingMoreWaveRef,
+    isFetchingMoreWaveRef: requests.fetching,
     startWave,
     startTrackMix,
     changeWaveMood,

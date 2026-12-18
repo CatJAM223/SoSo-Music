@@ -5,7 +5,7 @@
     "failed": 0
   },
   "livePlayback": {
-    "method": "One public track per provider; isolated anonymous Electron profile; muted output; real remote CDN and media decoder; 90 seconds per track with pause/resume and seek; not full application UI. Resolver and media use Chromium after transport alignment.",
+    "method": "One public track per provider; isolated anonymous desktop profile; muted output; real remote CDN and media decoder; 90 seconds per track with pause/resume and seek; not full application UI. Resolver and media use Chromium after transport alignment.",
     "results": [
       {
         "source": "youtube",
@@ -124,7 +124,7 @@
     ],
     "expectedQuietGain": 4.100986858842452,
     "externalRequests": 0,
-    "electron": "45.0.0",
+    "desktopRuntimeVersion": "45.0.0",
     "chromium": "156.0.8078.48"
   },
   "audioTransitions": {
@@ -148,7 +148,7 @@
       }
     ],
     "externalRequests": 0,
-    "electron": "45.0.0",
+    "desktopRuntimeVersion": "45.0.0",
     "chromium": "156.0.8078.48"
   },
   "uiResponsiveness": {
@@ -158,7 +158,7 @@
       "renderer": "React 19 production profiling build",
       "profiling": "public React Profiler actualDuration and commit count; AST-instrumented production component invocation counters; commit/passive-effect durations are not measured",
       "transport": "EventTarget fixture audio; real useAudioPlayerCore, AudioProvider, context hooks, TrackTable and TrackRow",
-      "profile": "isolated temporary Electron userData",
+      "profile": "isolated temporary desktop profile",
       "externalRequests": 0,
       "artwork": "missing fields and fully populated stable file URLs; no network artwork",
       "screen": "hidden BrowserWindow, backgroundThrottling=false; no frame-presentation claims",

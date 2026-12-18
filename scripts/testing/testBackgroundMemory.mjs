@@ -60,37 +60,43 @@ window.ready=true;`;
     '<!doctype html><div id="root"></div><script src="renderer.js"></script>',
   );
   const main = `
-const {app,BrowserWindow,protocol}=require('electron');const assert=require('node:assert/strict');const fs=require('node:fs'),path=require('node:path');
-protocol.registerSchemesAsPrivileged([{scheme:'media',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
-const folder=process.argv[2];app.setPath('userData',path.join(folder,'profile'));
-const delay=ms=>new Promise(r=>setTimeout(r,ms));app.on('window-all-closed',()=>{});
-app.whenReady().then(async()=>{
- protocol.handle('media',()=>new Response(fs.readFileSync(path.join(folder,'local-fixture.png')),{headers:{'content-type':'image/png'}}));
- const win=new BrowserWindow({show:false,width:1440,height:900,webPreferences:{contextIsolation:true,sandbox:true,backgroundThrottling:false}});
+const {fixture,ChromiumPage,network}=require(${JSON.stringify(require.resolve('./browserFixture.cjs'))});const assert=require('node:assert/strict');const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
+const folder=process.argv[2];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const media=http.createServer((request,response)=>{
+ if(request.url!=='/file/local/local-fixture.png'){response.writeHead(404).end();return;}
+ response.writeHead(200,{'Content-Type':'image/png','Access-Control-Allow-Origin':'*'});
+ response.end(fs.readFileSync(path.join(folder,'local-fixture.png')));
+});
+fixture.start().then(async()=>{
+ await new Promise(resolve=>media.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+media.address().port;
+ network.onBeforeRequest(({url},permit)=>permit({cancel:!(url===origin+'/file/local/local-fixture.png'||/^(file|blob|data):/.test(url))}));
+ const win=new ChromiumPage({width:1440,height:900});
+ await win.addInitScript('window.__SOSO_MEDIA_ORIGIN__='+JSON.stringify(origin));
  await win.loadFile(path.join(folder,'index.html'));await delay(300);
  const results=[];
  for(const theme of ['blackhole','weather','nighttrain','cassette']){
-  await win.webContents.executeJavaScript("Object.assign(state,{themePreset:"+JSON.stringify(theme)+",paused:false});paint();");await delay(150);
-  const visible=await win.webContents.executeJavaScript("Array.from(document.querySelectorAll('canvas')).map(c=>({width:c.width,height:c.height}))");
+  await win.evaluate("Object.assign(state,{themePreset:"+JSON.stringify(theme)+",paused:false});paint();");await delay(150);
+  const visible=await win.evaluate("Array.from(document.querySelectorAll('canvas')).map(c=>({width:c.width,height:c.height}))");
   assert.ok(visible.some(c=>c.width>0&&c.height>0),theme+' should have a visible canvas');
-  await win.webContents.executeJavaScript("state.paused=true;paint();");await delay(100);
-  const hidden=await win.webContents.executeJavaScript("Array.from(document.querySelectorAll('canvas')).map(c=>({width:c.width,height:c.height}))");
+  await win.evaluate("state.paused=true;paint();");await delay(100);
+  const hidden=await win.evaluate("Array.from(document.querySelectorAll('canvas')).map(c=>({width:c.width,height:c.height}))");
   assert.ok(hidden.every(c=>c.width===0&&c.height===0),theme+' must release hidden buffers');
-  await win.webContents.executeJavaScript("state.paused=false;paint();");await delay(100);
-  assert.ok(await win.webContents.executeJavaScript("Array.from(document.querySelectorAll('canvas')).some(c=>c.width>0&&c.height>0)"),theme+' must redraw after restore');
+  await win.evaluate("state.paused=false;paint();");await delay(100);
+  assert.ok(await win.evaluate("Array.from(document.querySelectorAll('canvas')).some(c=>c.width>0&&c.height>0)"),theme+' must redraw after restore');
   results.push({theme,visible,hidden});
  }
- await win.webContents.executeJavaScript("Object.assign(state,{themePreset:'wallpaper',wallpaperPath:new URL('local-fixture.png',document.baseURI).href,paused:false});paint();");await delay(100);
- assert.equal(await win.webContents.executeJavaScript("document.querySelectorAll('img,video').length"),1);
- await win.webContents.executeJavaScript("state.paused=true;paint();");await delay(100);
- assert.equal(await win.webContents.executeJavaScript("document.querySelectorAll('img,video').length"),0);
+ await win.evaluate("Object.assign(state,{themePreset:'wallpaper',wallpaperPath:'local-fixture.png',paused:false});paint();");
+ await (await win.page).waitForFunction(()=>document.querySelector('img')?.naturalWidth>0,{},{timeout:2000});
+ await win.evaluate("state.paused=true;paint();");await delay(100);
+ assert.equal(await win.evaluate("document.querySelectorAll('img,video').length"),0);
  fs.writeFileSync(path.join(folder,'result.json'),JSON.stringify({ok:true,results,wallpaperReleased:true},null,2));
- console.log('Decorative canvases release buffers on hide and restore on show; wallpaper unmounts.');win.destroy();app.exit(0);
-}).catch(error=>{console.error(error);app.exit(1);});`;
+ console.log('Decorative canvases release buffers on hide and restore on show; wallpaper unmounts.');await win.close();fixture.exit(0);
+}).catch(error=>{console.error(error);fixture.exit(1);}).finally(()=>media.close());`;
   fs.writeFileSync(path.join(folder, 'main.cjs'), main);
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(require('electron'), [path.join(folder, 'main.cjs'), folder], {
+  const result = spawnSync(process.execPath, [path.join(folder, 'main.cjs'), folder], {
     cwd: root,
     env,
     windowsHide: true,

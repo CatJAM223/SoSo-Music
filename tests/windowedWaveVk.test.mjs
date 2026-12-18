@@ -1,12 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  readVkPlaylist,
-  parsePlaylistLink,
-  readExternalPlaylist,
-} from '../src/shared/services/externalPlaylist.ts';
-import { isVkImportUrl, isVkPlaylistPage } from '../src/desktop/main/services/vkImportPolicy.ts';
-import {
   getWaveArtistKeys,
   getWaveArtistNames,
   matchesWaveArtist,
@@ -24,82 +18,6 @@ const make = (id, title, artist) => ({
   duration: 210,
   source: 'soundcloud',
 });
-const url = 'https://vk.ru/audio_playlist305328431_14';
-
-test('VK desktop wrapper preserves rows, title and pagination beside playlist metadata', async () => {
-  const offsets = [];
-  const result = await readVkPlaylist(
-    parsePlaylistLink(url),
-    async (endpoint, options) => {
-      assert.equal(endpoint, 'https://vk.ru/al_audio.php');
-      const params = new URLSearchParams(options.body);
-      assert.equal(params.get('owner_id'), '305328431');
-      assert.equal(params.get('playlist_id'), '14');
-      assert.equal(params.get('al'), '1');
-      const offset = Number(params.get('offset'));
-      offsets.push(offset);
-      return (
-        '<!json>' +
-        JSON.stringify({
-          payload: [
-            0,
-            [
-              {
-                playlist: { id: 14, ownerId: 305328431, title: 'My &amp; songs', totalCount: 2 },
-                list: [[offset + 1, 305328431, '', `Song ${offset + 1}`, 'Artist', 180]],
-              },
-            ],
-          ],
-        })
-      );
-    },
-    true,
-  );
-  assert.deepEqual(offsets, [0, 1]);
-  assert.equal(result.title, 'My & songs');
-  assert.deepEqual(
-    result.tracks.map((t) => t.title),
-    ['Song 1', 'Song 2'],
-  );
-});
-
-test('VK nested playlist payload and wrong-playlist responses remain distinct', async () => {
-  const nested = await readExternalPlaylist(url, async () =>
-    JSON.stringify({
-      payload: [0, [{ playlist: { list: [[1, 2, '', 'Song', 'Artist', 180]], hasMore: false } }]],
-    }),
-  );
-  assert.equal(nested.success, true);
-  const wrong = await readExternalPlaylist(url, async () =>
-    JSON.stringify({ data: [{ id: 15, ownerId: 305328431, list: [] }] }),
-  );
-  assert.equal(wrong.success, false);
-  assert.equal(wrong.code, 'access');
-});
-
-test('VK login allows VK ID and rejects external, spoofed and non-HTTPS navigation', () => {
-  for (const allowed of [
-    'https://id.vk.ru/auth',
-    'https://oauth.vk.com/authorize',
-    url,
-    'https://vk.id/',
-  ])
-    assert.equal(isVkImportUrl(allowed), true);
-  for (const denied of [
-    'http://vk.ru/',
-    'https://vk.ru.evil.example/',
-    'https://evilvk.ru/',
-    'https://user@vk.ru/',
-    'https://vk.ru:444/',
-    'file:///C:/test',
-    'javascript:alert(1)',
-  ])
-    assert.equal(isVkImportUrl(denied), false);
-  assert.equal(isVkPlaylistPage(url), true);
-  assert.equal(isVkPlaylistPage('https://vk.ru/?to=playlist'), false);
-  assert.equal(isVkPlaylistPage('https://id.vk.ru/auth'), false);
-});
-
 test('Wave does not infer title words, numeric credits or producers as performers', () => {
   assert.deepEqual(getWaveArtistKeys(make('a', 'Strah i Trepet', 'Rasta feat. Link'), ['trepet']), [
     'rasta',

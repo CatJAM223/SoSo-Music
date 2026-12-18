@@ -1,8 +1,8 @@
-import { ElectronAPI } from './index';
+import { DesktopAPI } from './index';
 
 declare global {
   interface Window {
-    electronAPI: ElectronAPI;
+    desktopAPI: DesktopAPI;
     __SOSO_MEDIA_ORIGIN__?: string;
   }
 }

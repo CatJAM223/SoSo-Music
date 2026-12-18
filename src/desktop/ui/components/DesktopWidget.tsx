@@ -31,22 +31,22 @@ const WidgetContents: React.FC = () => {
     document.body.style.background = 'transparent';
     document.body.style.overflow = 'hidden';
 
-    if (window.electronAPI?.onWidgetStateUpdate) {
+    if (window.desktopAPI?.onWidgetStateUpdate) {
       const syncProgress = (time: number) => {
         baseTimeRef.current = { time, timestamp: Date.now() };
         setInterpolatedTime(time);
       };
-      const cleanup = window.electronAPI.onWidgetStateUpdate((newState) => {
+      const cleanup = window.desktopAPI.onWidgetStateUpdate((newState) => {
         setState((prev) => ({ ...prev, ...newState }));
         if (typeof newState.currentTime === 'number') syncProgress(newState.currentTime);
       });
-      const stopProgress = window.electronAPI.onWidgetProgress?.((time) => {
+      const stopProgress = window.desktopAPI.onWidgetProgress?.((time) => {
         syncProgress(time);
         setState((prev) => (prev.isPlaying ? prev : { ...prev, currentTime: time }));
       });
       // Immediately request state from main player window
-      if (window.electronAPI?.sendWidgetCommand) {
-        window.electronAPI.sendWidgetCommand('requestState');
+      if (window.desktopAPI?.sendWidgetCommand) {
+        window.desktopAPI.sendWidgetCommand('requestState');
       }
       return () => {
         cleanup();
@@ -69,14 +69,14 @@ const WidgetContents: React.FC = () => {
     return () => clearInterval(interval);
   }, [state.isPlaying, state.duration, state.currentTime]);
 
-  const sendCommand = useCallback((command: string, data?: any) => {
-    if (window.electronAPI?.sendWidgetCommand) {
-      window.electronAPI.sendWidgetCommand(command, data);
+  const sendCommand = useCallback((command: string, data?: number) => {
+    if (window.desktopAPI?.sendWidgetCommand) {
+      window.desktopAPI.sendWidgetCommand(command, data);
     }
   }, []);
 
   const handleClose = () => {
-    window.electronAPI?.toggleWidget?.();
+    window.desktopAPI?.toggleWidget?.();
   };
 
   // Scroll wheel on widget smoothly adjusts volume

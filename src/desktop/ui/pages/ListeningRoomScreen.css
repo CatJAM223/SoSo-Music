@@ -398,6 +398,7 @@
   gap: 6px;
 }
 .room-playback-footer {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -541,6 +542,10 @@
 }
 .room-spinner {
   animation: room-spin 1s linear infinite;
+}
+html[data-anim-paused] .room-cover.is-playing svg,
+html[data-anim-paused] .room-spinner {
+  animation-play-state: paused;
 }
 @keyframes room-spin {
   to {

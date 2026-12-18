@@ -46,6 +46,8 @@ struct Aux {
     heard_evidence: bool,
 }
 struct RawCandidate {
+    variation: f64,
+    mode_group: usize,
     valid: bool,
     version: usize,
     source: usize,
@@ -185,7 +187,7 @@ fn execute(bytes: &[u8]) -> Option<Vec<u8>> {
     if r.int(u32::MAX as usize)? != 0x46574f53 {
         return None;
     }
-    let version = r.int(4)?;
+    let version = r.int(5)?;
     if version < 3 {
         return None;
     }
@@ -196,14 +198,16 @@ fn execute(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let adjustment = r.raw()?;
-    let novelty_setting = if version == 4 { Some(r.int(2)?) } else { None };
+    let novelty_setting = if version >= 4 { Some(r.int(2)?) } else { None };
+    let rotating = version == 5;
     let counts: Option<Vec<usize>> = (0..7).map(|_| r.int(4096)).collect();
-    let sizes = counts?;
+    let mut sizes = counts?;
+    sizes.push(if rotating { r.int(40)? } else { 0 });
     if sizes.iter().sum::<usize>() != songs.candidates.len() {
         return None;
     }
-    let mut starts = [0usize; 7];
-    for i in 1..7 {
+    let mut starts = [0usize; 8];
+    for i in 1..8 {
         starts[i] = starts[i - 1] + sizes[i - 1];
     }
     let has_genres = r.flag()?;
@@ -235,7 +239,7 @@ fn execute(bytes: &[u8]) -> Option<Vec<u8>> {
             profile: r.profile()?,
             id: r.int(65535)?,
             liked: r.flag()?,
-            heard_evidence: version == 4 && r.flag()?,
+            heard_evidence: version >= 4 && r.flag()?,
         });
     }
     let mut raw = Vec::with_capacity(sizes[0]);
@@ -255,6 +259,12 @@ fn execute(bytes: &[u8]) -> Option<Vec<u8>> {
             genre: r.raw()?,
             album: r.flag()?,
             non_song: r.flag()?,
+            variation: if rotating {
+                r.number()?.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            mode_group: if rotating { r.int(6)? } else { 0 },
         });
     }
     if r.offset != r.bytes.len() {
@@ -374,7 +384,14 @@ fn execute(bytes: &[u8]) -> Option<Vec<u8>> {
         } else {
             0.0
         };
+        let opening_age = (starts[7]..starts[7] + sizes[7]).rev().position(|o| {
+            aux[o].id == a.id
+                || same_song(&songs.candidates[o], &songs.candidates[i], &songs.tokens)
+        });
         candidates.push(Candidate {
+            opening_age,
+            variation: raw.variation,
+            mode_group: raw.mode_group,
             matrix_index: candidates.len(),
             artists: a.artists.clone(),
             profile: Profile {
@@ -507,18 +524,6 @@ pub extern "C" fn wave_mood_score(energy: f64, mood: usize) -> f64 {
     mood_score(energy, mood)
 }
 #[no_mangle]
-pub extern "C" fn wave_discovery_target(mood: usize, change: f64) -> f64 {
-    discovery(mood, change)
-}
-#[no_mangle]
-pub extern "C" fn bounded_genre_score(score: f64) -> f64 {
-    if score.is_finite() {
-        score.clamp(-2.0, 6.0)
-    } else {
-        0.0
-    }
-}
-#[no_mangle]
 pub extern "C" fn genre_affinity(length: usize) -> i32 {
     OUTPUT.with(|output| output.borrow_mut().clear());
     INPUT.with(|input| {
@@ -558,62 +563,48 @@ pub extern "C" fn genre_affinity(length: usize) -> i32 {
     })
 }
 
-#[no_mangle]
-pub extern "C" fn music_affinity(length: usize) -> i32 {
-    OUTPUT.with(|output| output.borrow_mut().clear());
-    INPUT.with(|input| {
-        let input = input.borrow();
-        let Some(bytes) = input.get(..length).filter(|_| length <= MAX_INPUT) else {
-            return -1;
-        };
-        let mut r = Reader { bytes, offset: 0 };
-        let Some(mood) = r.int(5) else {
-            return -1;
-        };
-        let Some(profile) = r.profile() else {
-            return -1;
-        };
-        let mut aux = Vec::new();
-        let mut starts = [0; 4];
-        let mut sizes = [0; 4];
-        for pool in 0..4 {
-            starts[pool] = aux.len();
-            let Some(count) = r.int(4096) else {
-                return -1;
-            };
-            sizes[pool] = count;
-            for _ in 0..count {
-                let (Some(id), Some(profile)) = (r.int(65535), r.profile()) else {
-                    return -1;
-                };
-                aux.push(Aux {
-                    artists: Vec::new(),
-                    profile,
-                    id,
-                    liked: false,
-                    heard_evidence: false,
-                });
-            }
-        }
-        if r.offset != bytes.len() {
-            return -1;
-        }
-        let pools = [
-            profiles(&aux, starts[0], sizes[0], 48),
-            profiles(&aux, starts[1], sizes[1], 12),
-            profiles(&aux, starts[2], sizes[2], 12),
-            profiles(&aux, starts[3], sizes[3], 48),
-        ];
-        let result =
-            music_score(&profile, mood, &pools[0], &pools[1], &pools[2], &pools[3]).to_le_bytes();
-        OUTPUT.with(|output| *output.borrow_mut() = result.to_vec());
-        8
-    })
-}
-
 #[cfg(test)]
 mod confidence_tests {
     use super::*;
+    #[test]
+    fn discovery_adjustments_remain_within_station_limits() {
+        assert_eq!(discovery(3, -10.0), 0.6);
+        assert_eq!(discovery(3, 10.0), 0.9);
+        assert_eq!(discovery(5, 10.0), 0.35);
+        assert_eq!(discovery(0, f64::NAN), 0.25);
+        assert!(discovery(0, -0.2) < discovery(0, 0.2));
+    }
+
+    #[test]
+    fn current_feedback_outweighs_history_and_skips_need_corroboration() {
+        let jazz = Profile {
+            energy: 0.0,
+            styles: vec![1],
+        };
+        let rock = Profile {
+            energy: 0.0,
+            styles: vec![2],
+        };
+        let score =
+            |track: &Profile, positive: &[&Profile], skipped: &[&Profile], learned: &[&Profile]| {
+                music_score(track, 0, &[], positive, skipped, learned)
+            };
+        assert!(score(&rock, &[], &[], &[&rock]) > score(&jazz, &[], &[], &[&rock]));
+        assert!(score(&jazz, &[&jazz], &[], &[&rock]) > score(&rock, &[&jazz], &[], &[&rock]));
+        let skips = [&jazz; 3];
+        assert!(score(&jazz, &[], &skips[..1], &[]) > score(&jazz, &[], &skips, &[]));
+        for count in 1..=3 {
+            let recent = &skips[..count];
+            let j = score(&jazz, &[&jazz], recent, &[]);
+            let r = score(&rock, &[&jazz], recent, &[]);
+            if count == 3 {
+                assert!(j < r)
+            } else {
+                assert!(j > r)
+            }
+        }
+    }
+
     #[test]
     fn uncertain_opposition_preserves_more_musical_affinity() {
         let strong = Profile {

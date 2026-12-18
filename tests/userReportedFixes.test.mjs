@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transformSCTrack } from '../src/shared/services/parsers/soundCloudParser.ts';
 import { fixMojibake, decodeHtmlEntities } from '../src/shared/utils/formatters.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 
 test('User Reported Fix 1: SoundCloud parser strips ripper file extensions and avoids YouTube.M4A as track title', () => {
   // Case A: Trailing " - YouTube.M4A" file suffix
@@ -94,9 +94,11 @@ test('User Reported Fix 3: DatabaseManager listening history retains repeat play
   assert.equal(recentTracks.length, 1, 'Recent-track view should collapse repeat plays');
   assert.equal(recentTracks[0].track_id, 'sc_repeat_1');
 
-  // Also record scrobbles for listening stats calculation
+  // Each play has its own checkpoint, even for the same recording.
   for (let i = 0; i < 10; i++) {
-    dbManager.recordScrobble({
+    dbManager.recordPlaybackSession({
+      sessionId: 'repeat-' + i,
+      playedSeconds: 200,
       track: {
         id: 'sc_repeat_1',
         title: 'Repeat Song',
@@ -114,7 +116,9 @@ test('User Reported Fix 3: DatabaseManager listening history retains repeat play
 
   // Test hour overflow boundary: 3570 seconds (59.5 minutes -> should round to 1 hour, 0 minutes)
   for (let i = 0; i < 8; i++) {
-    dbManager.recordScrobble({
+    dbManager.recordPlaybackSession({
+      sessionId: 'other-' + i,
+      playedSeconds: i === 7 ? 170 : 200,
       track: {
         id: `trk_${i}`,
         title: `Song ${i}`,
@@ -127,5 +131,7 @@ test('User Reported Fix 3: DatabaseManager listening history retains repeat play
   }
 
   const updatedStats = dbManager.getStatsSummary();
-  assert.ok(updatedStats.approxMinutes < 60, 'approxMinutes must never be >= 60');
+  assert.equal(updatedStats.measuredSeconds, 3570);
+  assert.equal(updatedStats.approxHours, 1);
+  assert.equal(updatedStats.approxMinutes, 0);
 });

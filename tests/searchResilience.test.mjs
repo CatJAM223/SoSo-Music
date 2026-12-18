@@ -5,6 +5,7 @@ import {
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runProgressiveSearch, settleWithin } from '../src/shared/utils/progressiveSearch.ts';
+import { searchSources } from '../src/shared/utils/searchSources.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { SoundCloudTransport } from '../src/desktop/main/services/soundcloudTransport.ts';
 import { setDesktopNetworkRecovery } from '../src/desktop/main/services/desktopFetch.ts';
@@ -51,6 +52,39 @@ test('Search displays the healthy provider immediately and merges late tracks/ar
   assert.equal(last.artists.length, 1);
   assert.equal(last.tracks.length, 1);
   assert.equal(last.tracks[0].source, 'youtube');
+  const grouped = searchSources(last.tracks, last, false);
+  assert.equal(grouped.alternatives.get(grouped.primary[0]).source, 'soundcloud');
+  const disabled = searchSources(last.tracks, last, true);
+  assert.equal(disabled.primary[0].source, 'soundcloud');
+  assert.equal(disabled.alternatives.size, 0);
+  assert.equal(last.tracks[0].source, 'youtube');
+});
+
+test('Other search sources preserve different versions, prefer verified links and never persist guesses', () => {
+  const hit = { ...track('yt_one', 'youtube'), recordingId: 'rec:youtube:one' };
+  const copy = track('sc_42', 'soundcloud');
+  const verified = {
+    ...track('sc_44', 'soundcloud', 'Different catalog label'),
+    recordingId: hit.recordingId,
+  };
+  const others = [
+    track('sc_10', 'soundcloud', 'Зоопарк Live'),
+    { ...copy, id: 'sc_11', duration: 203 },
+    { ...copy, id: 'sc_12', duration: 0 },
+    { ...copy, id: 'sc_13', playbackUnavailable: true },
+    { ...copy, id: 'sc_14', artist: { name: 'Other' } },
+    track('yt_two', 'youtube'),
+  ];
+  const snapshot = { sources: [{ tracks: others, popular: [] }] };
+  assert.equal(searchSources([hit], snapshot, false).alternatives.size, 0);
+  snapshot.sources[0].popular.push(copy);
+  assert.equal(searchSources([hit], snapshot, false).alternatives.get(hit), copy);
+  assert.equal(copy.recordingId, undefined);
+  snapshot.sources[0].popular.push(verified);
+  assert.equal(searchSources([hit], snapshot, false).alternatives.get(hit), verified);
+  const alreadyShown = { sources: [{ tracks: [copy, verified], popular: [copy] }] };
+  assert.equal(searchSources([hit, copy, verified], alreadyShown, false).alternatives.size, 0);
+  assert.equal(searchSources([hit], undefined, false).alternatives.size, 0);
 });
 
 test('Hanging and failed sources finish without erasing healthy search results or publishing late data', async () => {
@@ -133,7 +167,7 @@ test('Parallel SoundCloud key discovery/refresh makes one request and can retry 
   }
 });
 
-test('Failed SoundCloud refresh preserves the previous key, and malformed JSON uses the existing relay fallback', async (t) => {
+test('Failed SoundCloud refresh preserves the previous key, and malformed JSON returns no catalog result', async (t) => {
   const previous = { id: SoundCloudService.scClientId, time: SoundCloudService.lastKeyFetch };
   SoundCloudService.scClientId = 'previous-key';
   SoundCloudService.lastKeyFetch = Date.now();
@@ -148,15 +182,11 @@ test('Failed SoundCloud refresh preserves the previous key, and malformed JSON u
     assert.equal(await SoundCloudService.getSoundCloudKey(true), 'previous-key');
     assert.equal(SoundCloudService.scClientId, 'previous-key');
     relay = true;
-    assert.deepEqual(
-      await SoundCloudTransport.fetchJson(
-        'https://api-v2.soundcloud.com/test',
-        'https://relay.test?url=',
-        async () => '',
-      ),
-      { ok: true },
+    assert.equal(
+      await SoundCloudTransport.fetchJson('https://api-v2.soundcloud.com/test', async () => ''),
+      null,
     );
-    assert.equal(calls, 2);
+    assert.equal(calls, 1);
   } finally {
     SoundCloudService.scClientId = previous.id;
     SoundCloudService.lastKeyFetch = previous.time;
@@ -277,7 +307,6 @@ test('SoundCloud playback retries a dropped connection once while search and mis
       (
         await SoundCloudTransport.fetchJson(
           'https://api-v2.soundcloud.com/test',
-          '',
           async () => '',
           false,
           true,
@@ -291,7 +320,6 @@ test('SoundCloud playback retries a dropped connection once while search and mis
     await assert.rejects(
       SoundCloudTransport.fetchJson(
         'https://api-v2.soundcloud.com/test',
-        '',
         async () => '',
         false,
         true,
@@ -301,7 +329,7 @@ test('SoundCloud playback retries a dropped connection once while search and mis
     assert.equal(calls, 2);
     calls = 0;
     assert.equal(
-      await SoundCloudTransport.fetchJson('https://api-v2.soundcloud.com/test', '', async () => ''),
+      await SoundCloudTransport.fetchJson('https://api-v2.soundcloud.com/test', async () => ''),
       null,
     );
     assert.equal(calls, 1);
@@ -310,7 +338,6 @@ test('SoundCloud playback retries a dropped connection once while search and mis
     assert.equal(
       await SoundCloudTransport.fetchJson(
         'https://api-v2.soundcloud.com/test',
-        '',
         async () => '',
         false,
         true,
@@ -358,7 +385,7 @@ test('SoundCloud media requests use the updated key if track metadata triggered 
     return { ok: true };
   });
   try {
-    await SoundCloudService.fetchWithRelay(
+    await SoundCloudService.fetchProviderJson(
       'https://api-v2.soundcloud.com/media/test?client_id=stale-key',
     );
     assert.equal(new URL(requested).searchParams.get('client_id'), 'fresh-key');
@@ -541,7 +568,7 @@ test('SoundCloud does not request a failed transcoding again through preview fal
   let mediaCalls = 0;
   t.mock.method(SoundCloudService, 'getSoundCloudKey', async () => 'fresh');
   const endpoint = 'https://api-v2.soundcloud.com/media/test/progressive';
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (url) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (url) => {
     if (url.includes('/tracks/'))
       return {
         media: {
@@ -571,7 +598,7 @@ test('SoundCloud full playback cannot fall back to a known encrypted or thirty-s
   let mediaCalls = 0;
   t.mock.method(SoundCloudService, 'getSoundCloudKey', async () => 'fresh');
   let rendition;
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (url) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (url) => {
     if (url.includes('/tracks/')) return { media: { transcodings: [rendition] } };
     mediaCalls++;
     return { url: 'https://cdn.example/preview' };
