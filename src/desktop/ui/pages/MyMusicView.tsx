@@ -24,14 +24,24 @@ import { detectTrackSource } from '../../../shared/utils/formatters';
 import { CatLoader } from '../components/CatLoader';
 import { PlaylistCover } from '../../../shared/components/PlaylistCover';
 import { playlistDescription } from '../../../shared/utils/playlistDescription';
+import {
+  DISLIKED_PLAYLIST_ID,
+  dislikedPlaylist,
+  TASTE_EXCLUSIONS_PLAYLIST_ID,
+  tasteExclusionsPlaylist,
+  isSystemPlaylist,
+} from '../../../shared/utils/dislikedPlaylist';
 
-import { useMyMusicViewModel } from '../../../shared/hooks/useMyMusicViewModel';
+import { useMyMusicViewModel, type MyMusicTab } from '../../../shared/hooks/useMyMusicViewModel';
 import { ConfirmDeleteModal } from '../components/modals/ConfirmDeleteModal';
 import { ImportPlaylistModal } from '../../../shared/components/modals/ImportPlaylistModal';
 import type { MyMusicPageState } from '../navigationHistory';
 
+const playlistCard =
+  'group relative p-3 rounded-2xl bg-white dark:bg-zinc-900/60 hover:bg-slate-100 dark:hover:bg-zinc-800/80 border border-slate-200/80 dark:border-zinc-800/80 transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md flex flex-col';
+
 interface MyMusicViewProps {
-  initialTab?: 'tracks' | 'playlists' | 'albums' | 'artists' | 'history' | 'offline';
+  initialTab?: MyMusicTab;
   initialState?: MyMusicPageState;
   onStateChange?: (state: MyMusicPageState) => void;
   onOpenAddToPlaylist: (track: Track) => void;
@@ -116,6 +126,27 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const tabs: [MyMusicTab, string][] = [
+    ['tracks', t('Любимые')],
+    ['playlists', t('Плейлисты')],
+    ['albums', t('Альбомы')],
+    ['artists', t('Исполнители')],
+    ['history', t('Недавние')],
+    ['offline', t('Офлайн')],
+  ];
+  const playback =
+    activeTab === 'tracks' && tracks.length
+      ? { label: t('Слушать всё'), play: handlePlayAllTracks }
+      : activeTab === 'offline' && offlineTracks.length
+        ? { label: t('Слушать офлайн'), play: () => playTrack(offlineTracks[0], offlineTracks) }
+        : null;
+  const builtIns = [dislikedPlaylist(), tasteExclusionsPlaylist()].filter((pl) =>
+    pl.name.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+  );
+  const visiblePlaylists =
+    activeTab === 'playlists' && activePage?.nextOffset === null
+      ? [...filteredPlaylists, ...builtIns]
+      : filteredPlaylists;
 
   // Global Ctrl+F / Cmd+F shortcut to focus search
   useEffect(() => {
@@ -131,12 +162,12 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
   }, []);
 
   return (
-    <div className="space-y-4 md:space-y-6 animate-fade-in pb-12 select-none w-full max-w-full overflow-hidden">
+    <div className="library-view animate-fade-in select-none w-full max-w-full overflow-hidden">
       {/* Hero Header */}
-      <div className="flex flex-wrap items-center gap-4 sm:gap-6 pb-4 md:pb-6 border-b border-slate-200 dark:border-zinc-800">
+      <div className="library-heading flex flex-wrap items-center gap-4 sm:gap-6 border-b border-slate-200 dark:border-zinc-800">
         <div className="flex flex-1 basis-96 min-w-0 items-center gap-3.5 sm:gap-6">
-          <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-2xl bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-soso-brand shrink-0">
-            <Heart className="w-8 h-8 sm:w-12 sm:h-12" />
+          <div className="library-emblem rounded-2xl bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-soso-brand shrink-0">
+            <Heart className="size-1/2" />
           </div>
 
           <div className="flex-1 min-w-0">
@@ -158,30 +189,16 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
               {t('Перенести плейлист')}
             </span>
           </button>
-          {tracks.length > 0 && activeTab === 'tracks' && (
+          {playback && (
             <button
               type="button"
-              aria-label={t('Слушать всё')}
-              onClick={handlePlayAllTracks}
+              aria-label={playback.label}
+              onClick={playback.play}
               className="library-icon-action flex h-12 w-12 items-center justify-center rounded-full bg-soso-brand text-black hover:brightness-110 active:scale-95 transition-all shadow-md shadow-soso-brand/25 shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-soso-brand focus-visible:outline-offset-4"
             >
               <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5" />
               <span className="action-tooltip" aria-hidden="true">
-                {t('Слушать всё')}
-              </span>
-            </button>
-          )}
-
-          {offlineTracks.length > 0 && activeTab === 'offline' && (
-            <button
-              type="button"
-              aria-label={t('Слушать офлайн')}
-              onClick={() => offlineTracks.length > 0 && playTrack(offlineTracks[0], offlineTracks)}
-              className="library-icon-action flex h-12 w-12 items-center justify-center rounded-full bg-soso-brand text-black hover:brightness-110 active:scale-95 transition-all shadow-md shadow-soso-brand/25 shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-soso-brand focus-visible:outline-offset-4"
-            >
-              <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current ml-0.5" />
-              <span className="action-tooltip" aria-hidden="true">
-                {t('Слушать офлайн')}
+                {playback.label}
               </span>
             </button>
           )}
@@ -190,77 +207,21 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
 
       {/* Modern Tabs Navigation */}
       <div className="flex items-center gap-0 border-b border-slate-200 dark:border-zinc-800 overflow-x-auto scrollbar-none w-full">
-        {/* Tracks Tab */}
-        <button
-          onClick={() => setActiveTab('tracks')}
-          className={`relative flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold transition-all shrink-0 border-b-2 -mb-px ${
-            activeTab === 'tracks'
-              ? 'border-soso-brand text-soso-brand'
-              : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-600'
-          }`}
-        >
-          {t('Любимые')}
-        </button>
-
-        {/* Playlists Tab */}
-        <button
-          onClick={() => setActiveTab('playlists')}
-          className={`relative flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold transition-all shrink-0 border-b-2 -mb-px ${
-            activeTab === 'playlists'
-              ? 'border-soso-brand text-soso-brand'
-              : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-600'
-          }`}
-        >
-          {t('Плейлисты')}
-        </button>
-
-        {/* Albums Tab */}
-        <button
-          onClick={() => setActiveTab('albums')}
-          className={`relative flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold transition-all shrink-0 border-b-2 -mb-px ${
-            activeTab === 'albums'
-              ? 'border-soso-brand text-soso-brand'
-              : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-600'
-          }`}
-        >
-          {t('Альбомы')}
-        </button>
-
-        {/* Artists Tab */}
-        <button
-          onClick={() => setActiveTab('artists')}
-          className={`relative flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold transition-all shrink-0 border-b-2 -mb-px ${
-            activeTab === 'artists'
-              ? 'border-soso-brand text-soso-brand'
-              : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-600'
-          }`}
-        >
-          {t('Исполнители')}
-        </button>
-
-        {/* History Tab */}
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`relative flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold transition-all shrink-0 border-b-2 -mb-px ${
-            activeTab === 'history'
-              ? 'border-soso-brand text-soso-brand'
-              : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-600'
-          }`}
-        >
-          {t('Недавние')}
-        </button>
-
-        {/* Offline Tab */}
-        <button
-          onClick={() => setActiveTab('offline')}
-          className={`relative flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold transition-all shrink-0 border-b-2 -mb-px ${
-            activeTab === 'offline'
-              ? 'border-soso-brand text-soso-brand'
-              : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-zinc-600'
-          }`}
-        >
-          {t('Офлайн')}
-        </button>
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={activeTab === id}
+            onClick={() => setActiveTab(id)}
+            className={`shrink-0 px-4 py-2.5 text-sm font-semibold transition-colors border-b-2 -mb-px ${
+              activeTab === id
+                ? 'border-soso-brand text-soso-brand'
+                : 'border-transparent text-slate-500 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-600'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Quick Instant Search Filter Bar */}
@@ -298,7 +259,7 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
         <div className="space-y-4">
           {loadingPlaylists ? (
             <CatLoader message={t('Загружаем ваши плейлисты...')} size="md" className="py-20" />
-          ) : filteredPlaylists.length === 0 && searchQuery ? (
+          ) : visiblePlaylists.length === 0 && searchQuery ? (
             <div className="py-16 text-center space-y-2">
               <Search className="w-8 h-8 text-slate-400 dark:text-zinc-600 mx-auto" />
               <h3 className="text-sm font-bold text-slate-700 dark:text-zinc-300">
@@ -313,68 +274,89 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
           ) : (
             <VirtualCardGrid
               kind="playlists"
-              items={filteredPlaylists}
+              items={visiblePlaylists}
               itemKey={(pl) => String(pl.id)}
               label={t('Медиатека')}
               leading={
                 !searchQuery ? (
-                  <div
+                  <button
+                    type="button"
                     onClick={onOpenCreatePlaylist}
-                    className="group relative p-4 rounded-2xl bg-white/60 dark:bg-zinc-900/40 hover:bg-slate-100 dark:hover:bg-zinc-800/80 border-2 border-dashed border-slate-300 dark:border-zinc-700 hover:border-soso-brand dark:hover:border-soso-brand transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md flex flex-col items-center justify-center text-center min-h-[170px]"
+                    className="group relative w-full p-3 rounded-2xl bg-white/60 dark:bg-zinc-900/40 hover:bg-slate-100 dark:hover:bg-zinc-800/80 border-2 border-dashed border-slate-300 dark:border-zinc-700 hover:border-soso-brand dark:hover:border-soso-brand transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md flex flex-col items-center justify-center text-center"
                   >
-                    <div className="w-12 h-12 rounded-full bg-soso-brand/15 text-soso-brand flex items-center justify-center mb-2 group-hover:scale-110 transition-transform">
+                    <span className="w-12 h-12 rounded-full bg-soso-brand/15 text-soso-brand flex items-center justify-center mb-2 group-hover:scale-110 transition-transform">
                       <Plus className="w-6 h-6" />
-                    </div>
-                    <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">
+                    </span>
+                    <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">
                       {t('Новый плейлист')}
-                    </h3>
-                    <p className="text-[10px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
                       {t('Создать свою подборку')}
-                    </p>
-                  </div>
+                    </span>
+                  </button>
                 ) : undefined
               }
-              renderItem={(pl) => (
-                <div
-                  key={pl.id}
-                  onClick={() => onNavigate?.(`playlist_${pl.id}`, undefined, undefined, pl)}
-                  className="group relative p-3 rounded-2xl bg-white dark:bg-zinc-900/60 hover:bg-slate-100 dark:hover:bg-zinc-800/80 border border-slate-200/80 dark:border-zinc-800/80 transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md flex flex-col"
-                >
-                  <div className="relative aspect-square w-full rounded-xl overflow-hidden mb-3">
-                    {pl.cover_url ? (
-                      <img src={pl.cover_url} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <PlaylistCover className="w-full h-full object-cover" />
-                    )}
+              renderItem={(pl) =>
+                isSystemPlaylist(pl.id) ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate?.(`playlist_${pl.id}`, undefined, undefined, pl)}
+                    className={playlistCard + ' w-full text-left'}
+                  >
+                    <span className="block aspect-square w-full shrink-0 rounded-xl overflow-hidden mb-3">
+                      <PlaylistCover
+                        size="fill"
+                        disliked={pl.id === DISLIKED_PLAYLIST_ID}
+                        exclusions={pl.id === TASTE_EXCLUSIONS_PLAYLIST_ID}
+                        className="[&>svg]:size-1/3"
+                      />
+                    </span>
+                    <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white leading-5 group-hover:text-soso-brand">
+                      {pl.name}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    key={pl.id}
+                    onClick={() => onNavigate?.(`playlist_${pl.id}`, undefined, undefined, pl)}
+                    className={playlistCard}
+                  >
+                    <div className="relative aspect-square w-full rounded-xl overflow-hidden mb-3">
+                      {pl.cover_url ? (
+                        <img src={pl.cover_url} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <PlaylistCover size="fill" className="[&>svg]:size-1/3" />
+                      )}
 
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <div
-                        onClick={(e) => handlePlayPlaylist(e, pl)}
-                        className="w-11 h-11 rounded-full bg-soso-brand text-black flex items-center justify-center shadow-lg transform translate-y-2 group-hover:translate-y-0 transition-transform"
-                      >
-                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <div
+                          onClick={(e) => handlePlayPlaylist(e, pl)}
+                          className="w-11 h-11 rounded-full bg-soso-brand text-black flex items-center justify-center shadow-lg transform translate-y-2 group-hover:translate-y-0 transition-transform"
+                        >
+                          <Play className="w-5 h-5 fill-current ml-0.5" />
+                        </div>
                       </div>
+
+                      <button
+                        onClick={(e) => handleDeletePlaylist(e, pl.id)}
+                        aria-label={t('Удалить плейлист')}
+                        className="absolute top-2 right-2 z-20 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 bg-black/75 hover:bg-rose-600 text-white hover:scale-110"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
 
-                    <button
-                      onClick={(e) => handleDeletePlaylist(e, pl.id)}
-                      aria-label={t('Удалить плейлист')}
-                      className="absolute top-2 right-2 z-20 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 bg-black/75 hover:bg-rose-600 text-white hover:scale-110"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate group-hover:text-soso-brand transition-colors">
+                        {pl.name}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+                        {playlistDescription(pl.description) || t('Пользовательский плейлист')}
+                      </p>
+                    </div>
                   </div>
-
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate group-hover:text-soso-brand transition-colors">
-                      {pl.name}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                      {playlistDescription(pl.description) || t('Пользовательский плейлист')}
-                    </p>
-                  </div>
-                </div>
-              )}
+                )
+              }
             />
           )}
         </div>
@@ -692,7 +674,7 @@ export const MyMusicView: React.FC<MyMusicViewProps> = ({
                 title: h.title,
                 artist: { name: h.artist },
                 album: { id: 0, title: h.album || '', cover: h.cover_url || '' },
-                duration: h.duration || 180,
+                duration: h.duration || 0,
                 preview: '',
                 source: h.source || 'soundcloud',
               }))}

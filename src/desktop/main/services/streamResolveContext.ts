@@ -8,7 +8,7 @@ export function runStreamResolve<T>(signal: AbortSignal, task: () => T): T {
   signal.throwIfAborted();
   return scope.run(signal, task);
 }
-export function detachedStreamResolve<T>(task: () => T): T {
+function detachedStreamResolve<T>(task: () => T): T {
   return scope.run(undefined, task);
 }
 /** Own only the wait; bootstrap/recovery continues for its other callers. */

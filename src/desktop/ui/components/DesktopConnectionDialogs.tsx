@@ -12,7 +12,7 @@ export function DesktopConnectionDialogs() {
   const [request, setRequest] = useState<LanImportRequest | null>(null);
   const [connected, setConnected] = useState(0);
   useEffect(() => {
-    const api = window.electronAPI;
+    const api = window.desktopAPI;
     let active = true,
       received = false;
     const offRequest = api?.onLanImportRequest?.((value) => {
@@ -39,7 +39,7 @@ export function DesktopConnectionDialogs() {
       request={request}
       onRespond={async (accepted) => {
         if (!request) return;
-        const handled = await window.electronAPI?.respondLanImport?.(request.id, accepted);
+        const handled = await window.desktopAPI?.respondLanImport?.(request.id, accepted);
         if (handled) setRequest((current) => (current?.id === request.id ? null : current));
         else throw new Error(t('Запрос уже завершён. Отправьте медиатеку снова.'));
       }}
@@ -56,6 +56,7 @@ type Props = {
 
 function ConnectionDialog({ request, onRespond, onCloseSuccess }: Props) {
   useLocale();
+  const exporting = request?.direction === 'export';
   const dialog = useNativeModal();
   const id = useId();
   const busyRef = useRef(false);
@@ -108,11 +109,19 @@ function ConnectionDialog({ request, onRespond, onCloseSuccess }: Props) {
           <path d="M 15 33 C 18 36 22 40 25 43 C 27 45 27 45 29 42 C 34 36 39 29 44 23 C 46 21 48 19 50 17" />
         </svg>
       )}
-      <h2 id={`${id}-title`}>{request ? t('Принять медиатеку?') : t('Аккаунт подключён')}</h2>
+      <h2 id={`${id}-title`}>
+        {exporting
+          ? t('Отправить медиатеку?')
+          : request
+            ? t('Принять медиатеку?')
+            : t('Аккаунт подключён')}
+      </h2>
       <p id={`${id}-description`}>
-        {request
-          ? t('Телефон отправляет свою музыку на этот ПК.')
-          : t('Сессия YouTube сохранена. Можно возвращаться к музыке.')}
+        {exporting
+          ? t('Устройство запрашивает копию медиатеки этого ПК.')
+          : request
+            ? t('Телефон отправляет свою музыку на этот ПК.')
+            : t('Сессия YouTube сохранена. Можно возвращаться к музыке.')}
       </p>
       {request && (
         <>
@@ -130,7 +139,11 @@ function ConnectionDialog({ request, onRespond, onCloseSuccess }: Props) {
             ))}
           </div>
           <p className="soso-connection-note">
-            {t('Музыка добавится в медиатеку ПК. Совпадающие записи могут обновиться.')}
+            {exporting
+              ? t(
+                  'Разрешайте передачу только на своё устройство. Копия включает историю поиска и исключения из вкуса.',
+                )
+              : t('Музыка добавится в медиатеку ПК. Совпадающие записи могут обновиться.')}
           </p>
           <span className="soso-connection-device">
             {t('Устройство: ')}
@@ -155,7 +168,7 @@ function ConnectionDialog({ request, onRespond, onCloseSuccess }: Props) {
               disabled={busy}
               onClick={() => void respond(true)}
             >
-              {busy ? t('Подождите…') : t('Принять')}
+              {busy ? t('Подождите…') : exporting ? t('Отправить') : t('Принять')}
             </button>
           </>
         ) : (

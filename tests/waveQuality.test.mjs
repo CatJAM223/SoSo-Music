@@ -4,6 +4,7 @@ import { createWaveLearning } from '../src/shared/services/waveLearning.ts';
 import { mergeWaveProvenance } from '../src/shared/types/wavePolicy.ts';
 import {
   attributeWaveBatch,
+  readWaveRecommendation,
   markWaveLike,
   WaveQualityEpisode,
   summarizeWaveQuality,
@@ -37,7 +38,7 @@ test('Overlapping retrieval methods get one overlap event and leave method score
       [],
       emit,
       undefined,
-      { source: 'all', revision: 0, enabled: true },
+      { source: 'all', revision: 0 },
     );
     const episode = new WaveQualityEpisode(recommended, 'overlap-' + i, emit);
     episode.started();
@@ -115,5 +116,12 @@ test('Offer attribution records final queue positions and separates the new rank
   const [value] = attributeWaveBatch([track], 'default', [], (event) => events.push(event), [7]);
   assert.equal(value.waveRecommendation.rank, 7);
   assert.equal(events[0].rank, 7);
-  assert.equal(events[0].ranker, 'rust-sequence-v2');
+  assert.equal(events[0].ranker, 'rust-sequence-v3');
+});
+
+test('Stored recommendations keep their original ranker across upgrades', () => {
+  for (const ranker of ['rust-sequence-v1', 'rust-sequence-v2']) {
+    const stored = { id: 'old:0', ranker, mood: 'default', rank: 0, familiar: true };
+    assert.deepEqual(readWaveRecommendation(stored), stored);
+  }
 });

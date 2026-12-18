@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { fixture, ChromiumPage, network } = require('./browserFixture.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   http = require('node:http');
@@ -6,9 +6,6 @@ const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 const output = path.resolve(process.argv[2]),
   root = path.resolve(process.argv[3]);
-app.setPath('userData', path.join(output, 'profile'));
-app.disableHardwareAcceleration();
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 let stage = 'startup',
   relay,
   audioServer;
@@ -26,11 +23,10 @@ const deadline = setTimeout(() => {
 }, 160000);
 function cleanup(code) {
   clearTimeout(deadline);
-  for (const bridge of bridges) bridge.dispose();
-  for (const win of windows) if (!win.isDestroyed()) win.destroy();
+  for (const bridge of bridges) bridge.child.kill();
   relay?.kill();
   audioServer?.close();
-  app.exit(code);
+  fixture.exit(code);
 }
 function tone(seconds) {
   const rate = 12000,
@@ -52,7 +48,7 @@ function tone(seconds) {
     buffer.writeInt16LE(Math.round(Math.sin((i / rate) * Math.PI * 440) * 1000), 44 + i * 2);
   return buffer;
 }
-app.whenReady().then(async () => {
+fixture.start().then(async () => {
   try {
     const normalWav = tone(90);
     const shortWav = tone(3);
@@ -97,69 +93,54 @@ app.whenReady().then(async () => {
       });
     });
     const endpoint = `ws://127.0.0.1:${port}/`;
-    const { ListeningRooms } = require(path.join(output, 'bridge.cjs'));
-    const handlers = new Map();
-    ipcMain.handle('rooms:request', (event, request) =>
-      // Decoder regression uses a local relay; public transport has a dedicated test.
-      handlers.get(event.sender.id)(
-        event,
-        request.op === 'create' && !internetMode
-          ? { ...request, payload: { ...request.payload, mode: 'relay', relay: endpoint } }
-          : request,
-      ),
+    const { createPeer } = require('./roomPeer.cjs');
+    network.onBeforeRequest(({ url }, permit) =>
+      permit({
+        cancel: !(url.startsWith(audio + '/') || /^(file|data|blob):/.test(url)),
+      }),
     );
-    // Other native library/desktop calls remain isolated from the real user's data.
-    const preloadSource = fs.readFileSync(
-      path.join(root, 'src/shared/bridge/desktopApi.ts'),
-      'utf8',
-    );
-    const channels = new Set(
-      [...preloadSource.matchAll(/ipcRenderer\.invoke\(\s*['"]([^'"]+)['"]/g)].map(
-        (match) => match[1],
-      ),
-    );
-    for (const channel of channels)
-      if (channel !== 'rooms:request')
-        ipcMain.handle(channel, async () => {
-          if (channel === 'music:downloadAudioBuffer') return new Uint8Array(normalWav);
-          if (channel === 'app:getAvailableUpdate') return null;
-          return [];
-        });
     for (const role of ['host', 'guest']) {
-      const win = new BrowserWindow({
-        show: false,
-        width: 1100,
-        height: 820,
-        webPreferences: {
-          preload: path.join(output, 'preload.cjs'),
-          partition: 'room-playback-' + role,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          backgroundThrottling: false,
+      const page = new ChromiumPage({ width: 1100, height: 820 });
+      windows.push(page);
+      const bridge = createPeer(
+        path.join(root, 'build/native/soso-rooms' + (process.platform === 'win32' ? '.exe' : '')),
+        root,
+        (payload) => {
+          void page
+            .evaluate(
+              'window.dispatchEvent(new CustomEvent("room-session", {detail:' +
+                JSON.stringify(payload) +
+                '}))',
+            )
+            .catch(() => {});
         },
-      });
-      windows.push(win);
-      win.webContents.setAudioMuted(true);
-      win.webContents.session.webRequest.onBeforeRequest((details, reply) =>
-        reply({
-          cancel: !(
-            details.url.startsWith(audio + '/') || /^(file|data|blob|devtools):/.test(details.url)
-          ),
-        }),
+        35000,
       );
-      const bridge = new ListeningRooms();
       bridges.push(bridge);
-      bridge.register(
-        { handle: (channel, handler) => handlers.set(win.webContents.id, handler) },
-        () => win,
+      await page.exposeBinding('roomFixtureRequest', (_source, request) =>
+        bridge.request(
+          request.op,
+          request.op === 'create' && !internetMode
+            ? { ...request.payload, mode: 'relay', relay: endpoint }
+            : request.payload,
+        ),
       );
-      await win.loadFile(path.join(output, 'index.html'), {
+      await page.addInitScript(() => {
+        window.desktopAPI = {
+          listeningRoomRequest: (request) => window.roomFixtureRequest(request),
+          onListeningRoomSession(callback) {
+            const receive = (event) => callback(event.detail);
+            window.addEventListener('room-session', receive);
+            return () => window.removeEventListener('room-session', receive);
+          },
+        };
+      });
+      await page.loadFile(path.join(output, 'index.html'), {
         query: { role, relay: endpoint, audio },
       });
     }
     const [host, guest] = windows;
-    const js = (win, code) => win.webContents.executeJavaScript(code);
+    const js = (win, code) => win.evaluate(code);
     const wait = async (win, expression, label, budget = 12000) => {
       stage = label;
       const until = Date.now() + budget;
@@ -217,7 +198,7 @@ app.whenReady().then(async () => {
       'window.roomProbe.room.status==="connected"&&window.roomProbe.room.members.length===2',
       'guest join',
     );
-    check('two isolated renderers joined through real preload, IPC and Rust relay');
+    check('two isolated renderers joined through an isolated desktop bridge and Rust relay');
     assert.equal(await js(guest, 'Boolean(document.querySelector(".room-error"))'), false);
     check('invalid invitation can be corrected without restarting');
     const track = (id) => ({
@@ -364,6 +345,21 @@ app.whenReady().then(async () => {
       'host media end advances the unknown duration track',
     );
     check('a track with unknown duration advances on the host media end');
+    await command(host, { action: 'enqueue', song: roomSong(track('sc_room_failed')) });
+    await command(host, { action: 'enqueue', song: roomSong({ ...unknown, duration: 180 }) });
+    await command(host, { action: 'enqueue', song: roomSong(second) });
+    await command(host, { action: 'next' });
+    await wait(
+      guest,
+      'window.roomProbe.room.playback.track?.id==="sc_room_unknown" && window.roomProbe.room.playback.track.duration===3',
+      'failed host skips and corrects the catalog duration',
+    );
+    await wait(
+      guest,
+      'window.roomProbe.audio.currentTrack?.id==="sc_room_2" && window.roomProbe.audio.isPlaying',
+      'corrected track ends and advances',
+    );
+    check('failed host does not block the queue and placeholder durations use real audio length');
     if (internetMode) {
       await wait(host, 'window.roomProbe.audio.isPlaying', 'playback before host failure');
       await wait(guest, 'window.roomProbe.audio.isPlaying', 'guest playback before host failure');

@@ -1,33 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { pathToFileURL, fileURLToPath } from 'node:url';
-import path from 'node:path';
-import {
-  readLibraryPage,
-  readLibraryStats,
-  readLibraryPlaybackTracks,
-  readLibraryPlaybackRows,
-  readSavedAlbumIds,
-  readArtistMembership,
-  validateLibraryRequest,
-} from '../src/desktop/main/db/libraryPages.ts';
-const repo = process.env.SOSO_TEST_REPO || fileURLToPath(new URL('../', import.meta.url));
-const require = createRequire(path.join(repo, 'package.json'));
-const init = require('sql.js');
-const SQL = await init({ locateFile: () => require.resolve('sql.js/dist/sql-wasm.wasm') });
-const { initializeLibrarySchema } = await import(
-  pathToFileURL(path.join(repo, 'src/desktop/main/db/schema.ts'))
-);
-const { fixMojibake, decodeHtmlEntities } = await import(
-  pathToFileURL(path.join(repo, 'src/shared/utils/formatters.ts'))
-);
-const canonical = (value) => fixMojibake(decodeHtmlEntities(value));
-function fixture() {
-  const db = new SQL.Database();
-  initializeLibrarySchema(db);
-  return db;
-}
+import { openFixture as fixture } from './fixtures/library/nativeLibrary.ts';
 function track(db, id, title = 'ТЕСТ', artist = 'Артист', album = 'Альбом') {
   db.run(
     'INSERT INTO liked_tracks(deezer_id,title,artist,album,duration,liked_at) VALUES(?,?,?,?,?,?)',
@@ -44,8 +17,8 @@ test('Compact library queue preserves the ordered metadata of the object query',
       "UPDATE liked_tracks SET liked_at='2026-02-01', album_id='album', cover_url='https://fixture.invalid/cover.jpg' WHERE deezer_id='yt_b'",
     );
     for (const input of [{}, { sort: 'oldest' }, { query: 'альфа', sort: 'title' }]) {
-      const compact = readLibraryPlaybackRows(db, input);
-      const original = readLibraryPlaybackTracks(db, input, canonical);
+      const compact = db.query('db:getLibraryPlaybackRows', input);
+      const original = db.query('db:getLibraryPage', { kind: 'tracks', ...input }).items;
       assert.deepEqual(
         compact,
         original.map((row) => [
@@ -82,7 +55,7 @@ test('SQL paging: Cyrillic case-fold, literal wildcards, separate search fields'
       ['cde', []],
     ])
       assert.deepEqual(
-        readLibraryPage(db, { kind: 'tracks', query }, canonical).items.map((x) => x.deezer_id),
+        db.query('db:getLibraryPage', { kind: 'tracks', query }).items.map((x) => x.deezer_id),
         ids,
       );
   } finally {
@@ -102,7 +75,7 @@ test('SQL paging: deterministic tied dates and offset continuity, all sorts', ()
       const ids = [];
       let offset = 0;
       do {
-        const page = readLibraryPage(db, { kind: 'tracks', sort, offset, limit: 1 }, canonical);
+        const page = db.query('db:getLibraryPage', { kind: 'tracks', sort, offset, limit: 1 });
         assert.equal(page.total, 3);
         ids.push(...page.items.map((x) => x.deezer_id));
         offset = page.nextOffset;
@@ -110,7 +83,7 @@ test('SQL paging: deterministic tied dates and offset continuity, all sorts', ()
       assert.deepEqual(ids, sort === 'title' ? ['b', 'c', 'a'] : ['a', 'b', 'c']);
       assert.equal(new Set(ids).size, 3);
     }
-    assert.deepEqual(readLibraryPage(db, { kind: 'tracks', offset: 999 }, canonical).items, []);
+    assert.deepEqual(db.query('db:getLibraryPage', { kind: 'tracks', offset: 999 }).items, []);
   } finally {
     db.close();
   }
@@ -128,12 +101,12 @@ test('SQL paging: playlist canonical text, count is per page item, synthetic car
       'INSERT INTO playlist_tracks(playlist_id,track_deezer_id,title,artist,position) VALUES(?,?,?,?,?)',
       ['p1', 't', 'T', 'A', 0],
     );
-    const page = readLibraryPage(db, { kind: 'playlists', query: '& roll', limit: 1 }, canonical);
+    const page = db.query('db:getLibraryPage', { kind: 'playlists', query: '& roll', limit: 1 });
     assert.equal(page.total, 1);
     assert.equal(page.items[0].name, 'Rock & Roll');
     assert.equal(page.items[0].track_count, 1);
-    assert.equal(readLibraryPage(db, { kind: 'playlists', query: 'тест' }, canonical).total, 1);
-    assert.equal(readLibraryStats(db).playlists, 2);
+    assert.equal(db.query('db:getLibraryPage', { kind: 'playlists', query: 'тест' }).total, 1);
+    assert.equal(db.query('db:getLibraryStats').playlists, 2);
   } finally {
     db.close();
   }
@@ -148,9 +121,9 @@ test('SQL paging: compact membership preserves artist aliases; hero stats ignore
       'Artist',
     ]);
     db.run('INSERT INTO followed_artists(id,name) VALUES(?,?)', ['sc_artist', 'ИМЯ']);
-    assert.deepEqual(readSavedAlbumIds(db), ['sc_album']);
-    assert.deepEqual(readArtistMembership(db), [{ id: 'sc_artist', name: 'ИМЯ' }]);
-    const stats = readLibraryStats(db);
+    assert.deepEqual(db.query('db:getSavedAlbumIds'), ['sc_album']);
+    assert.deepEqual(db.query('db:getArtistMembership'), [{ id: 'sc_artist', name: 'ИМЯ' }]);
+    const stats = db.query('db:getLibraryStats');
     assert.deepEqual(stats, {
       tracks: 1,
       playlists: 0,
@@ -158,8 +131,8 @@ test('SQL paging: compact membership preserves artist aliases; hero stats ignore
       artists: 1,
       durationSeconds: 60,
     });
-    assert.equal(readLibraryPage(db, { kind: 'tracks', query: 'missing' }, canonical).total, 0);
-    assert.equal(readLibraryStats(db).tracks, 1);
+    assert.equal(db.query('db:getLibraryPage', { kind: 'tracks', query: 'missing' }).total, 0);
+    assert.equal(db.query('db:getLibraryStats').tracks, 1);
   } finally {
     db.close();
   }
@@ -169,12 +142,12 @@ test('SQL paging: explicit playback reads complete matching order beyond page 0'
   try {
     for (let i = 0; i < 205; i++) track(db, String(i).padStart(3, '0'), i % 2 ? 'Skip' : 'MATCH');
     assert.equal(
-      readLibraryPage(db, { kind: 'tracks', query: 'match', limit: 20 }, canonical).items.length,
+      db.query('db:getLibraryPage', { kind: 'tracks', query: 'match', limit: 20 }).items.length,
       20,
     );
-    const all = readLibraryPlaybackTracks(db, { query: 'match', sort: 'oldest' }, canonical);
+    const all = db.query('db:getLibraryPlaybackRows', { query: 'match', sort: 'oldest' });
     assert.equal(all.length, 103);
-    assert.equal(all.at(-1).deezer_id, '204');
+    assert.equal(all.at(-1)[0], '204');
   } finally {
     db.close();
   }
@@ -184,23 +157,28 @@ test('SQL paging: new database handles receive Unicode functions; malformed IPC 
     const db = fixture();
     try {
       track(db, 't');
-      assert.equal(readLibraryPage(db, { kind: 'tracks', query: 'тест' }, canonical).total, 1);
+      assert.equal(db.query('db:getLibraryPage', { kind: 'tracks', query: 'тест' }).total, 1);
     } finally {
       db.close();
     }
   }
-  for (const request of [
-    null,
-    [],
-    { kind: '__proto__' },
-    { kind: 'tracks', sort: 'DROP TABLE liked_tracks' },
-    { kind: 'tracks', query: 42 },
-    { kind: 'tracks', query: 'x'.repeat(513) },
-    { kind: 'tracks', limit: 0 },
-    { kind: 'tracks', limit: 201 },
-    { kind: 'tracks', offset: -1 },
-    { kind: 'tracks', offset: Infinity },
-  ])
-    assert.throws(() => validateLibraryRequest(request));
-  assert.throws(() => readLibraryStats(null), /not initialized/);
+  const db = fixture();
+  try {
+    for (const request of [
+      null,
+      [],
+      { kind: '__proto__' },
+      { kind: 'tracks', sort: 'DROP TABLE liked_tracks' },
+      { kind: 'tracks', query: 42 },
+      { kind: 'tracks', query: 'x'.repeat(513) },
+      { kind: 'tracks', limit: 0 },
+      { kind: 'tracks', limit: 201 },
+      { kind: 'tracks', offset: -1 },
+      { kind: 'tracks', offset: Infinity },
+    ])
+      assert.throws(() => db.query('db:getLibraryPage', request));
+  } finally {
+    db.close();
+  }
+  assert.throws(() => db.query('db:getLibraryStats'), /closed/);
 });

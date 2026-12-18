@@ -4,7 +4,6 @@ import {
   THEME_OPTIONS,
   ACCENT_COLOR_OPTIONS,
   EASTER_EGG_THEME_OPTION,
-  resolveAdaptiveTheme,
 } from '../src/shared/context/themeData.ts';
 
 test('Theme System: Weather Preset is registered with clear and rain modes', () => {
@@ -51,52 +50,4 @@ test('Theme System: Black Hole preset is registered as a secret easter egg theme
     EASTER_EGG_THEME_OPTION.badge?.includes('Event Horizon'),
     'Badge should indicate the event horizon',
   );
-});
-
-test('Theme System: Adaptive theme resolution maps tracks to aesthetic presets', () => {
-  assert.strictEqual(resolveAdaptiveTheme(null), null);
-  assert.strictEqual(resolveAdaptiveTheme(undefined), null);
-
-  // Metal / Phonk -> blackhole
-  const heavy = resolveAdaptiveTheme({
-    title: 'Murder In My Mind',
-    artist: 'Kordhell',
-    genre: 'phonk',
-  });
-  assert.deepStrictEqual(heavy, { preset: 'blackhole' });
-
-  const metal = resolveAdaptiveTheme({
-    title: 'Master of Puppets',
-    artist: 'Metallica',
-    genre: 'Heavy Metal',
-  });
-  assert.deepStrictEqual(metal, { preset: 'blackhole' });
-
-  // Anime / J-Pop -> sakura
-  const anime = resolveAdaptiveTheme({ title: 'Sparkle', artist: 'RADWIMPS', genre: 'Anime OST' });
-  assert.deepStrictEqual(anime, { preset: 'sakura' });
-
-  // Chill / Lo-Fi -> weather clear
-  const lofi = resolveAdaptiveTheme({
-    title: 'Afternoon Coffee',
-    artist: 'Chillhop Music',
-    genre: 'Lo-Fi',
-  });
-  assert.deepStrictEqual(lofi, { preset: 'weather', weatherMode: 'clear' });
-
-  // Rainy / Storm -> weather rain
-  const rainy = resolveAdaptiveTheme({
-    title: 'Rainy Night In Tokyo',
-    artist: 'Lofi Sleep',
-    genre: 'Ambient',
-  });
-  assert.deepStrictEqual(rainy, { preset: 'weather', weatherMode: 'rain' });
-
-  // Standard pop / unknown -> default
-  const pop = resolveAdaptiveTheme({
-    title: 'Blinding Lights',
-    artist: 'The Weeknd',
-    genre: 'Pop',
-  });
-  assert.deepStrictEqual(pop, { preset: 'default' });
 });

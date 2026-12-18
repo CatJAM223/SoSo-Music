@@ -1,7 +1,67 @@
 # Changelog
 
+### [5.1.0] — 2026-12-18
+
+[Подробное описание на русском](docs/releases/v5.1.0.md) · [Compare with v5.0.0](https://github.com/CatJAM223/SoSo-Music/compare/v5.0.0...v5.1.0)
+
+This release includes the 5.0.1 and 5.0.2 changes listed below. The previous published desktop release was 5.0.0.
+
+#### My Wave
+
+- Choose a mode from a record cabinet, swap the cabinet and turntable, and switch between SoundCloud, YouTube Music and both catalogs. Each record explains its mix of familiar and new music.
+- Flow follows the preceding style, Discover gives new artists more of the opening slots, and Mix changes styles. Energy and Chill use matching library genres and track characteristics.
+- Space out repeat artists, including featured artists, across queue refills. Use local listening patterns, tempo and energy when choosing between similar candidates.
+- Hide a recording for a week or 30 days, or exclude it from just the active mode. Undo a rule or restore the track later. Linked uploads share feedback across restarts.
+- Keep pauses, restarts and playback failures distinct from skips. A late dislike no longer gives the artist a positive signal from the same play.
+
+#### Library, search and playlists
+
+- Pin playlists, search their names and switch to a compact sidebar. Sort by name or track count in either direction. Keep the results visible when the search and sorting controls are open together.
+- Select multiple tracks with Ctrl or Shift. Play a selection, move it as a group in manual order or remove it from a personal playlist with an undo option.
+- Filter a playlist by track title, artist or album. Sort by title, artist or duration and return to the saved order.
+- Review dislikes separately from tracks excluded from the taste profile. Select an alternate source directly in combined search results without merging library records.
+- Keep more playlist rows visible in short windows and limit cover sizes on wide screens.
+
+#### Playback, karaoke and rooms
+
+- Apply a common loudness target of −16 to −14 LUFS with peak protection. Keep the startup deadline across stream replacements and retry early seeks when the decoder is ready.
+- Cancel pending loads on pause. Ignore late playback and queue responses after a selection changes, including repeated entries for the same recording.
+- Download offline audio through the native service. Migrate existing browser audio on first access and clean up unfinished downloads after cancellation.
+- Render the karaoke screen and its timeline in Rust and WebAssembly. Preserve syllable timing, duet parts and instrumental breaks. Return to the current line after scrolling through the lyrics.
+- Keep guitar tabs available if chord lookup fails. Ignore stale results after a track change and prefer official clips over covers and audio-only uploads.
+- Vote to skip the current room entry, withdraw a vote and see server round-trip time. A strict majority advances the queue. Votes reset when the entry changes.
+
+#### Windows, data and compatibility
+
+- Enable Private mode in Settings → Overview and fully restart the player. Local playback and history remain available. Online providers, network sharing, new playback logs and update checks are disabled. Discord has its own setting.
+- Keep three rotating SQLite backups and take a separate snapshot before import. Validate backups before recovery. Abort the import if the snapshot cannot be created.
+- Protect the Last.fm key with Windows DPAPI for the current user. Grant access to individual wallpaper files through the file picker. Previously selected local backgrounds may need to be selected again.
+- Pair over HTTPS using an SM2 QR code and confirm each transfer on the PC. Older clients can use JSON export. Transfers include search history and taste exclusions and omit downloaded music and account cookies.
+
+#### Development
+
+- Split playback, catalog and settings code into smaller modules. Move SoundCloud parsing, library queries, offline storage and lyrics lookup into Rust services.
+- Build the karaoke module with a pinned wasm-bindgen CLI. Add regression coverage for queue races, recommendation feedback, library recovery and the desktop interface.
+
+### [5.0.2] — 2026-12-13
+
+- Count new plays after 30 seconds or half the track, whichever comes first. Short skips still contribute listening time.
+- Keep weekly statistics and charts when listening history is cleared. Preserve previously counted sessions.
+- Credit repeats after playback reaches the threshold again. Split listening time across local midnight and refresh the last track while settings are open.
+- Group artist names regardless of case, including Cyrillic, and combine verified recording aliases in listening statistics.
+
+### [5.0.1] — 2026-12-12
+
+- Normalize tracks against a common loudness range and limit output peaks.
+- Access the built-in Disliked playlist from My Music → Playlists.
+- Read and summarize library genres in Rust and SQLite, preserving cached Last.fm results.
+- Parse SoundCloud tracks in Rust and batch catalog conversion for search, suggestions, playlists and artist pages.
+- Route My Wave and recommendation library reads through the native SQLite queries.
+
 ### [5.0.0] — 2026-12-09
 
+- Use Tauri for Linux Debian and AppImage releases and run interface fixtures in Chromium.
+- Allocate My Wave artist search slots in the Rust compute core.
 - Run the Windows desktop player on Tauri and WebView2 with Rust managing windows, the overlay, tray controls, global shortcuts, local media access and update checks.
 - Store the media library directly in SQLite through Rust, with backup recovery for existing libraries. Move queue policy, lyrics processing, parts of playback and My Wave calculations into the shared Rust core.
 - Play eligible YouTube streams for the requested video in the app. Preserve media types through the local streaming server and distinguish account or provider errors from player failures.
@@ -83,7 +143,7 @@
 - Share a bounded startup deadline across URL resolution and automatic retries; reset it when playback starts.
 - Reject partial, truncated and error-document responses before caching audio. Preserve prefetch cache behavior and bound concurrent transfers.
 - Cancel offline operations through URL resolution, transfer and fallback when their track is removed or the cache is cleared.
-- Fix Electron manual-redirect downloads without a document origin.
+- Fix downloads with manual redirects without a document origin.
 - Save progressive offline audio directly to private files with atomic completion, cancellation cleanup and local range playback. Keep existing IndexedDB downloads readable; HLS continues to use bounded segment assembly.
 
 ### [4.0.0] — 2026-11-01
@@ -160,7 +220,7 @@
 - Follow artist release, video and album continuations; remove the ten-release catalog cap, filter unrelated search results and clear stale artist data on navigation.
 - Group releases and assign SoundCloud album membership by recording/release IDs to avoid mixing same-title songs and albums.
 
-- Update Electron to 45, React to 19, Vite to 8, Tailwind CSS to 4, electron-builder to 26 and the native TypeScript checker to 7; refresh playback, database, icon and build dependencies.
+- Update React to 19, Vite to 8, Tailwind CSS to 4 and the native TypeScript checker to 7; refresh playback, database, icon and build dependencies.
 - Migrate Tailwind utilities, PostCSS, React refs/inert attributes and Rolldown chunk configuration; retain the supported TypeScript 6 compiler API for code-analysis tools.
 
 - Apply recording normalization in the shared audio graph so quiet recordings receive their full correction at high slider levels; preserve crossfade envelopes, guard boosted peaks and let the capture stream settle before analysis.
@@ -178,7 +238,7 @@
 - Improve SoundCloud delivery-domain support, artist catalog pagination, album matching and propagation of network errors.
 - Cancel superseded provider searches and show partial results with retry controls when a provider fails.
 - Simplify My Music and playlist headers, show subtle sidebar track counts and align total duration above the duration column.
-- Identify window roles and private process memory in runtime diagnostics; expand native Electron, playback and regression checks.
+- Identify window roles and private process memory in runtime diagnostics; expand native desktop, playback and regression checks.
 - Publish portable Windows x64 builds in both ZIP and 7z formats with SHA-256 checksums.
 
 ### [3.2.0]
@@ -191,9 +251,9 @@
 
 - Save local native crash dumps, main/child-process errors, session exit status and bounded memory diagnostics. Recover the main renderer with a retry budget; verify real renderer and main-process crashes in an isolated profile.
 
-- Run the full Electron/UI suite and integration sensitivity checks in CI and before releases. Verify real main/preload wiring, wallpaper decoding/seek/restart, foreign-window rejection and browser CSP enforcement; check the production YouTube adapter after building. Replace inline boot JavaScript with local assets and hash the development React Refresh preamble.
+- Run the full desktop UI suite and integration sensitivity checks in CI and before releases. Verify real main/preload wiring, wallpaper decoding/seek/restart, foreign-window rejection and browser CSP enforcement; check the production YouTube adapter after building. Replace inline boot JavaScript with local assets and hash the development React Refresh preamble.
 
-- Restrict local wallpapers to picker-approved file capabilities, upgrade Electron to 44.9.0, and cancel concurrent LAN starts safely. Reselect an existing wallpaper once after upgrading.
+- Restrict local wallpapers to picker-approved file capabilities and cancel concurrent LAN starts safely. Reselect an existing wallpaper once after upgrading.
 
 - Restore overlays from actual native visibility without moving them to the cursor display; recreate a failed renderer on the next toggle. Use a full-window update backdrop with a smaller announcement card.
 - Refresh SoundCloud snippet links before playback and recover once through another rendition; closing or pausing prevents stale preview callbacks from restarting audio. Remove library item counters from My Music tabs.

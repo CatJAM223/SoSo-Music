@@ -1,18 +1,36 @@
-import type { BindParams, QueryExecResult, Statement } from 'sql.js';
+import type { LibraryTasteSummary } from '../../../shared/types/libraryTaste.ts';
+import type { FollowedArtist, LikedTrack } from '../../../shared/types/index.ts';
+import type { TastePolicySnapshot } from '../../../shared/types/tastePolicy.ts';
+import type { LibraryTasteTrack } from '../../../shared/utils/libraryTaste.ts';
 
-export type LibraryCursor = Pick<Statement, 'bind' | 'step' | 'get' | 'getAsObject' | 'free'>;
+export type SqlValue = string | number | null | Uint8Array;
+export type BindParams = SqlValue[] | Record<string, SqlValue>;
+export type QueryExecResult = { columns: string[]; values: SqlValue[][] };
+export interface LibraryCursor {
+  bind(params?: BindParams): boolean;
+  step(): boolean;
+  get(params?: BindParams): SqlValue[];
+  getAsObject(params?: BindParams): Record<string, SqlValue>;
+  free(): boolean;
+}
+
+export interface NativeLibraryReads {
+  'tastePolicy:get': TastePolicySnapshot;
+  'db:getLikedTracks': LikedTrack[];
+  'db:getDislikedTrackIds': string[];
+  'db:getFollowedArtists': FollowedArtist[];
+}
 
 export interface LibraryDatabase {
-  run(sql: string, params?: BindParams): void;
   exec(sql: string, params?: BindParams): QueryExecResult[];
   prepare(sql: string, params?: BindParams): LibraryCursor;
-  getRowsModified(): number;
+  readLocal?<K extends keyof NativeLibraryReads>(command: K): NativeLibraryReads[K];
   close(): void;
-  // SQL.js registers its functions and exports its snapshot through the legacy host.
-  create_function?(name: string, fn: (...args: any[]) => any): void;
-  export?(): Uint8Array;
 }
 
-export interface LibraryDriver {
-  open(file: string): { database: LibraryDatabase; recovered: boolean; backup: () => void };
+export interface TasteDatabase extends LibraryDatabase {
+  libraryTasteSummary(): LibraryTasteSummary;
+  libraryTasteCandidates(): LibraryTasteTrack[];
 }
+
+export type NativeLibraryReader = Required<TasteDatabase>;

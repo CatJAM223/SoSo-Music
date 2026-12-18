@@ -13,6 +13,7 @@ import { generateInitialsAvatarUri } from '../../../shared/utils/placeholder';
 import { useArtistSearchAlbums } from '../../../shared/hooks/useArtistSearchAlbums';
 import { SearchAlbumResults } from '../../../shared/components/SearchAlbumResults';
 import { runProgressiveSearch, type SearchSnapshot } from '../../../shared/utils/progressiveSearch';
+import { searchSources } from '../../../shared/utils/searchSources';
 import { useAudioControls } from '../../../shared/context/AudioContext';
 import { platformBridge } from '../../../shared/bridge/platformBridge';
 import type { SearchPageState } from '../navigationHistory';
@@ -65,6 +66,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [selectedSource, setSelectedSource] = useState<MusicSource>(initialState?.source || 'all');
   const [recentQueries, setRecentQueries] = useState<SearchHistoryItem[]>([]);
   const [snapshot, setSnapshot] = useState<SearchSnapshot | undefined>(initialState?.snapshot);
+  const [showOtherSources, setShowOtherSources] = useState(initialState?.showOtherSources ?? false);
   const failures = snapshot?.failures || [];
   const searchController = useRef<AbortController | null>(null);
   const albums = useArtistSearchAlbums(query, artists, results, true, selectedSource);
@@ -86,8 +88,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
       source: selectedSource,
       completed,
       snapshot,
+      showOtherSources,
     });
-  }, [query, draft, results, artists, selectedSource, completed, snapshot, onStateChange]);
+  }, [
+    query,
+    draft,
+    results,
+    artists,
+    selectedSource,
+    completed,
+    snapshot,
+    showOtherSources,
+    onStateChange,
+  ]);
 
   const loadRecentQueries = useCallback(async () => {
     try {
@@ -117,11 +130,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
         setArtists([]);
       }
       try {
-        if (window.electronAPI) {
+        if (window.desktopAPI) {
           await runProgressiveSearch(
             searchQuery,
             sourceToUse,
-            window.electronAPI,
+            window.desktopAPI,
             (snapshot) => {
               if (currentReqId !== searchReqIdRef.current) return;
               setResults(snapshot.tracks);
@@ -161,6 +174,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   }, [initialQuery, performSearch]);
 
   const handleSearchSubmit = (newQuery: string) => {
+    setShowOtherSources(false);
     setQuery(newQuery);
     setDraft(newQuery);
     if (!newQuery.trim()) {
@@ -184,22 +198,47 @@ export const SearchView: React.FC<SearchViewProps> = ({
   };
 
   const hasResults = results.length > 0 || artists.length > 0 || albums.length > 0;
+  const { primary, alternatives } = React.useMemo(
+    () => searchSources(results, selectedSource === 'all' ? snapshot : undefined, youtubeDisabled),
+    [results, selectedSource, snapshot, youtubeDisabled],
+  );
+  const expanded = showOtherSources && alternatives.size > 0;
+  const displayed = expanded
+    ? primary.flatMap((hit) => (alternatives.has(hit) ? [hit, alternatives.get(hit)!] : [hit]))
+    : primary;
+  function playSearchResult(selected: Track) {
+    const queue = primary.map((hit) => (alternatives.get(hit) === selected ? selected : hit));
+    playTrack(selected, queue, false, undefined, { kind: 'search' });
+  }
 
   const trackResults = results.length > 0 && (
     <div className="space-y-3">
-      <div className="flex items-center justify-between text-xs text-slate-600 dark:text-zinc-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400">
         <div className="flex items-center gap-2">
           <Music className="w-4 h-4 text-soso-brand" />
           <h2 className="text-base md:text-lg font-black text-slate-900 dark:text-white tracking-tight">
             {t('Треки')}
           </h2>
         </div>
+        {alternatives.size > 0 && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            className="ml-auto rounded-full border border-slate-200 px-3 py-1.5 font-semibold hover:border-soso-brand dark:border-zinc-700"
+            onClick={() => setShowOtherSources(!expanded)}
+          >
+            {expanded
+              ? t('Скрыть другие источники')
+              : t('Показать другие источники (+{0})', alternatives.size)}
+          </button>
+        )}
         <span className="font-mono font-semibold">
-          {results.length} {t(' треков')}
+          {displayed.length} {t(' треков')}
         </span>
       </div>
       <TrackTable
-        tracks={results}
+        tracks={displayed}
+        onPlayTrack={expanded ? playSearchResult : undefined}
         onOpenAddToPlaylist={onOpenAddToPlaylist}
         onNavigateToArtist={onNavigateToArtist}
         onNavigateToAlbum={onNavigateToAlbum}

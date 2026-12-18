@@ -827,11 +827,14 @@ input.settings-switch:checked::before {
 }
 
 /* Service and storage details. */
+.settings-info-block,
+.settings-about .settings-row-copy > span {
+  color: var(--settings-muted);
+  font-size: 13px;
+}
 .settings-info-block {
   padding: 15px 0;
-  color: var(--settings-muted);
   border-bottom: 1px solid var(--settings-line);
-  font-size: 13px;
 }
 .settings-info-block p + p {
   margin-top: 7px;
@@ -1007,6 +1010,16 @@ input.settings-switch:checked::before {
   white-space: normal;
   font-size: 14px;
   color: var(--settings-text);
+}
+@media (min-width: 641px) and (max-height: 720px) {
+  .settings-redesign .settings-tabs {
+    gap: 3px;
+    padding-block: 10px;
+  }
+  .settings-redesign .settings-tabs button {
+    min-height: 40px;
+    padding-block: 8px;
+  }
 }
 .settings-redesign .settings-tabs button svg {
   flex-shrink: 0;

@@ -1,6 +1,7 @@
 import { useLocale } from '../../../shared/i18n/useLocale';
 import { t } from '../../../shared/i18n/locale';
-import React, { useState, useEffect, useRef } from 'react';
+import type React from 'react';
+import { useVirtualViewport } from '../hooks/useVirtualViewport';
 import { Track } from '../../../shared/types';
 import type { NavigateToArtist } from '../../../shared/types/artistNavigation';
 import type { PlaybackOrigin } from '../../../shared/types/tastePolicy';
@@ -13,6 +14,8 @@ interface TrackTableProps {
   playlistContext?: Track[];
   playbackOrigin?: PlaybackOrigin;
   onPlayTrack?: (track: Track) => void;
+  onRemoveTrack?: (track: Track) => void;
+  selectedIds?: ReadonlySet<string>;
   preparingTrackId?: string;
   onNavigateToArtist?: NavigateToArtist;
   onNavigateToAlbum?: (album: any) => void;
@@ -21,7 +24,8 @@ interface TrackTableProps {
   showChartRanks?: boolean;
 }
 
-const ROW_HEIGHT = 56;
+const ROW_GAP = 4;
+const ROW_STRIDE = 56 + ROW_GAP;
 const OVERSCAN = 12;
 
 export const TrackTable: React.FC<TrackTableProps> = ({
@@ -30,6 +34,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   playlistContext,
   playbackOrigin,
   onPlayTrack,
+  onRemoveTrack,
+  selectedIds,
   preparingTrackId,
   onNavigateToArtist,
   onNavigateToAlbum,
@@ -38,44 +44,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   showChartRanks = false,
 }) => {
   useLocale();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(800);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || tracks.length <= 40) return;
-
-    const scrollParent = container.closest('main') || window;
-
-    let rafId: number;
-    const handleScroll = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        if (!containerRef.current) return;
-        if (scrollParent === window) {
-          const rect = containerRef.current.getBoundingClientRect();
-          setScrollTop(Math.max(0, -rect.top));
-          setViewportHeight(window.innerHeight);
-        } else {
-          const scrollEl = scrollParent as HTMLElement;
-          const containerRect = containerRef.current.getBoundingClientRect();
-          const parentRect = scrollEl.getBoundingClientRect();
-          setScrollTop(Math.max(0, parentRect.top - containerRect.top));
-          setViewportHeight(scrollEl.clientHeight);
-        }
-      });
-    };
-
-    handleScroll();
-    scrollParent.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleScroll, { passive: true });
-    return () => {
-      cancelAnimationFrame(rafId);
-      scrollParent.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleScroll);
-    };
-  }, [tracks.length]);
+  const shouldVirtualize = tracks.length > 40;
+  const { ref, scroll, viewport } = useVirtualViewport(shouldVirtualize);
 
   if (tracks.length === 0) {
     return (
@@ -85,19 +55,16 @@ export const TrackTable: React.FC<TrackTableProps> = ({
     );
   }
 
-  const shouldVirtualize = tracks.length > 40;
-  const startIndex = shouldVirtualize
-    ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)
-    : 0;
+  // Filtering can shorten the list before the browser clamps its scroll position.
+  const offset = Math.min(scroll, Math.max(0, tracks.length * ROW_STRIDE - viewport));
+  const startIndex = shouldVirtualize ? Math.max(0, Math.floor(offset / ROW_STRIDE) - OVERSCAN) : 0;
   const endIndex = shouldVirtualize
-    ? Math.min(tracks.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN)
+    ? Math.min(tracks.length, Math.ceil((offset + viewport) / ROW_STRIDE) + OVERSCAN)
     : tracks.length;
   const visibleTracks = shouldVirtualize ? tracks.slice(startIndex, endIndex) : tracks;
-  const topPadding = shouldVirtualize ? startIndex * ROW_HEIGHT : 0;
-  const bottomPadding = shouldVirtualize ? (tracks.length - endIndex) * ROW_HEIGHT : 0;
 
   return (
-    <div ref={containerRef} className="w-full">
+    <div className="w-full">
       {/* Table Header (Desktop only) */}
       <div
         className={`track-grid ${hideAlbumColumn ? 'track-grid--no-album' : ''} hidden items-center gap-4 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800/80 mb-2`}
@@ -121,12 +88,15 @@ export const TrackTable: React.FC<TrackTableProps> = ({
         </div>
       </div>
 
-      {/* Track Rows */}
+      {/* Keep the scroll extent stable while React replaces the visible rows. */}
       <div
-        className="space-y-1"
+        ref={ref}
+        className="grid grid-cols-1 content-start"
         style={{
-          paddingTop: topPadding > 0 ? `${topPadding}px` : undefined,
-          paddingBottom: bottomPadding > 0 ? `${bottomPadding}px` : undefined,
+          rowGap: ROW_GAP,
+          height: shouldVirtualize ? tracks.length * ROW_STRIDE - ROW_GAP : undefined,
+          paddingTop: startIndex * ROW_STRIDE,
+          overflowAnchor: shouldVirtualize ? 'none' : undefined,
         }}
       >
         {visibleTracks.map((track, i) => {
@@ -144,6 +114,8 @@ export const TrackTable: React.FC<TrackTableProps> = ({
               playlistContext={playlistContext || tracks}
               playbackOrigin={playbackOrigin}
               onPlayTrack={onPlayTrack}
+              selectedIds={selectedIds}
+              onRemoveTrack={onRemoveTrack}
               isPreparingPlayback={preparingTrackId === String(track.id)}
               onNavigateToArtist={onNavigateToArtist}
               onNavigateToAlbum={onNavigateToAlbum}

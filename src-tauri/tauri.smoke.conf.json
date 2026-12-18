@@ -1,0 +1,8 @@
+{
+  "identifier": "com.sosomusic.app.smoke",
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": [] }
+    }
+  }
+}

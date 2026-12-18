@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 const track = {
   id: 'yt_data_safe',
   title: 'Preserved song',
@@ -15,30 +15,28 @@ const track = {
 };
 function directory(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'soso-data-safety-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  t.mock.method(console, 'error', () => {});
+  t.connections = new Set();
+  t.after(() => {
+    for (const db of t.connections) db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   return { root, file: path.join(root, 'library.sqlite') };
 }
 async function database(t, file = ':memory:') {
   const db = new DatabaseManager(file);
-  db.save = () => {};
-  t.after(() => {
-    if (db.saveDebounceTimer) clearTimeout(db.saveDebounceTimer);
-    db.db?.close();
-    db.db = null;
-  });
-  await db.init();
+  db.init();
+  t.connections.add(db.db);
   return db;
 }
 async function seeded(t, file) {
-  const db = await database(t);
+  const db = await database(t, file);
   const storedTrack = { ...track, deezer_id: track.id, artist: track.artist.name, album: '' };
   db.toggleLikeTrack(storedTrack);
   const playlist = db.createPlaylist('Library survives restart');
   db.addTrackToPlaylist(playlist.id, storedTrack);
   db.recordPlaybackSession({ sessionId: 'heard', track, playedSeconds: 31, completed: true });
-  db.dbFilePath = file;
-  db.saveSync();
+  db.flushPending();
+  db.db.close();
   return db;
 }
 function assertLibrary(db) {
@@ -58,11 +56,12 @@ test('A valid saved database restarts with likes, playlists and measured listeni
 
 test('Opening a v1 library adds missing columns and keeps the existing data', async (t) => {
   const { file } = directory(t);
-  const legacy = await seeded(t, file);
+  await seeded(t, file);
+  const legacy = await database(t, file);
   legacy.db.run('ALTER TABLE liked_tracks DROP COLUMN album_id;');
   legacy.db.run('ALTER TABLE playlists DROP COLUMN cover_url;');
   legacy.db.run('PRAGMA user_version = 1;');
-  fs.writeFileSync(file, legacy.db.export());
+  legacy.db.close();
 
   const reopened = await database(t, file);
   assertLibrary(reopened);
@@ -72,18 +71,16 @@ test('Opening a v1 library adds missing columns and keeps the existing data', as
 });
 test('Quit skips a clean library and flushes the last pending change without a new revision', async (t) => {
   const { file } = directory(t);
-  const db = new DatabaseManager(file);
-  await db.init();
-  t.after(() => db.db?.close());
-  const exportDb = t.mock.method(db.db, 'export');
+  const db = await database(t, file);
   const before = db.getChangeRevision();
-  db.saveSync(true);
-  assert.equal(exportDb.mock.callCount(), 0);
+  const original = fs.statSync(file + '.bak', { bigint: true });
+  db.flushPending();
+  assert.equal(fs.statSync(file + '.bak', { bigint: true }).mtimeNs, original.mtimeNs);
   assert.equal(db.getChangeRevision(), before);
   db.toggleLikeTrack({ ...track, deezer_id: track.id, artist: track.artist.name, album: '' });
   const dirty = db.getChangeRevision();
-  db.saveSync(true);
-  assert.equal(exportDb.mock.callCount(), 1);
+  db.flushPending();
+  assert.equal((await database(t, file + '.bak')).isTrackLiked(track.id), true);
   assert.equal(db.getChangeRevision(), dirty);
   assert.equal((await database(t, file)).getLikedTracks()[0].deezer_id, track.id);
 });
@@ -117,12 +114,8 @@ test('Corrupt database without a backup rejects initialization and never overwri
   const original = Buffer.from('do not erase');
   fs.writeFileSync(file, original);
   const db = new DatabaseManager(file);
-  const reported = [];
-  db.setPersistenceErrorHandler((error) => reported.push(error.message));
-  await assert.rejects(db.init(), /Исходные файлы сохранены/);
-  assert.equal(db.db, null);
-  assert.equal(db.getPersistenceStatus().state, 'error');
-  assert.equal(reported.length, 1);
+  assert.throws(() => db.init(), /SQLite|database/i);
+  assert.throws(() => db.init(), /SQLite|database/i);
   assert.deepEqual(fs.readFileSync(file), original);
   assert.deepEqual(fs.readdirSync(root), ['library.sqlite']);
 });
@@ -136,8 +129,7 @@ test('Truncated and header-only database files are not mistaken for a new empty 
   ]) {
     fs.writeFileSync(file, original);
     const db = new DatabaseManager(file);
-    await assert.rejects(db.init());
-    assert.equal(db.db, null);
+    assert.throws(() => db.init());
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(fs.readdirSync(root), ['library.sqlite']);
   }
@@ -149,132 +141,47 @@ test('Two damaged snapshots fail safely without rewriting either primary or back
     backup = Buffer.from('bad backup');
   fs.writeFileSync(file, primary);
   fs.writeFileSync(file + '.bak', backup);
-  await assert.rejects(new DatabaseManager(file).init());
+  assert.throws(() => new DatabaseManager(file).init());
   assert.deepEqual(fs.readFileSync(file), primary);
   assert.deepEqual(fs.readFileSync(file + '.bak'), backup);
 });
 
-test('Failure to preserve the damaged original prevents recovery from replacing it', async (t) => {
+test('A real schema migration error leaves committed data untouched', async (t) => {
   const { file } = directory(t);
   await seeded(t, file);
-  const damaged = Buffer.from('preserve');
-  fs.writeFileSync(file, damaged);
-  t.mock.method(fs, 'copyFileSync', () => {
-    throw new Error('simulated full disk');
-  });
-  await assert.rejects(new DatabaseManager(file).init());
-  assert.deepEqual(fs.readFileSync(file), damaged);
-});
-
-test('Schema migration failure leaves the existing compatible snapshot intact', async (t) => {
-  const { file } = directory(t);
-  await seeded(t, file);
-  const original = fs.readFileSync(file);
-  const db = new DatabaseManager(file);
-  db.initSchema = () => {
-    throw new Error('migration failed');
-  };
-  await assert.rejects(db.init());
-  assert.equal(db.db, null);
-  assert.deepEqual(fs.readFileSync(file), original);
-});
-
-test('Backup write failure cannot replace the prior primary snapshot or report a successful save', async (t) => {
-  const { root, file } = directory(t);
-  const db = await seeded(t, file);
-  const original = fs.readFileSync(file),
-    backup = fs.readFileSync(file + '.bak');
-  db.recordPlaybackSession({ sessionId: 'heard', track, playedSeconds: 50 });
-  db.lastBackupAt = 0;
-  const write = fs.promises.writeFile;
-  t.mock.method(fs.promises, 'writeFile', async (...args) => {
-    if (String(args[0]).endsWith('.backup')) throw new Error('full disk');
-    return write(...args);
-  });
-  const reported = [];
-  db.setPersistenceErrorHandler((error) => reported.push(error.message));
-  await assert.rejects(db.saveAsync(), /Не удалось сохранить/);
-  assert.equal(reported.length, 1);
-  assert.deepEqual(fs.readFileSync(file), original);
-  assert.deepEqual(fs.readFileSync(file + '.bak'), backup);
-  assert.deepEqual(fs.readdirSync(root).sort(), ['library.sqlite', 'library.sqlite.bak']);
-});
-
-test('File flush failure preserves both prior snapshots and allows a later successful retry', async (t) => {
-  const { file } = directory(t);
-  const db = await seeded(t, file);
-  const original = fs.readFileSync(file);
-  const open = fs.promises.open;
-  let fail = true;
-  const states = [];
-  db.setPersistenceStatusHandler((status) => states.push(status));
-  t.mock.method(fs.promises, 'open', async (...args) => {
-    const handle = await open(...args);
-    return {
-      sync: async () => {
-        if (fail) throw new Error('flush failed');
-        await handle.sync();
-      },
-      close: () => handle.close(),
-    };
-  });
-  db.recordPlaybackSession({ sessionId: 'heard', track, playedSeconds: 55 });
-  await assert.rejects(db.saveAsync());
-  assert.deepEqual(fs.readFileSync(file), original);
-  fail = false;
-  await db.saveAsync();
-  assert.equal(db.getPersistenceStatus().state, 'ready');
-  assert.deepEqual(
-    states.map((status) => status.state),
-    ['error', 'ready'],
+  const old = await database(t, file);
+  old.db.run(
+    "DROP TABLE playback_sessions; CREATE TABLE playback_sessions(dummy TEXT); INSERT INTO playback_sessions VALUES ('keep')",
   );
-  await db.saveAsync();
-  assert.equal(states.length, 2, 'Successful checkpoints must not spam status events');
-  const reopened = await database(t, file);
-  assert.equal(reopened.getStatsSummary().measuredSeconds, 55);
-});
-
-test('Synchronous save flushes bytes before atomic replacement and reports rename failures', async (t) => {
-  const { file } = directory(t);
-  const db = await seeded(t, file);
+  old.db.close();
   const original = fs.readFileSync(file);
-  let flushed = false;
-  const sync = fs.fsyncSync,
-    rename = fs.renameSync;
-  t.mock.method(fs, 'fsyncSync', (...args) => {
-    flushed = true;
-    return sync(...args);
-  });
-  t.mock.method(fs, 'renameSync', (...args) => {
-    assert.equal(flushed, true);
-    throw new Error('sharing violation');
-  });
-  db.recordPlaybackSession({ sessionId: 'heard', track, playedSeconds: 61 });
-  assert.throws(() => db.saveSync(), /перед выходом/);
+  assert.throws(() => new DatabaseManager(file).init());
   assert.deepEqual(fs.readFileSync(file), original);
-  fs.renameSync = rename;
 });
 
-test('First database creation reports disk failure instead of continuing with an unsaved empty database', async (t) => {
-  const { root, file } = directory(t);
-  t.mock.method(fs.promises, 'writeFile', async () => {
-    throw new Error('write denied');
-  });
-  const db = new DatabaseManager(file);
-  await assert.rejects(db.init(), /Не удалось сохранить/);
-  assert.equal(db.db, null);
-  assert.deepEqual(fs.readdirSync(root), []);
-});
-
-test('A second initialization failure still reports a readable error rather than a stale failure state', async (t) => {
+test('Failed backup rotation leaves the primary and previous backup readable and can be retried', async (t) => {
   const { file } = directory(t);
-  fs.writeFileSync(file, Buffer.from('damaged'));
-  const db = new DatabaseManager(file);
-  const reports = [];
-  db.setPersistenceErrorHandler((error) => reports.push(error));
-  await assert.rejects(db.init(), /Исходные файлы сохранены/);
-  await assert.rejects(db.init(), /Исходные файлы сохранены/);
-  assert.equal(reports.length, 2);
-  assert.equal(db.db, null);
-  assert.equal(fs.readFileSync(file, 'utf8'), 'damaged');
+  await seeded(t, file);
+  const db = await database(t, file);
+  const before = fs.readFileSync(file + '.bak');
+  db.createPlaylist('Latest change');
+  const current = fs.readFileSync(file);
+  // A directory cannot be replaced by a file during snapshot rotation.
+  const obstacle = file + '.bak.2';
+  if (fs.existsSync(obstacle)) fs.renameSync(obstacle, obstacle + '.previous');
+  fs.mkdirSync(obstacle);
+  assert.throws(() => db.flushPending());
+  assert.deepEqual(fs.readFileSync(file), current);
+  assert.deepEqual(fs.readFileSync(file + '.bak'), before);
+  fs.rmdirSync(obstacle);
+  db.flushPending();
+  assert.equal((await database(t, file + '.bak')).getPlaylists().length, 2);
+});
+
+test('First open fails without creating an empty library when the parent is not a directory', (t) => {
+  const { root, file } = directory(t);
+  fs.writeFileSync(file, 'occupied');
+  assert.throws(() => new DatabaseManager(path.join(file, 'library.sqlite')).init());
+  assert.deepEqual(fs.readdirSync(root), ['library.sqlite']);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'occupied');
 });

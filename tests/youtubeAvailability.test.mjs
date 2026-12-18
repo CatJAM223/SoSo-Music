@@ -1,4 +1,5 @@
 import { resolvePlayerStream } from '../src/shared/services/playerStreamResolution.ts';
+import { fixture } from './helpers/playbackFixture.mjs';
 import test from 'node:test';
 import { offlineTrackKey } from '../src/shared/services/offlineCacheService.ts';
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ function desktop(t) {
   const priorWindow = globalThis.window,
     priorStorage = globalThis.localStorage,
     values = new Map();
-  globalThis.window = { electronAPI: { connectYouTubeAccount() {} } };
+  globalThis.window = { desktopAPI: { connectYouTubeAccount() {} } };
   globalThis.localStorage = {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, value),
@@ -26,7 +27,7 @@ function desktop(t) {
   });
   return values;
 }
-function callback(name, file = '../services/playbackEngine.ts') {
+function callback(name, file) {
   const source = fs.readFileSync(new URL('../src/shared/hooks/' + file, import.meta.url), 'utf8');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   let found;
@@ -41,19 +42,9 @@ function callback(name, file = '../services/playbackEngine.ts') {
   assert.ok(found, 'Missing actual callback ' + name);
   // Mutations affect only this test extraction, never the production file.
   if (process.env.SOSO_CALLBACK_TEST_MUTATION === name) return '(()=>{})';
-  const expression = file.includes('playbackEngine')
-    ? found.getText(tree).replace('if (!engine.isMounted) return;', '')
-    : found.getText(tree);
-  return ts.transpileModule(
-    '(' +
-      expression
-        .replaceAll(/engine\.transition\([^;]+;/g, '')
-        .replace('playableSource = null;', '') +
-      ')',
-    {
-      compilerOptions: { target: ts.ScriptTarget.ES2022 },
-    },
-  ).outputText;
+  return ts.transpileModule('(' + found.getText(tree) + ')', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
 }
 test('YouTube opt-out persists, notifies only changes and leaves SoundCloud available', (t) => {
   const values = desktop(t);
@@ -73,11 +64,11 @@ test('YouTube opt-out persists, notifies only changes and leaves SoundCloud avai
   assert.equal(notifications, 2);
   assert.equal(values.size, 0);
 });
-test('Persisted opt-out is read in a fresh renderer and never disables Android', (t) => {
+test('Persisted opt-out is read in a fresh renderer and ignored when the desktop feature is unavailable', (t) => {
   const values = desktop(t);
   values.set('soso_youtube_playback_opt_out', 'true');
   assert.equal(access.isYouTubePlaybackDisabled(), true);
-  globalThis.window = { electronAPI: {} };
+  globalThis.window = { desktopAPI: {} };
   assert.equal(access.isYouTubePlaybackDisabled(), false);
   assert.equal(access.isYouTubeItemDisabled(yt), false);
 });
@@ -97,131 +88,98 @@ test('Unavailable YouTube queue items are skipped in either direction with bound
   assert.equal(access.availableQueueIndex([yt], 0, 1, true), -1);
   assert.equal(access.availableQueueIndex([], 0, 1, true), -1);
 });
-// These callback-level tests check the opt-out boundary. Full playback lifecycle
-// and real React integration are covered by playbackLifecycle and the UI probes.
 const ref = (current) => ({ current });
-function playGateFixture() {
-  const events = [];
-  const scope = {
-    ...access,
-    ...playbackIntent,
-    ...tastePolicy,
-    AbortController,
-    performance,
-    retryingTemporaryFailureRef: ref(false),
-    temporaryRecoveryRef: ref(null),
-    temporaryRetryAttemptRef: ref(0),
-    cancelTemporaryRetry: () => events.push('cancel-retry'),
-    setPlaybackIssue: () => {},
-    trackClickTimestampRef: ref(0),
-    bufferingStartedAtRef: ref(0),
-    PlaybackLogger: { info: (message) => events.push(message) },
-    stopSnippetRef: ref(null),
-    cancelFade: () => {},
-    isCrossfadingRef: ref(false),
-    consecutivePlaybackErrorsRef: ref(0),
-    isWaveActiveRef: ref(false),
-    isWaveStartingRef: ref(false),
-    queueRef: ref([]),
-    stopWave: () => events.push('stop-wave'),
-    setIsWaveActive: () => {},
-    // Stop at the decoder-availability boundary. This fixture does not claim
-    // to verify resolution, playback, or React dependency arrays.
-    audioRef: ref(null),
-  };
-  return { events, scope };
+const checked = (name, fn) => (process.env.SOSO_CALLBACK_TEST_MUTATION === name ? () => {} : fn);
+function player(t, queue = [sc, yt], initialPlayback = null) {
+  const f = fixture({
+    availability: access,
+    queue,
+    initialPlayback,
+    resolve: async (item) =>
+      item.source === 'youtube'
+        ? 'https://rr1.googlevideo.com/videoplayback?itag=140'
+        : 'https://media.example/audio.mp3',
+  });
+  t.after(() => f.h.unmount());
+  return f;
 }
 
 test('Playback opt-out gate blocks YouTube, admits SoundCloud and selects an available queue item', async (t) => {
   desktop(t);
   access.setYouTubePlaybackDisabled(true);
-  const blocked = playGateFixture(),
-    play = vm.runInNewContext(callback('playTrack'), blocked.scope);
+  const f = player(t);
+  const play = checked('playTrack', f.h.api().playTrack);
   await play(yt);
-  assert.deepEqual(blocked.events, [], 'Blocked YouTube must not mutate playback');
-  const allowed = playGateFixture();
-  await vm.runInNewContext(callback('playTrack'), allowed.scope)(sc);
-  assert.equal(allowed.events[0], 'cancel-retry');
-  assert.ok(
-    allowed.events.some((event) => event.includes('id: sc_fixture')),
-    'SoundCloud must pass the gate',
-  );
-  const substitute = playGateFixture();
-  await vm.runInNewContext(callback('playTrack'), substitute.scope)(yt, [yt, sc]);
-  assert.ok(substitute.events.some((event) => event.includes('id: sc_fixture')));
-  assert.equal(
-    substitute.events.some((event) => event.includes('id: yt_fixture')),
-    false,
-  );
+  await f.h.flush();
+  assert.equal(f.h.api().currentTrack, null);
+  assert.deepEqual(f.bridgeCalls, []);
+  await play(sc);
+  await f.h.flush();
+  assert.deepEqual(f.bridgeCalls, [sc.id]);
+  assert.equal(f.audio.src, 'https://media.example/audio.mp3');
+  await play(yt);
+  await f.h.flush();
+  assert.equal(f.h.api().currentTrack.id, sc.id);
+  assert.equal(f.audio.src, 'https://media.example/audio.mp3');
+  assert.deepEqual(f.bridgeCalls, [sc.id]);
+  await play(yt, [yt, sc]);
+  await f.h.flush();
+  assert.equal(f.h.api().currentTrack.id, sc.id);
+  assert.equal(f.props.queueIndexRef.current, 1);
+  assert.ok(!f.bridgeCalls.includes(yt.id));
   access.setYouTubePlaybackDisabled(false);
-  const enabled = playGateFixture();
-  await vm.runInNewContext(callback('playTrack'), enabled.scope)(yt);
-  assert.ok(
-    enabled.events.some((event) => event.includes('id: yt_fixture')),
-    'Enabled YouTube must pass the gate',
-  );
+  await play(yt);
+  await f.h.flush();
+  assert.equal(f.bridgeCalls.at(-1), yt.id);
 });
 
 test('Play/pause opt-out has positive resume/pause controls for both providers', async (t) => {
   desktop(t);
   access.setYouTubePlaybackDisabled(true);
-  const events = [],
-    scope = {
-      ...access,
-      ...playbackIntent,
-      ...tastePolicy,
-      AbortController,
-      currentTrackRef: ref(yt),
-      isWaveStartingRef: ref(false),
-      audioRef: ref({ paused: true }),
-      pendingResolutionRef: ref(false),
-      isTransitioningTrackRef: ref(false),
-      isPlayingRef: ref(false),
-      pauseMainAudio: () => events.push('pause'),
-      resumeMainAudio: () => events.push('resume'),
-      stopWave: () => events.push('stop-wave'),
-    };
-  const toggle = vm.runInNewContext(callback('togglePlay'), scope);
-  toggle();
-  assert.deepEqual(events, []);
-  scope.currentTrackRef.current = sc;
-  toggle();
-  assert.deepEqual(events, ['resume']);
-  scope.isPlayingRef.current = true;
-  toggle();
-  assert.deepEqual(events, ['resume', 'pause']);
-  access.setYouTubePlaybackDisabled(false);
-  scope.currentTrackRef.current = yt;
-  toggle();
-  assert.deepEqual(events, ['resume', 'pause', 'pause']);
+  for (const item of [yt, sc]) {
+    const f = player(t, [item], { track: item, position: 0, queueIndex: 0 });
+    const toggle = checked('togglePlay', f.h.api().togglePlay);
+    if (item === yt) {
+      toggle();
+      await f.h.flush();
+      assert.deepEqual(f.bridgeCalls, []);
+      access.setYouTubePlaybackDisabled(false);
+    }
+    toggle();
+    await f.h.flush();
+    assert.equal(f.audio.plays, 1);
+    f.audio.paused = false;
+    f.audio.dispatchEvent(new Event('playing'));
+    toggle();
+    await f.h.flush();
+    assert.equal(f.audio.paused, true);
+    assert.equal(f.h.api().isPlaying, false);
+    access.setYouTubePlaybackDisabled(true);
+  }
 });
 
 test('Prefetch opt-out preserves permitted requests and skips blocked YouTube', (t) => {
   desktop(t);
   access.setYouTubePlaybackDisabled(true);
-  const calls = [],
-    scope = {
-      ...access,
-      ...playbackIntent,
-      ...tastePolicy,
-      AbortController,
-      false: false,
-      audioRef: ref({ paused: false, readyState: 4 }),
-      pendingResolutionRef: ref(false),
-      resolvedStreamCache: ref(new Map()),
-      STREAM_URL_MAX_AGE_MS: 300000,
-      audioCacheService: { prefetchTrack: (track, url) => calls.push([track.id, url]) },
-    };
-  const prefetch = vm.runInNewContext(callback('prefetchTrackStream'), scope);
+  const f = player(t);
+  const sources = f.bindings['./playbackSources.ts'].createPlaybackSources({
+    audio: () => f.audio,
+    state: {},
+    tasks: { pending: false },
+    media: {},
+  });
+  const prefetch = checked('prefetchTrackStream', sources.prefetchTrackStream);
+  f.audio.paused = false;
+  f.audio.readyState = 4;
   prefetch(yt);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(f.background, []);
   prefetch(sc);
-  assert.deepEqual(calls, [[sc.id, undefined]]);
+  assert.deepEqual(f.background, [['prefetch', sc.id]]);
   access.setYouTubePlaybackDisabled(false);
   prefetch(yt);
-  assert.deepEqual(calls, [
-    [sc.id, undefined],
-    [yt.id, undefined],
+  assert.deepEqual(f.background, [
+    ['prefetch', sc.id],
+    ['prefetch', yt.id],
   ]);
 });
 
@@ -238,6 +196,8 @@ test('Snippet opt-out keeps both permitted providers resolving while blocked You
       ...tastePolicy,
       AbortController,
       snippetAudioRef: ref({ pause() {}, removeAttribute() {}, load() {}, currentTime: 0 }),
+      preparePlayerAudio() {},
+      syncSnippetVolume() {},
       streamRequestIdRef: ref(0),
       streamAbortRef: ref(null),
       onPauseMainAudio: () => {},
@@ -354,47 +314,17 @@ test('Offline download opt-out blocks all side effects and permits actual saving
 test('Actual next-track callback skips blocked items and stops an all-YouTube repeat queue', async (t) => {
   desktop(t);
   access.setYouTubePlaybackDisabled(true);
-  const plays = [],
-    q = [sc, yt, { ...sc, id: 'sc_second' }];
-  let index = 0,
-    paused = 0;
-  const scope = {
-    ...access,
-    ...playbackIntent,
-    ...tastePolicy,
-    AbortController,
-    currentTrackRef: { current: sc },
-    automaticCrossfadeRef: { current: false },
-    finishPlaybackSession() {},
-    audioRef: {
-      current: {
-        pause() {
-          paused++;
-        },
-      },
-    },
-    isWaveActiveRef: { current: false },
-    isWaveStartingRef: { current: false },
-    queueRef: { current: q },
-    queueIndexRef: { current: 0 },
-    isShuffleRef: { current: false },
-    repeatModeRef: { current: 'none' },
-    setIsLoadingTrack() {},
-    setIsPlaying() {},
-    stopQueuePlayback() {
-      paused++;
-    },
-    isPlayingRef: { current: true },
-    setQueueIndex: (value) => (index = value),
-    playTrack: (track) => plays.push(track.id),
-  };
-  const next = vm.runInNewContext(callback('nextTrack'), scope);
-  await next();
-  assert.equal(index, 2);
-  assert.deepEqual(plays, ['sc_second']);
-  scope.queueRef.current = [yt];
-  scope.repeatModeRef.current = 'all';
-  await next();
-  assert.deepEqual(plays, ['sc_second']);
-  assert.equal(paused, 1);
+  const f = player(t, [sc, yt, { ...sc, id: 'sc_second' }]);
+  await f.h.api().nextTrack();
+  await f.h.flush();
+  assert.equal(f.props.queueIndexRef.current, 2);
+  assert.deepEqual(f.bridgeCalls, ['sc_second']);
+  f.props.queueRef.current = [yt];
+  f.props.queueIndexRef.current = 0;
+  f.props.repeatModeRef.current = 'all';
+  await f.h.api().nextTrack();
+  await f.h.flush();
+  assert.deepEqual(f.bridgeCalls, ['sc_second']);
+  assert.equal(f.h.api().playbackPhase, 'ended');
+  assert.equal(f.audio.paused, true);
 });

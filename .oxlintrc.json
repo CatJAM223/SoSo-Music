@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react"],
+  "categories": { "correctness": "off" },
+  "rules": {
+    "no-dupe-keys": "error",
+    "no-unreachable": "error",
+    "no-constant-condition": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/shared/**", "src/renderer/**", "src/desktop/ui/**"],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/jsx-key": "error",
+        "react/exhaustive-deps": "error"
+      }
+    }
+  ]
+}

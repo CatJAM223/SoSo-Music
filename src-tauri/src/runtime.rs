@@ -14,9 +14,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
 };
+use tokio_util::sync::CancellationToken;
 
+#[cfg(windows)]
+mod lastfm;
 #[cfg(windows)]
 mod proxy;
 
@@ -33,13 +36,65 @@ struct DesktopEvent {
 
 #[derive(Clone)]
 pub struct Runtime {
+    ready: watch::Receiver<Option<Result<RunningRuntime, String>>>,
+}
+
+impl Runtime {
+    pub fn launch(app: AppHandle, directory: PathBuf, profile: PathBuf) -> Self {
+        let (ready, receiver) = watch::channel(None);
+        tauri::async_runtime::spawn(async move {
+            let runtime = RunningRuntime::start(app, &directory, &profile).await;
+            if let Err(error) = &runtime {
+                eprintln!("SoSo Music online services: {error}");
+            }
+            let _ = ready.send(Some(runtime));
+        });
+        Self { ready: receiver }
+    }
+
+    pub async fn request(
+        &self,
+        owner: &str,
+        channel: &str,
+        args: Vec<Value>,
+        missing: Vec<usize>,
+    ) -> ResultBody {
+        let mut ready = self.ready.clone();
+        let runtime = ready
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "Desktop services have stopped".to_owned())?
+            .as_ref()
+            .cloned()
+            .ok_or("Desktop services are unavailable")??;
+        runtime.request(owner, channel, args, missing).await
+    }
+
+    pub async fn library_changed(&self, taste_changed: bool) {
+        let runtime = self
+            .ready
+            .borrow()
+            .as_ref()
+            .and_then(|ready| ready.as_ref().ok())
+            .cloned();
+        if let Some(runtime) = runtime {
+            let _ = runtime
+                .sender
+                .send(json!({"notice":"library:changed","tasteChanged":taste_changed}))
+                .await;
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RunningRuntime {
     sender: mpsc::Sender<Value>,
     pending: Pending,
     sequence: Arc<AtomicU64>,
 }
 
-impl Runtime {
-    pub async fn start(app: AppHandle, directory: &Path, profile: &Path) -> Result<Self, String> {
+impl RunningRuntime {
+    async fn start(app: AppHandle, directory: &Path, profile: &Path) -> Result<Self, String> {
         // The Node module loader expects conventional Windows paths for the entry script.
         let directory = dunce::simplified(directory);
         let profile = dunce::simplified(profile);
@@ -49,9 +104,13 @@ impl Runtime {
             .arg(directory.join("services.cjs"))
             .arg(profile)
             .arg(directory)
+            .arg(if app.state::<crate::privacy::Privacy>().active {
+                "private"
+            } else {
+                "normal"
+            })
             .current_dir(profile)
             .env_remove("NODE_OPTIONS")
-            .env_remove("ELECTRON_RUN_AS_NODE")
             .env("NODE_USE_ENV_PROXY", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -93,7 +152,7 @@ impl Runtime {
         })
     }
 
-    pub async fn request(
+    async fn request(
         &self,
         owner: &str,
         channel: &str,
@@ -172,6 +231,7 @@ async fn read_replies(
     let mut reader = BufReader::new(stdout);
     let mut ready = Some(ready);
     let mut line = Vec::new();
+    let native_active: Arc<Mutex<HashMap<u64, CancellationToken>>> = Arc::default();
     loop {
         line.clear();
         match reader.read_until(b'\n', &mut line).await {
@@ -198,11 +258,40 @@ async fn read_replies(
             if let Some(target) = packet["target"].as_str() {
                 emit(&app, target, channel, packet["args"].clone());
             }
+        } else if let Some(id) = packet["nativeCancel"].as_u64() {
+            if let Some(cancel) = native_active
+                .lock()
+                .ok()
+                .and_then(|active| active.get(&id).cloned())
+            {
+                cancel.cancel();
+            }
         } else if let Some(id) = packet["nativeId"].as_u64() {
+            let cancel = CancellationToken::new();
+            let queued = native_active.lock().is_ok_and(|mut active| {
+                if active.len() >= 32 || active.contains_key(&id) {
+                    return false;
+                }
+                active.insert(id, cancel.clone());
+                true
+            });
+            if !queued {
+                let _ = sender
+                    .send(json!({ "nativeId": id, "error": "Native request queue is full" }))
+                    .await;
+                continue;
+            }
+            let active = native_active.clone();
             let sender = sender.clone();
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                let result = native_request(&app, packet).await;
+                let result = tokio::select! {
+                    _ = cancel.cancelled() => Err("Native request cancelled".into()),
+                    response = native_request(&app, packet) => response,
+                };
+                if let Ok(mut active) = active.lock() {
+                    active.remove(&id);
+                }
                 let reply = match result {
                     Ok(result) => json!({ "nativeId": id, "result": result }),
                     Err(error) => json!({ "nativeId": id, "error": error }),
@@ -221,12 +310,48 @@ async fn read_replies(
             let _ = ready.send(result);
         }
     }
+    if let Ok(active) = native_active.lock() {
+        for cancel in active.values() {
+            cancel.cancel();
+        }
+    }
     fail_pending(&pending);
     let _ = child.kill().await;
 }
 
 async fn native_request(app: &AppHandle, packet: Value) -> ResultBody {
+    if let Some(reply) = app
+        .state::<crate::privacy::Privacy>()
+        .restrict(packet["operation"].as_str().unwrap_or_default())
+    {
+        return reply;
+    }
     match packet["operation"].as_str() {
+        #[cfg(windows)]
+        Some("lastfm:protect" | "lastfm:unprotect") => lastfm::transform(&packet),
+        Some("provider:recover") => {
+            app.state::<crate::media::Media>()
+                .recover_network()
+                .map_err(|_| "Unable to refresh provider network")?;
+            Ok(json!({ "refreshed": true }))
+        }
+        Some("provider:fetch") => {
+            let request = serde_json::from_value(packet).map_err(|_| "Invalid provider request")?;
+            let media = app.state::<crate::media::Media>();
+            crate::media::provider_http::fetch(&media.client(), request)
+                .await
+                .map_err(str::to_owned)
+        }
+        Some(
+            command @ ("library:linkRecordings"
+            | "library:storeGenres"
+            | "library:setAutoAnalyze"),
+        ) => {
+            let command = command.to_owned();
+            app.state::<crate::library::LibraryHost>()
+                .write_provider_data(app, command, packet)
+                .await
+        }
         Some("youtube:evaluateSignature") => {
             let code = packet["code"].as_str().ok_or("Invalid signature request")?;
             let cipher = app

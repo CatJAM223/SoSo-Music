@@ -21,11 +21,6 @@ export function getWavePlaybackFeedback(
   );
 }
 
-/** The ratio is a ranking target, bounded to preserve the selected station's intent. */
-export function waveDiscoveryTarget(mood: WaveMood, adjustment = 0): number {
-  return requireRustCompute().wave_discovery_target(waveMoodId(mood), adjustment);
-}
-
 /** Session preferences fade so one reaction does not dominate the whole wave. */
 export function decayWaveArtistFeedback(feedback: Map<string, number>): void {
   for (const [artist, value] of feedback) {

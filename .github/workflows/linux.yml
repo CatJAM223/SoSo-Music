@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,17 +20,17 @@ jobs:
           cache: npm
       - name: Prepare Rust target
         run: rustup target add wasm32-unknown-unknown
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev patchelf libfuse2t64 xdg-utils gstreamer1.0-plugins-good gstreamer1.0-libav
       - run: npm ci
       - run: npm run build:linux
       - run: npm run release:check
       - run: npm test
       - run: npm run test:rooms
-      - name: Run production bootstrap with Chromium sandbox
-        run: |
-          node -e "require('electron')"
-          sudo chown root:root node_modules/electron/dist/chrome-sandbox
-          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-          xvfb-run -a npm run test:desktop-bootstrap -- --production
+      - run: npm run tauri:test
       - name: Verify Linux checksums
         working-directory: release
         run: sha256sum --strict --check -- *-linux-*.sha256

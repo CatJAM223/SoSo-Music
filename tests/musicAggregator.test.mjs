@@ -1,10 +1,10 @@
+import { assessSearchArtists } from '../src/shared/utils/searchRanking.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MusicAggregatorService } from '../src/desktop/main/services/musicAggregator.ts';
 import { cleanDiscoveryTracks } from '../src/shared/utils/discoveryTracks.ts';
 
-const { interleaveTracks, cleanArtistId, deduplicateAlbums, deduplicateArtists } =
-  MusicAggregatorService;
+const { interleaveTracks, cleanArtistId, deduplicateAlbums } = MusicAggregatorService;
 
 test('MusicAggregator: Clean interleaving of SoundCloud and YouTube tracks', () => {
   const scList = [
@@ -209,9 +209,26 @@ test('MusicAggregatorService: Search artists deduplicates artists across SoundCl
     { id: 'yt_art_2', name: 'Architects', source: 'youtube' },
   ];
 
-  const merged = deduplicateArtists([...scArtists, ...ytArtists]);
+  const merged = assessSearchArtists([...scArtists, ...ytArtists], 'Linkin Park').items;
   assert.equal(merged.length, 3);
-  assert.equal(merged[0].name, 'Linkin Park');
-  assert.equal(merged[1].name, 'Bring Me The Horizon');
-  assert.equal(merged[2].name, 'Architects');
+  assert.equal(merged[0].name.toLowerCase(), 'linkin park');
+  assert.deepEqual(
+    new Set(merged.slice(1).map((a) => a.name)),
+    new Set(['Bring Me The Horizon', 'Architects']),
+  );
+});
+
+test('Search preserves non-Latin artist names while merging provider duplicates', () => {
+  const name = '東京';
+  const results = assessSearchArtists(
+    [
+      { id: 'sc_art_1', name, source: 'soundcloud' },
+      { id: 'yt_art_1', name, source: 'youtube' },
+    ],
+    name,
+  );
+  assert.deepEqual(
+    results.items.map((a) => a.name),
+    [name],
+  );
 });

@@ -4,7 +4,11 @@ import { normalizeWaveSource } from '../services/waveSource.ts';
 import { waveMusicMetadata, waveMusicProfile, waveMoodScore } from './waveMusicProfile.ts';
 import type { Track, WaveBatchContext, WaveMood } from '../types/index.ts';
 import { detectTrackSource } from './formatters.ts';
-import { getWaveArtistKeys, getWaveArtistNames, normalizeWaveArtist } from './waveIdentity.ts';
+import {
+  readWaveArtistKeys,
+  getWaveArtistNamesBatch,
+  normalizeWaveArtist,
+} from './waveIdentity.ts';
 import type { WaveQueueOptions } from './waveQueue.ts';
 import {
   WAVE_ARTIST_FEEDBACK_KEY_LIMIT,
@@ -16,8 +20,16 @@ import {
 import { readWaveMethodScores, readWaveNovelty } from '../types/wavePolicy.ts';
 
 /** Taste storage exposes both provider tracks and database rows. Keep the provider identity. */
-export function normalizeWaveSeed(seed: any): Track | null {
-  if (!seed || typeof seed !== 'object' || Array.isArray(seed)) return null;
+export function normalizeWaveSeed(value: unknown): Track | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const seed = value as Omit<Partial<Track>, 'artist' | 'album'> & {
+    artist?: string | Track['artist'];
+    album?: string | Track['album'];
+    artist_name?: string;
+    preview_url?: string;
+    track_deezer_id?: string | number;
+    deezer_id?: string | number;
+  };
   const id = String(seed?.track_deezer_id || seed?.deezer_id || seed?.id || '');
   if (!id || id === 'undefined' || id === 'null') return null;
   const artist = String(
@@ -136,16 +148,14 @@ export function waveQueueContext(context: WaveBatchContext = {}): WaveQueueOptio
 
 /** A small set of different musical anchors, with both providers represented when available. */
 export function selectWaveRelatedSeeds(
-  seeds: readonly any[],
+  seeds: readonly unknown[],
   context: WaveBatchContext = {},
   limit = 3,
   random: () => number = Math.random,
   recentAnchorIds: readonly string[] = [],
 ): Track[] {
-  const history = (context.recentTracks || []).slice(-40).map((track) => getWaveArtistKeys(track));
-  const exposure = (context.offeredTracks || [])
-    .slice(-40)
-    .map((track) => getWaveArtistKeys(track));
+  const history = readWaveArtistKeys((context.recentTracks || []).slice(-40));
+  const exposure = readWaveArtistKeys((context.offeredTracks || []).slice(-40));
   const seenIds = new Set<string>();
   // Require independent successful recordings before steering discovery toward a session style.
   const sessionStyles = new Map<string, number>();
@@ -157,20 +167,20 @@ export function selectWaveRelatedSeeds(
     for (const style of waveMusicProfile(positive).styles)
       sessionStyles.set(style, (sessionStyles.get(style) || 0) + 1);
   }
-  const candidates = seeds
-    .map(normalizeWaveSeed)
-    .filter((track): track is Track => {
-      if (!track || track.playbackUnavailable || seenIds.has(String(track.id))) return false;
-      const supported =
-        track.source === 'youtube'
-          ? /^yt_[\w-]{11}$/.test(String(track.id))
-          : track.source === 'soundcloud' && /^\d+$/.test(String(track.id).replace(/^sc_/, ''));
-      if (!supported) return false;
-      seenIds.add(String(track.id));
-      return true;
-    })
+  const eligibleSeeds = seeds.map(normalizeWaveSeed).filter((track): track is Track => {
+    if (!track || track.playbackUnavailable || seenIds.has(String(track.id))) return false;
+    const supported =
+      track.source === 'youtube'
+        ? /^yt_[\w-]{11}$/.test(String(track.id))
+        : track.source === 'soundcloud' && /^\d+$/.test(String(track.id).replace(/^sc_/, ''));
+    if (!supported) return false;
+    seenIds.add(String(track.id));
+    return true;
+  });
+  const artistKeys = readWaveArtistKeys(eligibleSeeds);
+  const candidates = eligibleSeeds
     .map((track, index) => {
-      const artists = getWaveArtistKeys(track);
+      const artists = artistKeys[index];
       const fatigue = history.filter((keys) => keys.some((key) => artists.includes(key))).length;
       const offeredFatigue = exposure.filter((keys) =>
         keys.some((key) => artists.includes(key)),
@@ -244,15 +254,17 @@ export function selectWaveRelatedSeeds(
 
 /** Keep familiar taste stable when the renderer rearranges an already fetched queue. */
 export function waveFamiliarArtists(
-  likes: readonly any[],
-  followed: readonly any[],
+  likes: readonly unknown[],
+  followed: readonly { name?: string }[],
   positives: readonly Track[] = [],
 ): string[] {
   return [
     ...new Set([
-      ...likes.flatMap((seed) => getWaveArtistNames(normalizeWaveSeed(seed) || '')),
-      ...followed.flatMap((artist) => getWaveArtistNames(artist?.name || '')),
-      ...positives.flatMap(getWaveArtistNames),
+      ...getWaveArtistNamesBatch([
+        ...likes.map((seed) => normalizeWaveSeed(seed) || {}),
+        ...followed.map((artist) => ({ artist: artist?.name || '' })),
+        ...positives,
+      ]).flat(),
     ]),
   ];
 }

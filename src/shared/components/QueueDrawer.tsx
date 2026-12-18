@@ -289,7 +289,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
 
   return (
     <>
-      {/* Mobile Backdrop Overlay */}
+      {/* Backdrop for narrow windows */}
       <div
         onClick={onClose}
         inert={!isOpen}
@@ -314,11 +314,6 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
           isGeneralDragOver ? 'ring-2 ring-soso-brand ring-inset bg-soso-brand/[0.03]' : ''
         }`}
       >
-        {/* Mobile Pull Handle */}
-        <div className="md:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-zinc-700" />
-        </div>
-
         {/* Header */}
         <div className="px-4 py-3 border-b border-slate-100 dark:border-zinc-800/80 flex items-center justify-between">
           <div className="flex items-center gap-2">

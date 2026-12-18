@@ -6,16 +6,13 @@ import { hookRuntime } from './helpers/hookRuntime.mjs';
 function lyricsFixture() {
   let lyrics = 0,
     chords = 0;
-  const h = hookRuntime(new URL('../src/shared/hooks/useLyricsAvailability.ts', import.meta.url), {
+  const h = hookRuntime(new URL('../src/shared/hooks/useTrackExtras.ts', import.meta.url), {
     '../utils/boundedCache': { BoundedMap },
-    '../utils/lyricsIdentity': {
-      createLyricsCacheKey: (title, artist, duration) => [title, artist, duration].join(':'),
-    },
     '../bridge/platformBridge': {
       platformBridge: {
-        getLyrics: async () => {
+        hasLyrics: async () => {
           lyrics++;
-          return [{ time: 0, text: 'Fixture' }];
+          return true;
         },
         getChords: async () => {
           chords++;
@@ -75,7 +72,6 @@ function artistFixture() {
     '../context/AudioContext': {
       useAudioState: () => ({ currentTrack: null, isPlaying: false }),
       useAudioControls: () => ({}),
-      useAudio: () => ({}),
     },
     '../utils/formatters': { formatRecordType: (value) => value },
     '../utils/artistParser': { normalizeArtistDetails: (value) => value },

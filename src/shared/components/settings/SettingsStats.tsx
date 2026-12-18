@@ -109,9 +109,15 @@ export function SettingsStats({ stats, isLoading, lastTrack }: Props) {
   const weekTracks = week?.topTracks || [];
   const weekArtists = week?.topArtists || [];
   const weekStart = days[0].date;
+  const playedAt = lastTrack?.played_at;
+  // SQLite CURRENT_TIMESTAMP is UTC without an explicit zone.
+  const lastPlayed =
+    playedAt && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(playedAt)
+      ? playedAt.replace(' ', 'T') + 'Z'
+      : playedAt;
   const recentTrack =
-    lastTrack?.played_at &&
-    new Date(lastTrack.played_at) >=
+    lastPlayed &&
+    new Date(lastPlayed) >=
       new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate())
       ? lastTrack
       : null;

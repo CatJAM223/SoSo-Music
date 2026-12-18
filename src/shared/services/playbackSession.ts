@@ -2,11 +2,11 @@ import { readWaveRecommendation } from './waveQuality.ts';
 import { normalizePlaybackOrigin } from '../utils/tastePolicy.ts';
 import type { RepeatMode, Track } from '../types/index.ts';
 import { ensureQueueEntries, queueEntryInput, readQueueEntryId } from '../utils/queueEntry.ts';
-import { runQueuePolicy } from '../compute/queuePolicy.ts';
+import { queuePolicy } from '../compute/queuePolicy.ts';
 import { requireRustCompute } from '../compute/rustCore.ts';
 
 export const PLAYBACK_SESSION_KEY = 'soso_playback_session_v1';
-export const PLAYBACK_SAVE_INTERVAL_MS = 10000;
+const PLAYBACK_SAVE_INTERVAL_MS = 10000;
 const MAX_SESSION_BYTES = 2 * 1024 * 1024;
 export interface PlaybackSession {
   version: 1;
@@ -114,7 +114,7 @@ function cleanTrack(value: unknown, artworkCache: ArtworkCache): Track | null {
     cover_url: cover(item.cover_url, artworkCache),
   };
 }
-export function clampPlaybackPosition(position: unknown, duration: number): number {
+function clampPlaybackPosition(position: unknown, duration: number): number {
   return requireRustCompute().playback_position(
     typeof position === 'number' ? position : NaN,
     duration,
@@ -128,14 +128,7 @@ function normalize(value: unknown): PlaybackSession | null {
   const track = cleanTrack(input.track, artworkCache);
   if (!track) return null;
   const sourceQueue = Array.isArray(input.queue) ? input.queue : [];
-  const window = runQueuePolicy<{
-    start: number;
-    end: number;
-    selected: number | null;
-    inserted: number | null;
-    limit: number;
-  }>({
-    op: 'session_window',
+  const window = queuePolicy.sessionWindow({
     queue: Array.from(sourceQueue, queueEntryInput),
     track: queueEntryInput(track),
     cursor:

@@ -125,7 +125,7 @@ test('Candidate duplicates preserve the same capped attribution regardless of ar
     [],
     () => {},
     undefined,
-    { source: 'all', revision: 0, enabled: true },
+    { source: 'all', revision: 0 },
   );
   assert.deepEqual(
     readWaveRecommendation(JSON.parse(JSON.stringify(track.waveRecommendation))),
@@ -150,7 +150,7 @@ test('Source learning deduplicates episodes, upgrades late likes, and clears sta
       [],
       emit,
       undefined,
-      { source: 'soundcloud', revision: 3, enabled: true },
+      { source: 'soundcloud', revision: 3 },
     );
     const item = new WaveQualityEpisode(attributed, 'ep-' + i, emit);
     if (initiallyStarted) item.started();

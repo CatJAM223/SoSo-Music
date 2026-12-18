@@ -236,7 +236,23 @@ test('Actual Rust ABI rejects malformed input and has no imported host capabilit
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   const instance = await WebAssembly.instantiate(module),
     e = instance.exports;
-  assert.equal(e.abi_version(), 15);
+  assert.equal(e.abi_version(), 18);
+  for (const removed of [
+    'recording_match',
+    'app_release',
+    'app_update_backoff',
+    'wave_memory_ttl',
+    'taste_age_weight',
+    'taste_history_score',
+    'demux_reset',
+    'demux_push',
+    'demux_finish',
+    'demux_boundary',
+    'music_affinity',
+    'bounded_genre_score',
+    'wave_discovery_target',
+  ])
+    assert.equal(removed in e, false, removed);
   assert.throws(() => e.memory.grow(1025), RangeError, 'WASM memory is capped at 64 MiB');
   assert.equal(e.reserve(8 * 1024 * 1024 + 1), 0);
   assert.equal(e.calculate(8 * 1024 * 1024 + 1), -1);
@@ -256,15 +272,13 @@ test('Generated Rust artifact matches the current source and build settings', ()
     'Cargo.toml',
     'Cargo.lock',
     'src/lib.rs',
-    'src/app_release.rs',
     'src/ranking.rs',
     'src/sequence.rs',
     'src/search.rs',
     'src/import_match.rs',
     'src/loudness.rs',
     'src/recording_loudness.rs',
-    'src/lyrics.rs',
-    'src/demux.rs',
+    'src/recording_identity.rs',
     'src/discovery.rs',
     'src/recommendations.rs',
     'src/metadata.rs',
@@ -272,11 +286,15 @@ test('Generated Rust artifact matches the current source and build settings', ()
     'src/wave_pool.rs',
     'src/queue.rs',
     'src/playback.rs',
+    'src/provider_policy.rs',
+    'src/provider_policy/soundcloud.rs',
+    'src/text.rs',
     'src/library.rs',
     'src/library_schema.sql',
     'src/library_backup.rs',
     'src/library_history.rs',
     'src/library_stats.rs',
+    'src/library_taste.rs',
     'src/wave_learning.rs',
     'src/wave_memory.rs',
     'src/wave_preferences.rs',
@@ -297,7 +315,7 @@ test('Generated Rust artifact matches the current source and build settings', ()
   );
   assert.equal(metadata.sourceSha256, hash.digest('hex'));
   assert.equal(metadata.wasmSha256, crypto.createHash('sha256').update(bytes).digest('hex'));
-  assert.equal(metadata.abi, 13);
+  assert.equal(metadata.abi, 18);
   assert.equal(
     metadata.workletSha256,
     crypto

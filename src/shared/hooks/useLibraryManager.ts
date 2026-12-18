@@ -1,8 +1,8 @@
 import { isYouTubeItemDisabled } from '../services/youtubeAvailability.ts';
 import { useCallback } from 'react';
-import type { Track } from '../types';
+import type { Artist, LibraryAlbumInput, Track } from '../types';
 import { platformBridge } from '../bridge/platformBridge';
-import { detectTrackSource } from '../utils/formatters';
+import { detectTrackSource, resolveTrackCover } from '../utils/formatters';
 import { offlineCacheService, offlineTrackKey } from '../services/offlineCacheService';
 import {
   getOfflineDownloadProgress,
@@ -15,7 +15,7 @@ import { recordingKey } from '../types/musicDomain';
 
 interface UseLibraryManagerParams {
   currentTrackRef?: React.MutableRefObject<Track | null>;
-  nextTrack?: () => void;
+  nextTrack?: (reason: 'dislike') => void;
   onDislike?: (track: Track) => void;
   onUndislike?: (id: string | number) => void;
   onLike?: (track: Track) => void;
@@ -52,32 +52,8 @@ export function useLibraryManager({
       try {
         const deezerId = String(track.id);
         const cleanId = deezerId.replace(/^dz_/, '');
-        const isCurrentlyLiked =
-          likedTrackIds.has(deezerId) ||
-          likedTrackIds.has(cleanId) ||
-          likedTrackIds.has(`dz_${cleanId}`);
-
-        let cover =
-          track.album?.cover_xl ||
-          track.album?.cover_big ||
-          track.album?.cover_medium ||
-          track.album?.cover ||
-          track.album?.cover_small ||
-          (typeof track.artist === 'object'
-            ? (track.artist as any)?.picture_xl ||
-              (track.artist as any)?.picture_big ||
-              (track.artist as any)?.picture_medium ||
-              (track.artist as any)?.picture
-            : '') ||
-          track.cover_url ||
-          (track as any).cover ||
-          '';
-
-        if (cover.includes('sndcdn.com') && cover.includes('-large.')) {
-          cover = cover.replace('-large.', '-t500x500.');
-        }
-
-        const res: any = await platformBridge.toggleLikeTrack({
+        const cover = track.album?.cover_xl || resolveTrackCover(track, '');
+        const { liked: isNowLiked } = await platformBridge.toggleLikeTrack({
           ...track,
           deezer_id: deezerId,
           title: track.title,
@@ -91,16 +67,9 @@ export function useLibraryManager({
             typeof track.album === 'object' && track.album?.id ? String(track.album.id) : undefined,
           cover_url: cover,
           preview_url: track.preview || '',
-          duration: track.duration || 180,
+          duration: track.duration || 0,
           source: detectTrackSource(track),
-        } as any);
-
-        const isNowLiked =
-          typeof res === 'boolean'
-            ? res
-            : typeof res?.liked === 'boolean'
-              ? res.liked
-              : !isCurrentlyLiked;
+        });
 
         setLikedTrackIds((prev) => {
           const next = new Set(prev);
@@ -115,6 +84,7 @@ export function useLibraryManager({
           return next;
         });
 
+        globalThis.window?.dispatchEvent?.(new Event('soso:favorites-updated'));
         if (isNowLiked) {
           onLike?.(track);
           // Mutual exclusivity: if track is now liked, remove it from disliked
@@ -125,14 +95,7 @@ export function useLibraryManager({
             next.delete(`dz_${cleanId}`);
             return next;
           });
-          if (platformBridge?.undislikeTrack) {
-            platformBridge
-              .undislikeTrack(track.id)
-              .then((committed) => {
-                if (committed !== false) onUndislike?.(track.id);
-              })
-              .catch(() => {});
-          }
+          onUndislike?.(track.id);
         }
 
         void refreshLikedTracks();
@@ -142,17 +105,15 @@ export function useLibraryManager({
         return false;
       }
     },
-    [likedTrackIds, onLike, onUndislike, setLikedTrackIds, setDislikedTrackIds, refreshLikedTracks],
+    [onLike, onUndislike, setLikedTrackIds, setDislikedTrackIds, refreshLikedTracks],
   );
 
   // Toggle Save Album
   const toggleSaveAlbum = useCallback(
-    async (album: any): Promise<boolean> => {
+    async (album: LibraryAlbumInput & { album_id?: string }): Promise<boolean> => {
       try {
         const albumId = String(album.id || album.album_id);
-        const isCurrentlySaved = savedAlbumIds.has(albumId);
-
-        const res: any = await platformBridge.toggleSaveAlbum({
+        const { saved: isNowSaved } = await platformBridge.toggleSaveAlbum({
           id: albumId,
           title: album.title || '',
           artist_name:
@@ -172,13 +133,6 @@ export function useLibraryManager({
           track_count: album.track_count,
         });
 
-        const isNowSaved =
-          typeof res === 'boolean'
-            ? res
-            : typeof res?.saved === 'boolean'
-              ? res.saved
-              : !isCurrentlySaved;
-
         setSavedAlbumIds((prev) => {
           const next = new Set(prev);
           if (isNowSaved) {
@@ -195,7 +149,7 @@ export function useLibraryManager({
         return false;
       }
     },
-    [savedAlbumIds, setSavedAlbumIds],
+    [setSavedAlbumIds],
   );
 
   const isAlbumSaved = useCallback(
@@ -207,16 +161,14 @@ export function useLibraryManager({
 
   // Toggle Follow Artist
   const toggleFollowArtist = useCallback(
-    async (artist: any): Promise<boolean> => {
+    async (
+      artist: Artist & { artist_id?: string | number; picture_url?: string },
+    ): Promise<boolean> => {
       try {
         const artistId = String(artist.id || artist.artist_id || artist.name);
         const artistNameLower = artist.name ? String(artist.name).toLowerCase() : '';
-        const isCurrentlyFollowed =
-          followedArtistIds.has(artistId) ||
-          (artistNameLower ? followedArtistIds.has(artistNameLower) : false);
-
-        const res: any = await platformBridge.toggleFollowArtist({
-          id: artist.id || artist.artist_id,
+        const { followed: isNowFollowed } = await platformBridge.toggleFollowArtist({
+          id: artist.id || artist.artist_id || artist.name,
           name: artist.name,
           picture_url:
             artist.picture_url ||
@@ -225,13 +177,6 @@ export function useLibraryManager({
             artist.picture ||
             '',
         });
-
-        const isNowFollowed =
-          typeof res === 'boolean'
-            ? res
-            : typeof res?.followed === 'boolean'
-              ? res.followed
-              : !isCurrentlyFollowed;
 
         setFollowedArtistIds((prev) => {
           const next = new Set(prev);
@@ -251,7 +196,7 @@ export function useLibraryManager({
         return false;
       }
     },
-    [followedArtistIds, setFollowedArtistIds],
+    [setFollowedArtistIds],
   );
 
   const isArtistFollowed = useCallback(
@@ -266,15 +211,24 @@ export function useLibraryManager({
   const dislikeTrack = useCallback(
     async (track: Track): Promise<boolean> => {
       try {
-        const idStr = String(track.id || (track as any).deezer_id || '');
+        const legacyId =
+          'deezer_id' in track &&
+          (typeof track.deezer_id === 'string' || typeof track.deezer_id === 'number')
+            ? track.deezer_id
+            : undefined;
+        const idStr = String(track.id || legacyId || '');
         const cleanId = idStr.replace(/^dz_/, '');
 
         if (platformBridge?.dislikeTrack) {
           const committed = await platformBridge.dislikeTrack({
             id: track.id,
-            deezer_id: (track as any).deezer_id,
+            deezer_id: legacyId,
             title: track.title,
             artist: track.artist,
+            album: track.album?.title,
+            cover_url: resolveTrackCover(track, ''),
+            duration: track.duration,
+            source: detectTrackSource(track),
           });
           if (committed === false) return false;
         }
@@ -287,6 +241,7 @@ export function useLibraryManager({
           return next;
         });
 
+        globalThis.window?.dispatchEvent?.(new Event('soso:favorites-updated'));
         // Storage already removed the favorite; update membership without toggling it.
         setLikedTrackIds((prev) => {
           const next = new Set(prev);
@@ -318,7 +273,7 @@ export function useLibraryManager({
 
         // If this track is currently playing, immediately skip to next track
         if (selected) {
-          nextTrack?.();
+          nextTrack?.('dislike');
         }
 
         return true;
@@ -397,7 +352,7 @@ export function useLibraryManager({
         // Use a fresh cached URL first. A routine download must not reset active playback connections.
         const streamUrl = await platformBridge.getFullStreamUrl(
           downloadTrack,
-          undefined,
+          source === 'youtube' ? { allowAccountFallback: true } : undefined,
           operation.signal,
         );
         operation.signal.throwIfAborted();
@@ -425,6 +380,7 @@ export function useLibraryManager({
             {
               forceRefresh: true,
               preferAlternateFormat: true,
+              allowAccountFallback: true,
               excludeItag: rejectedItag,
             },
             operation.signal,
@@ -453,7 +409,7 @@ export function useLibraryManager({
       } catch (e) {
         if (operation.signal.aborted) return false;
         console.error('Error caching track for offline:', e);
-        emitToast(`Ошибка загрузки: ${(e as any)?.message || e}`, 'error', 3500);
+        emitToast(`Ошибка загрузки: ${e instanceof Error ? e.message : String(e)}`, 'error', 3500);
         return false;
       } finally {
         operation.finish();

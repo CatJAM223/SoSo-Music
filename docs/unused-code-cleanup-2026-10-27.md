@@ -30,7 +30,6 @@
 | `shared/utils/crossfade.ts`                     | `clampCrossfadeDuration`                                                                        |
 | `shared/utils/libraryTaste.ts`                  | `LIBRARY_GENRE_MIN_SCORE`, `LIBRARY_GENRE_MAX_SCORE`                                            |
 | `shared/context/themeData.ts`                   | `getEffectiveThemeMode`, `getWeatherThemePalette`                                               |
-| `shared/bridge/platformBridge.ts`               | `isElectron`                                                                                    |
 
 Изменения не добавляют второй реализации алгоритмов. Рабочая дедупликация продолжает вызывать Rust. Standalone-обёртки Rust, изменение ABI и отключённая адаптивная тема относятся к отдельному разбору.
 
@@ -57,6 +56,6 @@
 
 Production renderer/main/preload собраны. Все 26 групп `npm run test:all` прошли, включая 1240 из 1240 Node-тестов, TypeScript, границы модулей, форматирование, интерфейс, аудио, Rust и проверки чувствительности к намеренным поломкам.
 
-Дополнительно прошёл `npm run test:production`: собранный YouTube-клиент, настоящий production main/preload, восстановление renderer после сбоя и перезапуск после нативного сбоя main с локальными дампами. Удалённые сервисные методы отсутствуют в новом `dist-electron/main.js`.
+Дополнительно прошёл `npm run test:production`: собранный YouTube-клиент, настоящий production main/preload, восстановление renderer после сбоя и перезапуск после нативного сбоя main с локальными дампами. Удалённые сервисные методы отсутствовали в собранном основном процессе.
 
 Стенды используют отдельные профили и локальные данные. Результаты не подтверждают доступность живых музыкальных сервисов или вход конкретного аккаунта.

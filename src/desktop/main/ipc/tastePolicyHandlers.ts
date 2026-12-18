@@ -1,30 +1,43 @@
+import type { LibraryTasteService } from '../services/libraryTaste.ts';
+import { likedTrackToTrack } from '../../../shared/utils/libraryTrack.ts';
 import { waveTasteSnapshot } from '../services/waveTasteSnapshot.ts';
-import type { BrowserWindow, IpcMain } from 'electron';
-import type { DatabaseManager } from '../db/index.ts';
+import { waveFamiliarArtists } from '../../../shared/utils/waveRecommendations.ts';
+import type { DesktopCommandSender, DesktopCommandRegistry } from './desktopCommand.ts';
+import type { LibraryServiceReader } from '../db/index.ts';
 import { assertMainWindowSender } from './mainWindowHandlers.ts';
-export function registerTastePolicyHandlers(
-  ipc: IpcMain,
-  getWindow: () => BrowserWindow | null,
-  db: DatabaseManager,
-  changed: () => void,
+
+export function registerTasteProfileHandler(
+  ipc: DesktopCommandRegistry,
+  main: DesktopCommandSender,
+  db: LibraryServiceReader,
+  taste?: LibraryTasteService,
 ): void {
-  db.onTastePolicyChanged((policy) => {
-    changed();
-    const window = getWindow();
-    if (window && !window.isDestroyed()) window.webContents.send('tastePolicy:changed', policy);
-  });
-  ipc.handle('tastePolicy:get', (event) => {
-    assertMainWindowSender(event, getWindow());
-    return db.getTastePolicy();
-  });
-  ipc.handle('tastePolicy:profile', (event) => {
-    assertMainWindowSender(event, getWindow());
+  ipc.handle('tastePolicy:profile', (event, smart, compactWave) => {
+    assertMainWindowSender(event, main);
     const { revision, likes, artists, waveSeeds } = waveTasteSnapshot(db);
+    if (compactWave === true) {
+      // The player needs the bounded seed list and artist names, never the entire
+      // library's artwork and metadata. Preserve the full profile for older callers.
+      return {
+        revision,
+        waveSeeds,
+        familiarNames: waveFamiliarArtists(likes, artists),
+        likes: [],
+        artists: [],
+      };
+    }
+    if (smart === true && taste) {
+      const enriched = taste.enrichCached(likes.map(likedTrackToTrack));
+      return {
+        revision,
+        artists: [],
+        likes: likes.map((row, i) => ({
+          ...row,
+          tags: enriched[i].tags,
+          waveMetadataScope: enriched[i].waveMetadataScope,
+        })),
+      };
+    }
     return { revision, likes, artists, waveSeeds };
-  });
-  ipc.handle('tastePolicy:setExcluded', (event, value: unknown) => {
-    const window = getWindow();
-    assertMainWindowSender(event, window);
-    return db.setTasteExcluded(value);
   });
 }

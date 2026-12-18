@@ -353,3 +353,64 @@ mod tests {
         mock.await.unwrap();
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn activity_bounds_progress_and_buttons_and_hides_bad_ids() {
+        let mut track = json!({"trackId":"yt_W0LiTBNjJ_o","source":"youtube","title":"Я".repeat(250),"artist":"Artist","isPlaying":true,"duration":120,"currentTime":59});
+        let (playing, more) = payload(&track, 1.0, true, None);
+        assert!(more);
+        assert!(playing["details"]
+            .as_str()
+            .unwrap()
+            .ends_with("(1:00 / 2:00)"));
+        assert!(playing["details"].as_str().unwrap().chars().count() < 100);
+        assert!(playing["state"].as_str().unwrap().contains("━━━━━🔘"));
+        assert!(playing["buttons"][0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("sosomusic://listen"));
+        assert!(playing["timestamps"]["start"].is_number());
+        let (end, more) = payload(&track, 999.0, false, None);
+        assert!(!more);
+        assert!(end["buttons"].is_null());
+        track["isPlaying"] = json!(false);
+        track["trackId"] = json!("bad");
+        let (paused, more) = payload(&track, 1.0, true, None);
+        assert!(!more);
+        assert!(paused["timestamps"].is_null() && paused["buttons"].is_null());
+    }
+
+    #[tokio::test]
+    async fn fragmented_and_coalesced_frames_are_read_once() {
+        use tokio::io::AsyncWriteExt;
+        let (left, mut right) = tokio::io::duplex(128);
+        let mut ipc = Ipc {
+            stream: Box::new(left),
+            bytes: Vec::new(),
+        };
+        let frame = [
+            1u32.to_le_bytes().as_slice(),
+            2u32.to_le_bytes().as_slice(),
+            b"{}",
+        ]
+        .concat();
+        let writer = tokio::spawn(async move {
+            right.write_all(&frame[..3]).await.unwrap();
+            tokio::task::yield_now().await;
+            right
+                .write_all(&[&frame[3..], &frame].concat())
+                .await
+                .unwrap();
+        });
+        for _ in 0..2 {
+            let (op, body) = ipc.frame().await.unwrap();
+            assert_eq!(op, 1);
+            assert_eq!(body, b"{}");
+        }
+        writer.await.unwrap();
+    }
+}

@@ -3,9 +3,12 @@ use crate::{
     controls::Controls,
     discord::Presence,
     lan::Lan,
+    library::LibraryHost,
     listen::Listen,
-    media::{Downloads, Media, WALLPAPER_EXTENSIONS},
+    media::{Destination, Downloads, Media, WALLPAPER_EXTENSIONS},
+    offline::{self, OfflineCache},
     playlist::{self, VkImport},
+    privacy::Privacy,
     profile,
     rooms::Rooms,
     runtime::{emit, resource_directory, Runtime},
@@ -13,7 +16,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -101,6 +104,7 @@ pub fn make_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow>
             )
         });
     let media_port = app.state::<Media>().port();
+    let private = app.state::<Privacy>().active;
     let handle = app.clone();
     let open_links = label == MAIN;
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(document.into()))
@@ -125,15 +129,33 @@ pub fn make_window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow>
         .initialization_script(format!(
             "Object.defineProperty(window, '__SOSO_MEDIA_ORIGIN__', {{ value: 'http://127.0.0.1:{media_port}' }});"
         ));
+    let builder = if private {
+        let policy = format!(
+            "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:{media_port} blob: data:; media-src 'self' http://127.0.0.1:{media_port} blob: data:; img-src 'self' http://127.0.0.1:{media_port} blob: data:; object-src 'none'; form-action 'none'"
+        ).parse::<tauri::http::HeaderValue>().expect("valid local media port");
+        builder
+            .initialization_script(
+                "Object.defineProperty(window, '__SOSO_PRIVATE_MODE__', {value:true});",
+            )
+            .on_web_resource_request(move |_, response| {
+                response
+                    .headers_mut()
+                    .append("Content-Security-Policy", policy.clone());
+            })
+    } else {
+        builder
+    };
     let builder = if let Some(profile) = std::env::var_os("SOSO_TAURI_PROFILE") {
         builder.data_directory(PathBuf::from(profile).join("webview"))
     } else {
         builder
     };
     #[cfg(windows)]
-    let builder = builder.additional_browser_args(
-        "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling",
-    );
+    let builder = builder.additional_browser_args(if private {
+        "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-background-networking --dns-prefetch-disable"
+    } else {
+        "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling"
+    });
     let profile = app.state::<Profile>();
     let builder = match (label, profile.legacy.as_deref()) {
         (MAIN, Some(legacy)) => profile::restore_preferences(builder, &profile.directory, legacy),
@@ -229,9 +251,7 @@ fn profile_directory(app: &AppHandle) -> Result<Profile, Box<dyn std::error::Err
         })
     };
     if let Some(old) = &legacy {
-        if !profile.join("soso_music.sqlite").exists() {
-            migrate_library(&profile, old)?;
-        }
+        migrate_library(&profile, old)?;
     }
     Ok(Profile {
         directory: profile,
@@ -240,8 +260,12 @@ fn profile_directory(app: &AppHandle) -> Result<Profile, Box<dyn std::error::Err
 }
 
 fn migrate_library(profile: &Path, old: &Path) -> std::io::Result<()> {
+    // A missing primary with a local backup belongs to SQLite recovery.
+    let primary = profile.join("soso_music.sqlite");
+    if primary.try_exists()? || soso_library_db::Library::has_backup(&primary)? {
+        return Ok(());
+    }
     for file in [
-        "soso_music.sqlite.bak",
         "desktop-controls.json",
         "wallpaper-access.json",
         "lastfm-api-key.json",
@@ -264,32 +288,78 @@ fn migrate_library(profile: &Path, old: &Path) -> std::io::Result<()> {
             }
         }
     }
+    copy_new(&old.join("soso_music.sqlite"), &primary)?;
     copy_new(
-        &old.join("soso_music.sqlite"),
-        &profile.join("soso_music.sqlite"),
+        &old.join("soso_music.sqlite.bak"),
+        &profile.join("soso_music.sqlite.bak"),
     )
 }
 
 fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.try_exists()? {
+        return Ok(());
+    }
     let mut source = match fs::File::open(from) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    match OpenOptions::new().write(true).create_new(true).open(to) {
-        Ok(mut target) => {
-            if let Err(error) =
-                std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all())
-            {
-                drop(target);
-                let _ = fs::remove_file(to);
-                return Err(error);
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
-        Err(error) => return Err(error),
+    let parent = to
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing profile path"))?;
+    let mut target = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut source, &mut target)?;
+    target.as_file().sync_all()?;
+    match target.persist_noclobber(to) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.error),
     }
-    Ok(())
+}
+
+#[test]
+fn migration_prefers_the_current_profiles_backup_to_a_stale_legacy_primary() {
+    let old = tempfile::tempdir().unwrap();
+    let current = tempfile::tempdir().unwrap();
+    let name = "soso_music.sqlite";
+    let primary = current.path().join(name);
+    fs::write(old.path().join(name), b"legacy").unwrap();
+    migrate_library(current.path(), old.path()).unwrap();
+    assert_eq!(fs::read(&primary).unwrap(), b"legacy");
+    fs::write(&primary, b"current").unwrap();
+    migrate_library(current.path(), old.path()).unwrap();
+    assert_eq!(fs::read(&primary).unwrap(), b"current");
+    let backup = current.path().join("soso_music.sqlite.bak");
+    fs::rename(&primary, &backup).unwrap();
+    migrate_library(current.path(), old.path()).unwrap();
+    assert!(!primary.exists());
+    assert_eq!(fs::read(backup).unwrap(), b"current");
+}
+
+fn main_request_allowed(label: &str, channel: &str, arguments: usize) -> bool {
+    label == MAIN && !channel.starts_with("internal:") && channel.len() <= 80 && arguments <= 8
+}
+
+#[test]
+fn only_main_can_dispatch_privileged_actions() {
+    for channel in [
+        "youtube:connectAccount",
+        "youtube:disconnectAccount",
+        "youtube:importSession",
+        "youtube:refreshSession",
+        "youtube:accountStatus",
+        "lastfm:saveKey",
+        "rooms:request",
+        "sync:start",
+        "db:importDatabase",
+    ] {
+        assert!(main_request_allowed(MAIN, channel, 1));
+        for label in [WIDGET, OVERLAY, "youtube-login", "unknown"] {
+            assert!(!main_request_allowed(label, channel, 1));
+        }
+    }
+    assert!(!main_request_allowed(MAIN, "internal:youtubeCookies", 1));
+    assert!(!main_request_allowed(MAIN, "music:search", 9));
 }
 
 #[tauri::command]
@@ -325,11 +395,95 @@ async fn desktop_request(
             .command(&window, &channel, &args)
             .await;
     }
-    if label != MAIN || channel.starts_with("internal:") || channel.len() > 80 || args.len() > 8 {
+    if !main_request_allowed(label, &channel, args.len()) {
         return Err("Desktop action is unavailable in this window".into());
     }
 
+    let privacy = app.state::<Privacy>();
     match channel.as_str() {
+        "privacy:status" if cfg!(windows) => return privacy.status().map_err(fail),
+        "privacy:set" if cfg!(windows) => {
+            return privacy
+                .set(first.as_bool().ok_or("Expected a boolean")?)
+                .map_err(fail);
+        }
+        _ => {}
+    }
+    if let Some(result) = privacy.restrict(&channel) {
+        return result;
+    }
+    if matches!(channel.as_str(), "music:getLyrics" | "music:hasLyrics") {
+        let lines = crate::lyrics::request(app, app.state::<Media>().client(), first, privacy.active).await;
+        return Ok(if channel == "music:hasLyrics" {
+            Value::Bool(lines.is_array())
+        } else {
+            lines
+        });
+    }
+
+    if channel.starts_with("db:")
+        || channel.starts_with("tastePolicy:")
+        || channel == "library:persistenceStatus"
+    {
+        let (command, args, missing) = (channel.clone(), args.clone(), missing.clone());
+        if let Some(reply) = app
+            .state::<LibraryHost>()
+            .dispatch(app, command, args, missing)
+            .await?
+        {
+            return Ok(reply);
+        }
+    }
+
+    match channel.as_str() {
+        "offline:download" => {
+            let cache = app.state::<OfflineCache>();
+            let media = app.state::<Media>();
+            return app
+                .state::<Downloads>()
+                .request(
+                    app,
+                    &media,
+                    first,
+                    args.get(1),
+                    Destination::Offline(cache.staging()?),
+                )
+                .await;
+        }
+        "temporaryAudio:download" => {
+            let media = app.state::<Media>();
+            let id = args.get(1).ok_or("Missing temporary audio request ID")?;
+            let budget = args
+                .get(2)
+                .and_then(Value::as_u64)
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or("Invalid temporary audio size limit")?;
+            return media
+                .temporary_downloads()
+                .request(app, &media, first, Some(id), Destination::Temporary(budget))
+                .await;
+        }
+        "temporaryAudio:cancel" => {
+            app.state::<Media>().temporary_downloads().cancel(first);
+            return Ok(Value::Null);
+        }
+        "temporaryAudio:remove" => {
+            let media = app.state::<Media>();
+            if let Some(path) = first
+                .as_str()
+                .and_then(|id| media.files().existing_temporary(id))
+            {
+                match tokio::fs::remove_file(path).await {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            return Ok(Value::Null);
+        }
+        action if action.starts_with("offline:") => {
+            return app.state::<OfflineCache>().dispatch(channel, args).await;
+        }
         "youtube:accountStatus"
         | "youtube:connectAccount"
         | "youtube:refreshSession"
@@ -345,10 +499,10 @@ async fn desktop_request(
             let media = app.state::<Media>();
             return Ok(if channel == "playlist:readVkInWindow" {
                 app.state::<VkImport>()
-                    .read(&window, media.client(), input)
+                    .read(&window, &media.client(), input)
                     .await
             } else {
-                playlist::read(input, media.client()).await
+                playlist::read(input, &media.client()).await
             });
         }
         "playlist:cancelVkRead" => app.state::<VkImport>().cancel(),
@@ -359,18 +513,6 @@ async fn desktop_request(
                 .filter(|id| app.state::<Media>().files().existing_audio(id).is_some());
             return Ok(json!(found.map(|id| format!("media://offline/{id}"))));
         }
-        "music:removeOfflineAudio" => {
-            let media = app.state::<Media>();
-            let path = first
-                .as_str()
-                .and_then(|id| media.files().audio_path(id))
-                .ok_or("Invalid offline audio ID")?;
-            if let Err(error) = tokio::fs::remove_file(path).await {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(fail(error));
-                }
-            }
-        }
         "music:getFullStreamUrl" | "music:getVideoStream" => {
             let result = app
                 .state::<Runtime>()
@@ -380,20 +522,6 @@ async fn desktop_request(
                 Some(url) if !url.is_empty() => json!(app.state::<Media>().wrap(url)),
                 _ => result,
             });
-        }
-        "music:downloadAudioFile" | "music:downloadAudioBuffer" => {
-            let value = |index| args.get(index).filter(|_| !missing.contains(&index));
-            return app
-                .state::<Downloads>()
-                .request(
-                    app,
-                    &app.state::<Media>(),
-                    first,
-                    value(1),
-                    value(2),
-                    channel == "music:downloadAudioFile",
-                )
-                .await;
         }
         "music:cancelAudioDownload" => {
             app.state::<Downloads>().cancel(first);
@@ -559,6 +687,12 @@ async fn desktop_request(
                 return Ok(json!({"success": false, "canceled": true}));
             };
             let path = path.into_path().map_err(fail)?;
+            if command == "internal:export" {
+                return app.state::<LibraryHost>().export_file(path).await;
+            }
+            if command == "internal:import" {
+                return app.state::<LibraryHost>().import_file(app, path).await;
+            }
             if command == "wallpaper" {
                 return app
                     .state::<Media>()
@@ -655,44 +789,55 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![desktop_request, desktop_message])
+        .invoke_handler(tauri::generate_handler![
+            desktop_request,
+            desktop_message,
+            offline::offline_cache_chunk
+        ])
         .on_page_load(|webview, event| {
             if webview.label() == MAIN && event.event() == PageLoadEvent::Started {
                 webview.state::<Lan>().cancel_approval();
+                if let Some(media) = webview.try_state::<Media>() {
+                    media.temporary_downloads().cancel_all();
+                    let media = media.inner().clone();
+                    tauri::async_runtime::spawn(async move { media.clear_temporary().await });
+                }
             }
         })
         .setup(|app| {
             let profile_state = profile_directory(app.handle())?;
             let profile = profile_state.directory.clone();
+            let privacy = Privacy::load(&profile)?;
+            let private = privacy.active;
+            app.manage(privacy);
             app.manage(profile_state);
             let resources = resource_directory(app.handle()).map_err(std::io::Error::other)?;
             let media = tauri::async_runtime::block_on(Media::start(
                 &profile,
                 app.config().build.dev_url.as_ref().filter(|_| cfg!(dev)),
             ))?;
-            let runtime = match tauri::async_runtime::block_on(Runtime::start(
-                app.handle().clone(),
-                &resources,
-                &profile,
-            )) {
-                Ok(runtime) => runtime,
+            app.manage(OfflineCache::new(&profile, media.clone()));
+            app.manage(media);
+            let library = match LibraryHost::open(&profile) {
+                Ok(library) => library,
                 Err(error) => {
                     let handle = app.handle().clone();
                     app.dialog()
-                        .message(format!("Не удалось запустить сервисы плеера.\n\n{error}"))
+                        .message(format!("Не удалось открыть медиатеку.\n\n{error}"))
                         .title("SoSo Music")
                         .kind(MessageDialogKind::Error)
                         .show(move |_| handle.exit(1));
                     return Ok(());
                 }
             };
-            app.manage(runtime);
-            app.manage(media);
+            app.manage(library);
             app.manage(Lan::default());
             app.manage(Listen::new(app.handle().clone()));
             app.manage(Presence::start());
             app.manage(Updates::new()?);
-            Updates::monitor(app.handle().clone());
+            if !private {
+                Updates::monitor(app.handle().clone());
+            }
             app.manage(Downloads::default());
             app.manage(Cipher::new(&profile));
             app.manage(YouTubeAccount::new(&profile));
@@ -704,14 +849,17 @@ pub fn run() {
             });
             app.manage(Controls::load(&profile));
             app.state::<Controls>().register(app.handle());
+            app.manage(Runtime::launch(app.handle().clone(), resources, profile));
             let main = make_window(app.handle(), MAIN)?;
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = handle
-                    .state::<YouTubeAccount>()
-                    .command(&main, "youtube:accountStatus")
-                    .await;
-            });
+            if !private {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = handle
+                        .state::<YouTubeAccount>()
+                        .command(&main, "youtube:accountStatus")
+                        .await;
+                });
+            }
             configure_listen_links(app.handle());
             setup_tray(app.handle())?;
             Ok(())
@@ -785,12 +933,8 @@ pub fn run() {
             }
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                let runtime = app.state::<Runtime>();
-                let save = tokio::time::timeout(
-                    Duration::from_secs(8),
-                    runtime.request(MAIN, "internal:save", vec![], vec![]),
-                )
-                .await;
+                let library = app.state::<LibraryHost>();
+                let save = tokio::time::timeout(Duration::from_secs(8), library.flush()).await;
                 let desktop = app.state::<Desktop>();
                 if !matches!(save, Ok(Ok(_))) {
                     let russian = desktop.russian.load(Ordering::Relaxed);

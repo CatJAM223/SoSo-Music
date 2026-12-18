@@ -153,7 +153,7 @@ function TourSession({ onClose }: { onClose: () => void }) {
     let active = true;
     setScanning(true);
     setFeedback('');
-    const scan = window.electronAPI?.findZapretConfig;
+    const scan = window.desktopAPI?.findZapretConfig;
     if (!scan) {
       setScanning(false);
       return;
@@ -179,7 +179,7 @@ function TourSession({ onClose }: { onClose: () => void }) {
   const selectFile = async () => {
     if (applying) return;
     try {
-      const result = await window.electronAPI?.selectZapretFile?.();
+      const result = await window.desktopAPI?.selectZapretFile?.();
       if (result && !result.canceled && result.checkResult) {
         setZapret(result.checkResult);
         setFeedback('');
@@ -190,11 +190,11 @@ function TourSession({ onClose }: { onClose: () => void }) {
     }
   };
   const applyDomains = async () => {
-    if (applying || !window.electronAPI?.applyZapretDomains) return;
+    if (applying || !window.desktopAPI?.applyZapretDomains) return;
     setApplying(true);
     setFeedback('');
     try {
-      const result = await window.electronAPI.applyZapretDomains();
+      const result = await window.desktopAPI.applyZapretDomains();
       setFeedback(result.message);
       setFeedbackError(!result.success);
       if (result.success)

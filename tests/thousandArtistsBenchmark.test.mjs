@@ -1,3 +1,4 @@
+import { assessSearchArtists } from '../src/shared/utils/searchRanking.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MusicAggregatorService } from '../src/desktop/main/services/musicAggregator.ts';
@@ -208,7 +209,7 @@ test('Catalog scale: artist deduplication handles duplicate injections', () => {
   assert.equal(mixedPool.length, 1200, 'Pool should have 1200 artists (with 200 duplicates)');
 
   const startTime = performance.now();
-  const deduped = MusicAggregatorService.deduplicateArtists(mixedPool);
+  const deduped = assessSearchArtists(mixedPool, scArtists[0].name).items;
   const elapsed = performance.now() - startTime;
 
   assert.equal(deduped.length, 1000);

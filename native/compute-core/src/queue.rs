@@ -521,10 +521,6 @@ enum Request {
         restore: Option<usize>,
         nonce: String,
     },
-    SameCollection {
-        a: Vec<Entry>,
-        b: Vec<Entry>,
-    },
     SessionWindow {
         queue: Vec<Entry>,
         track: Entry,
@@ -570,7 +566,6 @@ pub fn run(bytes: &[u8]) -> Option<Vec<u8>> {
             let index = selected_index(&entries, &track, restore);
             json!({ "changes": changes, "index": index, "resetShuffle": reset_shuffle })
         }
-        Request::SameCollection { a, b } => json!(same_collection(&a, &b)),
         Request::SessionWindow {
             queue,
             track,

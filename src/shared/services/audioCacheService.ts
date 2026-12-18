@@ -48,7 +48,7 @@ export async function readBoundedAudioBlob(
   }
 }
 
-import type { Track } from '../types/index.ts';
+import type { TemporaryAudioStorage, Track } from '../types/index.ts';
 import { platformBridge } from '../bridge/platformBridge.ts';
 import { detectTrackSource } from '../utils/formatters.ts';
 
@@ -56,6 +56,7 @@ export interface CachedAudioItem {
   blobUrl: string;
   size: number;
   timestamp: number;
+  release?: () => void;
 }
 
 const DEFAULT_MAX_ITEMS = 4;
@@ -74,6 +75,7 @@ export class AudioCacheService {
   public readonly MAX_CONCURRENT_FETCHES: number;
   private reservedBytes = 0;
   private pinnedUrl: string | null = null;
+  private retained = new Set<{ url: string }>();
   private fetchControllers = new Map<string, AbortController>();
   private cacheGeneration = 0;
   private prefetchControllers = new Map<string, AbortController>();
@@ -102,6 +104,16 @@ export class AudioCacheService {
    */
   public setPinnedUrl(url: string | null) {
     this.pinnedUrl = url;
+  }
+
+  public retainUrl(url: string): () => void {
+    const lease = { url };
+    if (this.ownsUrl(url)) this.retained.add(lease);
+    return () => this.retained.delete(lease);
+  }
+
+  private isPinned(url: string): boolean {
+    return url === this.pinnedUrl || [...this.retained].some((item) => item.url === url);
   }
 
   /** The audible stream gets priority over bulk downloads during startup/stalls. */
@@ -147,8 +159,8 @@ export class AudioCacheService {
   public releaseUnused(): void {
     this.abortFetches();
     for (const [id, item] of this.cache) {
-      if (item.blobUrl === this.pinnedUrl) continue;
-      URL.revokeObjectURL(item.blobUrl);
+      if (this.isPinned(item.blobUrl)) continue;
+      this.release(item);
       this.cache.delete(id);
     }
   }
@@ -181,9 +193,12 @@ export class AudioCacheService {
     return null;
   }
 
+  public ownsUrl(url: string): boolean {
+    return [...this.cache.values()].some((item) => item.blobUrl === url);
+  }
+
   /**
-   * Fetches the entire audio stream into an in-memory Blob and returns a local blob: URL.
-   * Avoids repeat downloads while the item is retained; playback lifecycle is managed separately.
+   * Prefetches progressive audio and returns a local playback URL when retained.
    */
   public async getOrFetchBlobUrl(trackId: string | number, streamUrl: string): Promise<string> {
     if (!streamUrl || typeof streamUrl !== 'string' || !streamUrl.startsWith('http'))
@@ -199,16 +214,27 @@ export class AudioCacheService {
       generation = this.cacheGeneration;
     this.fetchControllers.set(id, controller);
     const reservation = { bytes: 0 };
-    const download = this.downloadBlob(id, streamUrl, controller, generation, reservation).finally(
+    const download = this.download(id, streamUrl, controller, generation, reservation).finally(
       () => {
         this.reservedBytes -= reservation.bytes;
+        if (this.fetchControllers.get(id) === controller) {
+          this.activeFetches.delete(id);
+          this.fetchControllers.delete(id);
+        }
       },
     );
     this.activeFetches.set(id, download);
     return download;
   }
 
-  private async downloadBlob(
+  private availableBytes(): number {
+    const pinned = [...this.cache.values()]
+      .filter((item) => this.isPinned(item.blobUrl))
+      .reduce((sum, item) => sum + item.size, 0);
+    return this.MAX_CACHE_BYTES - pinned - this.reservedBytes;
+  }
+
+  private async download(
     id: string,
     url: string,
     controller: AbortController,
@@ -217,6 +243,14 @@ export class AudioCacheService {
   ): Promise<string> {
     const timeout = setTimeout(() => controller.abort(), BLOB_DOWNLOAD_TIMEOUT_MS);
     try {
+      const storage = typeof window === 'undefined' ? undefined : window.desktopAPI?.temporaryAudio;
+      if (storage) {
+        const budget = this.availableBytes();
+        if (budget <= MIN_AUDIO_BLOB_BYTES) return url;
+        reservation.bytes = budget;
+        this.reservedBytes += budget;
+        return await this.downloadFile(storage, id, url, controller.signal, generation, budget);
+      }
       const response = await fetch(url, {
         headers: { Accept: 'audio/*, */*' },
         signal: controller.signal,
@@ -226,10 +260,7 @@ export class AudioCacheService {
         return url;
       }
       const advertised = Number(response.headers.get('content-length')) || 0;
-      const pinned = [...this.cache.values()]
-        .filter((item) => item.blobUrl === this.pinnedUrl)
-        .reduce((sum, item) => sum + item.size, 0);
-      const maximum = this.MAX_CACHE_BYTES - pinned - this.reservedBytes;
+      const maximum = this.availableBytes();
       if (advertised > maximum || maximum <= MIN_AUDIO_BLOB_BYTES) {
         await response.body?.cancel();
         return url;
@@ -239,8 +270,8 @@ export class AudioCacheService {
       const budget = advertised || maximum;
       for (const [key, item] of [...this.cache].sort((a, b) => a[1].timestamp - b[1].timestamp)) {
         if (this.getCacheBytes() + this.reservedBytes + budget <= this.MAX_CACHE_BYTES) break;
-        if (item.blobUrl === this.pinnedUrl) continue;
-        URL.revokeObjectURL(item.blobUrl);
+        if (this.isPinned(item.blobUrl)) continue;
+        this.release(item);
         this.cache.delete(key);
       }
       reservation.bytes = budget;
@@ -250,14 +281,40 @@ export class AudioCacheService {
       return this.storeDownloadedBlob(id, blob) || url;
     } catch (error) {
       if (!controller.signal.aborted)
-        console.warn('[AudioCacheService] Blob download notice (playing directly):', error);
+        console.warn('[AudioCacheService] Prefetch download notice (playing directly):', error);
       return url;
     } finally {
       clearTimeout(timeout);
-      if (generation === this.cacheGeneration) {
-        this.activeFetches.delete(id);
-        this.fetchControllers.delete(id);
+    }
+  }
+
+  private async downloadFile(
+    storage: TemporaryAudioStorage,
+    id: string,
+    url: string,
+    signal: AbortSignal,
+    generation: number,
+    budget: number,
+  ): Promise<string> {
+    const requestId = crypto.randomUUID();
+    const cancel = () => void storage.cancel(requestId).catch(() => {});
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const file = await storage.download(url, requestId, budget);
+      const release = () => void storage.remove(file.id).catch(console.warn);
+      if (
+        generation === this.cacheGeneration &&
+        !signal.aborted &&
+        file.size > MIN_AUDIO_BLOB_BYTES &&
+        file.size <= budget &&
+        this.setCache(id, file.url, file.size, release)
+      ) {
+        return file.url;
       }
+      release();
+      return url;
+    } finally {
+      signal.removeEventListener('abort', cancel);
     }
   }
 
@@ -279,13 +336,9 @@ export class AudioCacheService {
    * Resolves upcoming tracks and caches eligible audio within the download budget.
    *
    * @param track         - The track to prefetch.
-   * @param preResolvedUrl - Optional: a fresh stream URL already resolved by AudioContext's
-   *                         resolvedStreamCache. When provided, the costly getFullStreamUrl
-   *                         IPC call is skipped entirely, halving the prefetch network overhead.
+   * @param preResolvedUrl - Fresh URL from the playback engine, if already available.
    */
-  public prefetchTrack(track: Track, preResolvedUrl?: string, resolveOnly = false): Promise<void> {
-    // The immediate successor owns a prepared media element; only farther lookahead uses blobs.
-    if (resolveOnly) return Promise.resolve();
+  public prefetchTrack(track: Track, preResolvedUrl?: string): Promise<void> {
     if (!track || !track.id || this.playbackBuffering) return Promise.resolve();
     const id = String(track.id);
     if (this.isCached(id)) return Promise.resolve();
@@ -333,7 +386,7 @@ export class AudioCacheService {
             duration: track.duration,
             source: effectiveSource,
           },
-          undefined,
+          { prefetch: true },
           controller.signal,
         );
       }
@@ -358,22 +411,21 @@ export class AudioCacheService {
   }
 
   /**
-   * Purges a dead blob URL from the cache and revokes it. Must be called when
+   * Releases a damaged local URL. Must be called when
    * playback on this URL fails — otherwise the Map keeps handing out the dead
    * URL on every retry and the player stays broken until the app restarts.
    */
   public discardByUrl(url: string): void {
-    if (!url || !url.startsWith('blob:')) return;
+    if (!url) return;
     if (this.pinnedUrl === url) this.pinnedUrl = null;
     for (const [k, v] of this.cache.entries()) {
       if (v.blobUrl === url) {
         this.cache.delete(k);
-        break;
+        this.release(v);
+        return;
       }
     }
-    try {
-      URL.revokeObjectURL(url);
-    } catch {}
+    if (url.startsWith('blob:')) URL.revokeObjectURL(url);
   }
 
   public static isHlsUrl(url: string): boolean {
@@ -389,23 +441,28 @@ export class AudioCacheService {
     return /\/hls(\/|\?|$)/i.test(lower) || lower.includes('-hls-') || lower.includes('/hls/');
   }
 
-  public getCacheSize(): number {
-    return this.cache.size;
-  }
-
   public getCacheBytes(): number {
     let size = 0;
     for (const item of this.cache.values()) size += item.size;
     return size;
   }
 
-  public setCache(trackId: string, blobUrl: string, size: number = 0): boolean {
+  private release(item: CachedAudioItem): void {
+    if (item.release) item.release();
+    else if (item.blobUrl.startsWith('blob:')) URL.revokeObjectURL(item.blobUrl);
+  }
+
+  public setCache(
+    trackId: string,
+    blobUrl: string,
+    size: number = 0,
+    release?: () => void,
+  ): boolean {
     if (size > this.MAX_CACHE_BYTES) return false;
     const previous = this.cache.get(trackId);
-    if (previous?.blobUrl === this.pinnedUrl && previous.blobUrl !== blobUrl) return false;
+    if (previous && this.isPinned(previous.blobUrl) && previous.blobUrl !== blobUrl) return false;
     if (previous) {
-      if (previous.blobUrl !== blobUrl && previous.blobUrl !== this.pinnedUrl)
-        URL.revokeObjectURL(previous.blobUrl);
+      if (previous.blobUrl !== blobUrl) this.release(previous);
       this.cache.delete(trackId);
     }
     while (
@@ -416,7 +473,7 @@ export class AudioCacheService {
       let oldestKey: string | null = null;
       let oldestTime = Infinity;
       for (const [k, v] of this.cache.entries()) {
-        if (v.blobUrl === this.pinnedUrl) continue;
+        if (this.isPinned(v.blobUrl)) continue;
         if (v.timestamp < oldestTime) {
           oldestTime = v.timestamp;
           oldestKey = k;
@@ -424,15 +481,11 @@ export class AudioCacheService {
       }
       if (oldestKey) {
         const old = this.cache.get(oldestKey);
-        if (old?.blobUrl?.startsWith('blob:')) {
-          try {
-            URL.revokeObjectURL(old.blobUrl);
-          } catch (e) {}
-        }
+        if (old) this.release(old);
         this.cache.delete(oldestKey);
       } else return false;
     }
-    this.cache.set(trackId, { blobUrl, size, timestamp: this.nextTimestamp() });
+    this.cache.set(trackId, { blobUrl, size, timestamp: this.nextTimestamp(), release });
     return true;
   }
 
@@ -441,16 +494,11 @@ export class AudioCacheService {
     if (this.idleReleaseTimer) clearTimeout(this.idleReleaseTimer);
     this.idleReleaseTimer = null;
     this.abortFetches();
-    for (const v of this.cache.values()) {
-      if (v.blobUrl?.startsWith('blob:')) {
-        try {
-          URL.revokeObjectURL(v.blobUrl);
-        } catch (e) {}
-      }
-    }
+    for (const item of this.cache.values()) this.release(item);
     this.cache.clear();
     this.activeFetches.clear();
     this.pinnedUrl = null;
+    this.retained.clear();
   }
 }
 

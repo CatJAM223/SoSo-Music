@@ -3,7 +3,7 @@ interface WaveRequestOwner {
   removeListener(event: 'destroyed', listener: () => void): unknown;
 }
 
-/** Cancellation is scoped to the sending WebContents, never to a global renderer-supplied ID. */
+/** Cancellation is scoped to the sending renderer, never to a global renderer-supplied ID. */
 export class WaveBatchRequestRegistry {
   private sequence = 0;
   private owners = new Map<

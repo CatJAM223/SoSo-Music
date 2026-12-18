@@ -49,10 +49,11 @@ export function useMyMusicViewModel({
   const mounted = useRef(true);
   const listReads = useRef(new Map<string, symbol>());
   useEffect(() => {
+    const reads = listReads.current;
     mounted.current = true;
     return () => {
       mounted.current = false;
-      listReads.current.clear();
+      reads.clear();
     };
   }, []);
   const beginRead = useCallback((key: string) => {
@@ -254,6 +255,7 @@ export function useMyMusicViewModel({
     const isCurrent = beginRead('clear-history');
     try {
       await platformBridge.clearListeningHistory();
+      window.dispatchEvent(new Event('soso:history-updated'));
       if (!isCurrent()) return;
       listReads.current.delete('history');
       setLoadingHistory(false);
@@ -384,7 +386,7 @@ export function useMyMusicViewModel({
             cover_big: pt.cover_url || '',
             cover_xl: pt.cover_url || '',
           },
-          duration: pt.duration || 180,
+          duration: pt.duration || 0,
           preview: pt.preview_url || '',
           source: detectTrackSource(pt),
         }));

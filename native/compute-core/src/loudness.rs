@@ -207,9 +207,12 @@ impl Meter {
                 .fold((0.0, 0_usize), |(sum, n), p| (sum + p, n + 1));
             if count > 0 {
                 lufs = -0.691 + 10.0 * (sum / count as f64).log10();
-                // Product target -14 LUFS, bounded by measured pre-EQ true peak at -1 dBTP.
-                gain = (-14.0 - lufs)
-                    .min(-1.0 - 20.0 * self.peak.log10())
+                // Bring each recording into the same loudness range when peak headroom allows it.
+                const MIN_LUFS: f64 = -16.0;
+                const MAX_LUFS: f64 = -14.0;
+                const MAX_TRUE_PEAK_DB: f64 = -1.0;
+                gain = (lufs.clamp(MIN_LUFS, MAX_LUFS) - lufs)
+                    .min(MAX_TRUE_PEAK_DB - 20.0 * self.peak.log10())
                     .clamp(-24.0, 18.0);
             }
         }

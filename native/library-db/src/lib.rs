@@ -1,6 +1,8 @@
+mod offline;
 mod storage;
 mod text;
-pub use storage::Library;
+pub use offline::{OfflineEntry, OfflineIndex};
+pub use storage::{Library, LibraryMutation};
 
 #[cfg(feature = "node")]
 mod node;

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
-import { loadNativeLibrary } from '../src/desktop/main/db/nativeLibrary.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
+import { loadNativeLibrary } from './fixtures/library/nativeLibrary.ts';
+import { DISLIKED_PLAYLIST_ID } from '../src/shared/utils/dislikedPlaylist.ts';
 
 const nativeRuntime = process.env.SOSO_TEST_NATIVE_RUNTIME;
 const driver = nativeRuntime ? loadNativeLibrary(path.resolve(nativeRuntime)) : undefined;
@@ -11,18 +12,69 @@ function createTestDb() {
   return new DatabaseManager(':memory:', driver);
 }
 
+test('The built-in dislike playlist keeps old and new marks outside playlist counts', async (t) => {
+  const db = createTestDb();
+  await db.init();
+  t.after(() => db.getDb().close());
+  const sql = db.getDb();
+  const id = DISLIKED_PLAYLIST_ID;
+  assert.deepEqual(db.getPlaylistTracks(id), []);
+  const regular = db.createPlaylist('Regular');
+  sql.run('ALTER TABLE disliked_tracks DROP COLUMN details');
+  sql.run("INSERT INTO disliked_tracks VALUES ('yt_older','Old track','Artist','2022-01-01')");
+  sql.migrate();
+  const newer = {
+    id: '42',
+    title: 'Recent track',
+    artist: 'Artist',
+    source: 'deezer',
+    duration: 216,
+  };
+  assert.equal(db.dislikeTrack(newer), true);
+  const rows = db.getPlaylistTracks(id);
+  assert.deepEqual(
+    rows.map((track) => track.track_deezer_id),
+    [newer.id, 'yt_older'],
+  );
+  assert.equal(rows[0].duration, newer.duration);
+  assert.equal(rows[0].source, newer.source);
+  assert.equal(db.getLibraryStats().playlists, 1);
+  const page = db.getLibraryPage({ kind: 'playlists' });
+  assert.equal(page.total, 1);
+  assert.deepEqual(
+    page.items.map(({ id }) => id),
+    [regular.id],
+  );
+  assert.equal(db.updatePlaylist(id, { name: 'Changed' }), null);
+  assert.equal(db.setPlaylistCover(id, ''), false);
+  assert.equal(db.deletePlaylist(id), false);
+  assert.equal(db.addTrackToPlaylist(id, { ...newer, deezer_id: '43' }), false);
+  assert.equal(db.removeTrackFromPlaylist(id, newer.id), false);
+  assert.equal(db.undislikeTrack(newer.id), true);
+  assert.deepEqual(
+    db.getPlaylistTracks(id).map((track) => track.track_deezer_id),
+    ['yt_older'],
+  );
+});
+
 test('Wave taste favors completed plays and ignores repeatedly skipped tracks', async () => {
   const db = createTestDb();
   await db.init();
-  db.recordScrobble({
+  db.recordPlaybackSession({
+    sessionId: 'complete',
+    playedSeconds: 180,
     track: { id: 'liked-play', title: 'Played Through', artist: 'Artist A' },
     completed: true,
   });
-  db.recordScrobble({
+  db.recordPlaybackSession({
+    sessionId: 'skip-once',
+    playedSeconds: 4,
     track: { id: 'quick-skip', title: 'Always Skipped', artist: 'Artist B' },
     skipped: true,
   });
-  db.recordScrobble({
+  db.recordPlaybackSession({
+    sessionId: 'skip-again',
+    playedSeconds: 5,
     track: { id: 'quick-skip', title: 'Always Skipped', artist: 'Artist B' },
     skipped: true,
   });
@@ -84,7 +136,8 @@ test('SQLite DB: Liked Tracks CRUD & Statement Freeing', async () => {
   assert.equal(db.isTrackLiked(12345), false);
   assert.equal(db.getLikedTracks().length, 0);
 
-  // Ensure statements were freed on every call
+  // The sidecar still uses prepared cursors for recommendation reads.
+  db.getPlaylistWaveTracks();
   assert.ok(db.statementsFreedCount > beforeFreed, 'All prepared statements must be freed');
 });
 
@@ -346,7 +399,7 @@ test('SQLite DB restores a large backup and rolls back an invalid record in a la
   assert.equal(db.importData({ data: { playlists: [...playlists, null] } }).success, false);
   assert.equal(db.getPlaylists().length, 0);
   assert.equal(db.importData({ data: { playlists } }).stats.playlists, playlists.length);
-  assert.equal(db.getPlaylists('large-12')[0].cover_url, cover);
+  assert.equal(db.getPlaylists().find((item) => item.id === 'large-12').cover_url, cover);
 });
 
 test('SQLite DB Import: Duplicate and Merge Idempotency', async () => {
@@ -435,19 +488,25 @@ test('SQLite DB: Local Scrobbles, Repeats and Quick-Skip Penalties', async () =>
   await db.init();
 
   // Record 1 complete listen
-  db.recordScrobble({
+  db.recordPlaybackSession({
+    sessionId: 'first-play',
+    playedSeconds: 180,
     track: { id: 'sc_1', title: 'Hate.', artist: 'ThxSoMch' },
     completed: true,
   });
 
-  // Record 2 repeat listens
-  db.recordScrobble({
+  // Replay the same track once
+  db.recordPlaybackSession({
+    sessionId: 'repeat',
+    playedSeconds: 180,
     track: { id: 'sc_1', title: 'Hate.', artist: 'ThxSoMch' },
     repeated: true,
   });
 
   // Record 1 quick skip on another artist
-  db.recordScrobble({
+  db.recordPlaybackSession({
+    sessionId: 'quick-skip',
+    playedSeconds: 5,
     track: { id: 'sc_2', title: 'Bad Song', artist: 'Annoying Artist' },
     skipped: true,
   });
@@ -477,7 +536,14 @@ test('SQLite DB: Dislike and Undislike Track Exclusion', async () => {
     { id: '12345', title: 'Track To Dislike', artist: 'Artist X' },
   ]);
 
-  // Undislike
-  db.undislikeTrack('12345');
+  // Liking the same track must clear the dislike without a second UI command.
+  assert.deepEqual(
+    db.toggleLikeTrack({ deezer_id: '12345', title: 'Track To Dislike', artist: 'Artist X' }),
+    { liked: true },
+  );
+  assert.equal(db.isTrackLiked('12345'), true);
+  assert.equal(db.isTrackDisliked('12345'), false);
+  db.dislikeTrack({ id: '12345', title: 'Track To Dislike', artist: 'Artist X' });
+  assert.equal(db.undislikeTrack('12345'), true);
   assert.equal(db.isTrackDisliked('12345'), false);
 });

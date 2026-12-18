@@ -11,8 +11,10 @@ import { useAudioState, useAudioControls } from '../../../shared/context/AudioCo
 import { CatLoader } from '../components/CatLoader';
 import { detectTrackSource, resolveTrackCover } from '../../../shared/utils/formatters';
 import { advanceTrackArtwork } from '../../../shared/utils/trackArtwork';
+import { mapLikedTracks } from '../../../shared/utils/likedTrackMapping';
 import { DEFAULT_COVER_SVG_DATA_URI } from '../../../shared/utils/placeholder';
 import { useDailyRecommendations } from '../hooks/useDailyRecommendations';
+import { MAX_CARD_WIDTH } from '../../../shared/utils/virtualCardGrid';
 import { WaveControl } from '../components/WaveControl';
 
 interface DiscoverViewProps {
@@ -52,7 +54,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     isWaveStarting,
     waveMood,
     waveSource,
-    waveNovelty,
     isLoadingTrack,
     likedTrackIds,
     dislikedTrackIds,
@@ -64,7 +65,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     startWave,
     changeWaveMood,
     setWaveSource,
-    setWaveNovelty,
     toggleLike,
     waveSearchOptions,
   } = useAudioControls();
@@ -89,18 +89,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   const loadUserData = useCallback(async () => {
     try {
-      if (window.electronAPI?.getLikedTracks && window.electronAPI?.getSavedAlbums) {
+      if (window.desktopAPI?.getLikedTracks && window.desktopAPI?.getSavedAlbums) {
         const [likes, albums] = await Promise.all([
-          window.electronAPI.getLikedTracks(),
-          window.electronAPI.getSavedAlbums(),
+          window.desktopAPI.getLikedTracks(),
+          window.desktopAPI.getSavedAlbums(),
         ]);
         setLikedTracks(likes || []);
         setSavedAlbums(albums || []);
 
         // Load trending tracks only for new/empty users to fill the page
-        if ((!likes || likes.length === 0) && window.electronAPI?.getCharts) {
+        if ((!likes || likes.length === 0) && window.desktopAPI?.getCharts) {
           setLoadingTrending(true);
-          window.electronAPI
+          window.desktopAPI
             .getCharts()
             .then((chartsData: any) => {
               const tracks: Track[] = chartsData?.tracks?.data || [];
@@ -136,46 +136,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     }
   };
 
-  const handlePlayLikedTrack = (liked: LikedTrack) => {
-    const trackObj: Track = {
-      id: liked.deezer_id,
-      title: liked.title,
-      artist: { name: liked.artist },
-      album: {
-        id: 0,
-        title: liked.album || '',
-        cover: liked.cover_url,
-        cover_medium: liked.cover_url,
-        cover_big: liked.cover_url,
-      },
-      duration: liked.duration,
-      preview: liked.preview_url,
-      source: detectTrackSource(liked),
-    };
-
-    const queueList: Track[] = likedTracks.map((l) => ({
-      id: l.deezer_id,
-      title: l.title,
-      artist: { name: l.artist },
-      album: {
-        id: 0,
-        title: l.album || '',
-        cover: l.cover_url,
-        cover_medium: l.cover_url,
-        cover_big: l.cover_url,
-      },
-      duration: l.duration,
-      preview: l.preview_url,
-      source: detectTrackSource(l),
-    }));
-
-    playTrack(trackObj, queueList);
+  const handlePlayLikedTrack = (index: number) => {
+    const queue = mapLikedTracks(likedTracks);
+    playTrack(queue[index], queue);
   };
 
   const handlePlaySavedAlbum = async (album: SavedAlbum) => {
     try {
-      if (window.electronAPI?.getAlbumTracks) {
-        const tracks = await window.electronAPI.getAlbumTracks(album.id);
+      if (window.desktopAPI?.getAlbumTracks) {
+        const tracks = await window.desktopAPI.getAlbumTracks(album.id);
         if (tracks && tracks.length > 0) {
           playTrack(tracks[0], tracks);
         }
@@ -193,14 +162,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const isWaveLoading = isWaveStarting || (isWaveActive && isLoadingTrack);
 
   return (
-    <div className="discover-view space-y-4 md:space-y-8 animate-fade-in pb-12 select-none">
+    <div
+      className="discover-view space-y-4 md:space-y-8 animate-fade-in select-none"
+      style={{ '--cover-limit': `${MAX_CARD_WIDTH}px` } as React.CSSProperties}
+    >
       <div className="wave-hero relative z-20 py-4 text-slate-900 dark:text-white sm:py-5">
         <WaveControl
           mood={isWaveActive || isWaveStarting ? waveMood : selectedMood}
           source={waveSource}
           onSelectSource={setWaveSource}
-          novelty={waveNovelty}
-          onSelectNovelty={setWaveNovelty}
           isActive={isWaveActive}
           isPlaying={isWavePlayingNow}
           isLoading={isWaveLoading}
@@ -243,7 +213,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             {t('Слушайте музыку и отмечайте любимые треки — здесь появятся рекомендации.')}
           </p>
         ) : (
-          <div className="discover-recommendations grid grid-cols-[repeat(5,minmax(140px,1fr))] gap-4 overflow-x-auto pb-2">
+          <div className="discover-recommendations grid grid-cols-5">
             {recommendedTracks.map((track) => {
               const active = String(currentTrack?.id) === String(track.id);
               return (
@@ -435,7 +405,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <div
                       {...youtubeDisabledProps(track, youtubeDisabled)}
                       key={track.deezer_id || idx}
-                      onClick={() => handlePlayLikedTrack(track)}
+                      onClick={() => handlePlayLikedTrack(idx)}
                       className={`group flex items-center justify-between p-3 rounded-xl transition-colors cursor-pointer ${
                         isCurrent
                           ? 'bg-slate-200/80 dark:bg-zinc-800 text-soso-brand'
@@ -482,15 +452,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleLike({
-                            id: track.deezer_id,
-                            title: track.title,
-                            artist: { name: track.artist },
-                            album: { title: track.album },
-                            preview: track.preview_url,
-                            duration: track.duration,
-                            source: detectTrackSource(track),
-                          });
+                          toggleLike(mapLikedTracks([track])[0]);
                         }}
                         className="p-2 text-rose-500 hover:scale-110 transition-transform"
                       >

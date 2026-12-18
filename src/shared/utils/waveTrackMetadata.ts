@@ -7,7 +7,10 @@ export function isWaveTempoEdit(track: Pick<Track, 'title'>): boolean {
 }
 export function isWaveMoodMismatch(track: Pick<Track, 'title'>, mood: WaveMood): boolean {
   return (
-    mood === 'energy' && /\b(?:slowed|daycore|acoustic)\b|акустик|замедлен/i.test(track.title || '')
+    mood === 'energy' &&
+    /\b(?:slowed|daycore|acoustic|unplugged|lullaby|piano version|slow version)\b|акустик|замедлен|колыбельн/i.test(
+      track.title || '',
+    )
   );
 }
 export function waveVersionFlags(track: Pick<Track, 'title'>): number {

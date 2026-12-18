@@ -147,10 +147,10 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
         artist: artistName,
         album: albumTitle,
         cover_url: coverUrl,
-        duration: track.duration || 180,
+        duration: track.duration || 0,
         preview_url: track.preview || '',
         source: track.source,
-      } as any);
+      });
       if (added === false) throw new Error('Track was not saved');
 
       setAddedIds((prev) => new Set([...prev, String(track.id)]));
@@ -326,7 +326,7 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
 
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
-                      {formatTime(track.duration || 180)}
+                      {track.duration > 0 ? formatTime(track.duration) : '—'}
                     </span>
                     <button
                       type="button"

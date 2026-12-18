@@ -59,9 +59,17 @@ w.verifyPlayerState = async () => {
   await tick();
   ensure(w.offlineListeners.size === 1, 'Consumers duplicated the offline-change subscription');
   const before = w.offlineReads;
+  ensure(before === 1, 'Expected one initial offline key read, got ' + before);
+  ensure(
+    w.states.every((state: any) => state.library.cachedTrackIds.has('yt_saved')),
+    'The initial offline key read did not reach both consumers',
+  );
   w.offlineListeners.forEach((listener: Function) => listener());
   await tick();
-  ensure(w.offlineReads === before + 1, 'One offline mutation issued duplicate reads');
+  ensure(
+    w.offlineReads === before + 1,
+    'Expected one offline key read, got ' + (w.offlineReads - before),
+  );
   command((api: any) => {
     api.setQueue(['a', 'b', 'c', 'd'].map(song));
     api.setQueueIndex(2);

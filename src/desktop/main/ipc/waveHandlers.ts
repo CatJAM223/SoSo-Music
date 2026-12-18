@@ -6,9 +6,9 @@ import {
   filterTasteContext,
   isTasteEligible,
 } from '../../../shared/utils/tastePolicy.ts';
-import type { IpcMain } from 'electron';
-import type { DatabaseManager } from '../db/index.ts';
-import type { WaveBatchContext, WaveMood } from '../../../shared/types/index.ts';
+import type { DesktopCommandRegistry } from './desktopCommand.ts';
+import type { LibraryServiceReader } from '../db/index.ts';
+import type { Track, WaveBatchContext, WaveMood } from '../../../shared/types/index.ts';
 import {
   normalizeWaveBatchContext,
   normalizeWaveSeed,
@@ -18,7 +18,7 @@ import { WaveBatchRequestRegistry } from '../services/waveBatchRequestRegistry.t
 import { matchesDislikedWaveTrack } from '../../../shared/utils/waveQueue.ts';
 import { WAVE_EXCLUSION_LIMIT } from '../../../shared/utils/waveHistoryLimits.ts';
 
-export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
+export function registerWaveHandlers(ipc: DesktopCommandRegistry, db: LibraryServiceReader): void {
   const requests = new WaveBatchRequestRegistry();
   ipc.handle('music:cancelWaveBatch', (event, requestId: unknown) =>
     requests.cancel(event.sender, requestId),
@@ -58,19 +58,22 @@ export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
       const request = requests.begin(event.sender, requestId);
       try {
         const revision = db.getChangeRevision?.();
-        const snapshot = waveTasteSnapshot(db);
         const policy = db.getTastePolicy();
+        const snapshot = waveTasteSnapshot(db, policy);
         const { disliked } = snapshot;
         const dislikedTracks = db.getDislikedWaveTracks();
+        const allowedSeed = (track: Track) =>
+          isTasteEligible(track, policy) &&
+          !dislikedTracks.some((row) => matchesDislikedWaveTrack(track, row));
+        const profile = snapshot.waveSeeds.filter(allowedSeed);
+        const learnedTracks = (context.learnedTracks ?? []).filter(allowedSeed);
         const providedSeeds = (provided ?? [])
-          .slice(0, 8)
           .map(normalizeWaveSeed)
-          .filter((track) => track !== null && isTasteEligible(track, policy));
+          .filter((track): track is Track => track !== null && allowedSeed(track))
+          .slice(0, 8);
         const mixSeed = providedSeeds.find((track) => String(track?.id) === context?.mixSeedId);
         if (context?.mixSeedId && !mixSeed) return [];
-        const seeds = mixSeed
-          ? [mixSeed]
-          : [...snapshot.waveSeeds, ...providedSeeds].filter((track) => track !== null);
+        const seeds = mixSeed ? [mixSeed] : [...profile, ...providedSeeds];
         const batch = await MusicAggregatorService.getWaveBatch(
           mood,
           seeds,
@@ -82,23 +85,23 @@ export function registerWaveHandlers(ipc: IpcMain, db: DatabaseManager): void {
           [
             ...snapshot.artists,
             ...snapshot.likes.map((track) => ({ name: track.artist })),
-            ...(context?.learnedTracks || [])
-              .filter((track) => isTasteEligible(track, policy))
-              .map((track) => ({ name: track.artist?.name || '' })),
+            ...learnedTracks.map((track) => ({ name: track.artist?.name || '' })),
           ],
           dislikedTracks,
           normalizeWaveBatchContext({
             ...filterTasteContext(context || {}, policy),
             mixSeedId: mixSeed ? String(mixSeed.id) : undefined,
-            tasteTracks:
-              context?.tasteRevision === snapshot.revision && Array.isArray(context.tasteTracks)
-                ? context.tasteTracks.filter((track) => isTasteEligible(track, policy))
-                : snapshot.waveSeeds,
+            // Policy revision only tracks exclusions. New listens, likes and dislikes
+            // can change the profile between opening the station and refilling it.
+            tasteTracks: profile,
+            positiveTracks: (context.positiveTracks ?? []).filter(allowedSeed),
+            learnedTracks,
           }),
           request.signal,
+          createTasteTrackExclusionMatcher(policy),
         );
         request.signal.throwIfAborted();
-        const tracks = identifyCatalogTracks(batch);
+        const tracks = identifyCatalogTracks(batch, true);
         const latestDislikes =
           revision === db.getChangeRevision?.() && revision !== undefined
             ? dislikedTracks

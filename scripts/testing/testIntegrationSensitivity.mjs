@@ -8,30 +8,6 @@ const directory = path.join(root, 'scratch/check-logs');
 fs.mkdirSync(directory, { recursive: true });
 const cases = [
   [
-    'media-wiring',
-    'scripts/testing/testDesktopBootstrap.mjs',
-    'SOSO_DESKTOP_PROBE_MUTATION',
-    'initial decoded video',
-  ],
-  [
-    'sync-wiring',
-    'scripts/testing/testDesktopBootstrap.mjs',
-    'SOSO_DESKTOP_PROBE_MUTATION',
-    'Production sync:start IPC must start its server',
-  ],
-  [
-    'wallpaper-src',
-    'scripts/testing/testDesktopBootstrap.mjs',
-    'SOSO_DESKTOP_PROBE_MUTATION',
-    'initial decoded video',
-  ],
-  [
-    'csp-remote',
-    'scripts/testing/testDesktopBootstrap.mjs',
-    'SOSO_DESKTOP_PROBE_MUTATION',
-    'Remote script must be blocked by application CSP',
-  ],
-  [
     'player-button',
     'scripts/testing/testUiInteractions.mjs',
     'SOSO_UI_TEST_MUTATION',
@@ -61,4 +37,3 @@ for (const [mutation, entry, variable, expected] of cases) {
   );
   console.log('INTEGRATION_SENSITIVITY_OK ' + mutation + ': ' + expected);
 }
-console.log('All five previously missed integrations are detected in isolated builds.');

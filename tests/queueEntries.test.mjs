@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as entries from '../src/shared/utils/queueEntry.ts';
-import { ShuffleCycle, sameShuffleCollection } from '../src/shared/utils/shuffleCycle.ts';
+import { ShuffleCycle } from '../src/shared/utils/shuffleCycle.ts';
 import { selectPlayerQueue } from '../src/shared/utils/playerQueueSelection.ts';
 import {
   PlaybackSessionWriter,
@@ -41,7 +41,7 @@ test('Repeated recordings, including the same object, have independent occurrenc
     q,
   );
   assert.deepEqual(keys(metadata), keys(q));
-  assert.equal(sameShuffleCollection(q, q.slice(0, 2)), false);
+  assert.equal(selectPlayerQueue(q, 0, q[0], q.slice(0, 2)).resetShuffle, true);
   // An explicit existing row cannot lose its ID to an earlier anonymous insertion.
   const inserted = entries.ensureQueueEntries([a, q[0], q[2]], q);
   assert.equal(key(inserted[1]), key(q[0]));

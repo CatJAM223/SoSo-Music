@@ -14,7 +14,7 @@ export function useDiscordRpc({
   audio: HTMLAudioElement | null;
 }) {
   useEffect(() => {
-    const api = window.electronAPI;
+    const api = window.desktopAPI;
     if (!api?.updateDiscordRpc) return;
     const publish = () => {
       try {
@@ -38,8 +38,7 @@ export function useDiscordRpc({
           currentTrack.album?.title ||
           (typeof currentTrack.album === 'string' ? currentTrack.album : '') ||
           'SoSo Music',
-        duration:
-          Number.isFinite(duration) && duration > 0 ? duration : currentTrack.duration || 180,
+        duration: Number.isFinite(duration) && duration > 0 ? duration : currentTrack.duration || 0,
         currentTime: audio?.currentTime ?? 0,
         isPlaying: isPlaying && !!audio && !audio.paused && audio.readyState >= 3,
         coverUrl: resolveTrackCover(currentTrack, ''),

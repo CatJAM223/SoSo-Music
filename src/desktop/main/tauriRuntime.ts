@@ -3,103 +3,126 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import type { BrowserWindow, IpcMain } from 'electron';
+import type { DesktopCommand } from './ipc/desktopCommand';
 import { initializeRustCompute } from '../../shared/compute/waveSongMatrix';
 import { setLocale } from '../../shared/i18n/locale';
-import { DatabaseManager } from './db';
-import { loadNativeLibrary } from './db/nativeLibrary';
+import { LibraryServiceReader } from './db';
+import { openLibraryReader } from './db/nativeLibrary';
 import { registerCatalogHandlers } from './ipc/catalogHandlers';
-import { registerHistoryHandlers } from './ipc/historyHandlers';
-import { registerLibraryHandlers } from './ipc/libraryHandlers';
 import { registerLibraryTasteHandlers } from './ipc/libraryTasteHandlers';
-import { registerLyricsHandlers } from './ipc/lyricsHandlers';
-import { registerPlaylistHandlers } from './ipc/playlistHandlers';
-import { registerTastePolicyHandlers } from './ipc/tastePolicyHandlers';
+import { registerGuitarHandlers } from './ipc/guitarHandlers';
 import { registerWaveHandlers } from './ipc/waveHandlers';
+import { registerTasteProfileHandler } from './ipc/tastePolicyHandlers';
 import { LastFmService } from './services/lastfm';
+import {
+  setDesktopFetch,
+  setDesktopNetworkRecovery,
+  setYouTubeSessionReset,
+} from './services/desktopFetch';
 import { LastFmKeyStore } from './services/lastfmKeyStore';
 import { LibraryTasteService } from './services/libraryTaste';
 import { PlaybackLogger } from './services/playbackLogger';
 import { playbackRouteLog } from './services/playbackRoute';
 import { configureRecordingCatalog } from './services/recordingCatalog';
 import { TauriYouTubeResolver } from './services/tauriYouTubeResolver';
+import { createTauriProviderFetch, type ProviderResponse } from './services/tauriProviderFetch';
 import { WaveEngine } from './services/waveEngine';
 import { YouTubeMusicService } from './services/youtubeMusic';
 import { ZapretService } from './services/zapretService';
 
 const write = process.stdout.write.bind(process.stdout);
+const privateMode = process.argv[4] === 'private';
 globalThis.console = new Console(process.stderr, process.stderr);
 const outbound = (packet: object) => write(JSON.stringify(packet) + '\n');
 const emit = (event: string, ...args: unknown[]) => outbound({ event, target: 'main', args });
 
-type Handler = Parameters<IpcMain['handle']>[1];
 type Packet = { id: number; owner: string; channel: string; args: unknown[]; missing: number[] };
 type NativeReply = { nativeId: number; result?: Record<string, unknown>; error?: string };
+type LibraryNotice = { notice: 'library:changed'; tasteChanged: boolean };
 
 // Match the event subset shared by the existing handlers and their cancellation registries.
 async function serve(profile: string, resources: string) {
   let nativeSequence = 0;
   const nativeReplies = new Map<number, (packet: NativeReply) => void>();
   let dispatch: ((packet: Packet) => void) | undefined;
+  let libraryChanged: ((tasteChanged: boolean) => void) | undefined;
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on('line', (line) => {
-    let packet: Packet | NativeReply;
+    let packet: Packet | NativeReply | LibraryNotice;
     try {
       packet = JSON.parse(line);
     } catch {
       return;
     }
     if ('nativeId' in packet) nativeReplies.get(packet.nativeId)?.(packet);
+    else if ('notice' in packet) libraryChanged?.(packet.tasteChanged === true);
     else dispatch?.(packet);
   });
   const nativeRequest = <T extends object>(
     operation: string,
     payload: object = {},
     deadline = 12000,
+    signal?: AbortSignal,
   ) =>
     new Promise<T>((resolve, reject) => {
-      if (nativeReplies.size >= 8) {
+      signal?.throwIfAborted();
+      if (nativeReplies.size >= (operation === 'provider:fetch' ? 24 : 32)) {
         reject(Error('Native desktop request limit exceeded'));
         return;
       }
       const nativeId = ++nativeSequence;
-      const timer = setTimeout(() => {
+      const cleanup = () => {
         nativeReplies.delete(nativeId);
-        reject(Error('Native desktop request timed out'));
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      };
+      const cancel = (error: unknown) => {
+        cleanup();
+        outbound({ nativeCancel: nativeId });
+        reject(error);
+      };
+      const abort = () => cancel(signal?.reason ?? new DOMException('Cancelled', 'AbortError'));
+      const timer = setTimeout(() => {
+        cancel(Error('Native desktop request timed out'));
       }, deadline);
       nativeReplies.set(nativeId, (packet) => {
-        clearTimeout(timer);
-        nativeReplies.delete(nativeId);
+        cleanup();
         if (packet.result && !packet.error) resolve(packet.result as T);
         else reject(Error(packet.error || 'Invalid native desktop response'));
       });
+      signal?.addEventListener('abort', abort, { once: true });
       outbound({ nativeId, operation, ...payload });
     });
-  const handlers = new Map<string, Handler>();
+  const handlers = new Map<string, DesktopCommand>();
   const port = {
-    handle(channel: string, handler: Handler) {
+    handle(channel: string, handler: DesktopCommand) {
       if (handlers.has(channel)) throw new Error('Already registered: ' + channel);
       handlers.set(channel, handler);
     },
-  } as IpcMain;
+  };
   const owner = new EventEmitter();
   owner.setMaxListeners(0);
   let stopping = false;
   const sender = Object.assign(owner, {
     isDestroyed: () => stopping,
     send: emit,
-    mainFrame: {},
   });
-  const getWindow = () => mainWindow;
-  const mainWindow = Object.assign(new EventEmitter(), {
-    isDestroyed: () => stopping,
-    // Rust restores the main window when delivering foreground requests.
-    isMinimized: () => false,
-    show: () => {},
-    focus: () => {},
-    webContents: sender,
-  }) as unknown as BrowserWindow;
 
+  // Shared services can use fetch directly, outside the provider transport.
+  // This process lives for one immutable privacy session.
+  const denyFetch = async (): Promise<Response> => {
+    throw new Error('Private mode');
+  };
+  if (privateMode) globalThis.fetch = denyFetch;
+  const providerFetch = privateMode
+    ? denyFetch
+    : createTauriProviderFetch((request, signal) =>
+        nativeRequest<ProviderResponse>('provider:fetch', request, 16_000, signal),
+      );
+  setDesktopFetch(providerFetch);
+  setDesktopNetworkRecovery(async () => {
+    await nativeRequest('provider:recover', {}, 2000);
+  });
   const account = new TauriYouTubeResolver(
     () => {
       YouTubeMusicService.invalidateSessionCaches();
@@ -121,67 +144,90 @@ async function serve(profile: string, resources: string) {
       );
       return reply.url;
     },
+    providerFetch,
   );
+  setYouTubeSessionReset(async () => {
+    account.resetPlaybackSession();
+    emit('music:youtubeSessionReset');
+  });
   YouTubeMusicService.setAccountResolver((id, options) => account.resolve(id, options));
   YouTubeMusicService.setAccountVideoResolver((id) => account.resolveVideo(id));
-  port.handle('internal:youtubeCookies', (_event, cookies) => account.setCookies(cookies));
+  port.handle('internal:youtubeCookies', (_event, cookies) => {
+    const connected = account.setCookies(cookies);
+    if (connected) account.warmUp();
+    return connected;
+  });
   port.handle('internal:youtubeRefresh', () => account.refresh());
 
   if (!(await initializeRustCompute(await fs.readFile(path.join(resources, 'soso-core.wasm')))))
     throw new Error('Unable to initialize the SoSo Music Rust core');
   const databasePath = path.join(profile, 'soso_music.sqlite');
-  const database = new DatabaseManager(databasePath, loadNativeLibrary(resources));
-  await database.init();
-  if (!database.getDb()) throw new Error('Unable to open the SoSo Music library');
-  const lastFmKey = new LastFmKeyStore(profile);
+  const database = new LibraryServiceReader(openLibraryReader(resources, databasePath));
+  libraryChanged = (tasteChanged) => database.libraryChangedExternally(tasteChanged);
+  const persist = async <T extends object>(operation: string, payload: object) => {
+    const result = await nativeRequest<T>(operation, payload);
+    database.libraryChangedExternally(false);
+    return result;
+  };
+  const lastFmKey = new LastFmKeyStore(
+    profile,
+    process.platform === 'win32'
+      ? async (operation, value) =>
+          (await nativeRequest<{ value: string }>(operation, { value })).value
+      : null,
+  );
   try {
-    LastFmService.configureApiKey(lastFmKey.read());
+    LastFmService.configureApiKey(await lastFmKey.read());
   } catch {
     PlaybackLogger.warn('[Last.fm] Could not read local API key configuration');
   }
   const taste = new LibraryTasteService(
-    () => database.getDb(),
-    () => database.save(),
+    () => database.db,
+    {
+      async put(key, genres) {
+        await persist('library:storeGenres', { key, genres });
+      },
+      async setAutoAnalyze(enabled) {
+        await persist('library:setAutoAnalyze', { enabled });
+      },
+    },
     undefined,
     undefined,
-    () => LastFmService.hasApiKey(),
+    () => !privateMode && LastFmService.hasApiKey(),
     () => database.getLibraryTasteRevision(),
   );
   WaveEngine.setTasteProvider(taste);
   database.setLibraryTasteChangedHandler(() => taste.libraryChanged());
-  database.setPersistenceStatusHandler((status) => emit('library:persistenceStatus', status));
-  configureRecordingCatalog(database.recordings, () => emit('library:recordingAliasesChanged'));
-  taste.start();
+  configureRecordingCatalog(
+    database.recordings,
+    () => emit('library:recordingAliasesChanged'),
+    async (original, replacement) => {
+      const { changed } = await persist<{ changed: boolean }>('library:linkRecordings', {
+        original,
+        replacement,
+      });
+      return changed;
+    },
+  );
+  if (!privateMode) taste.start();
 
   registerCatalogHandlers(port, database);
   registerWaveHandlers(port, database);
-  registerLibraryHandlers(port, database);
-  registerPlaylistHandlers(port, database);
-  registerHistoryHandlers(port, database);
-  registerLyricsHandlers(port, database);
-  registerTastePolicyHandlers(port, getWindow, database, () => {
-    taste.cancel();
-    taste.libraryChanged();
-  });
-  registerLibraryTasteHandlers(port, getWindow, taste, {
+  registerTasteProfileHandler(port, sender, database, taste);
+  registerGuitarHandlers(port);
+  registerLibraryTasteHandlers(port, sender, taste, {
     status: () => ({ configured: LastFmService.hasApiKey() }),
-    save: (value) => {
-      const key = lastFmKey.save(value);
+    save: async (value) => {
+      const key = await lastFmKey.save(value);
       taste.cancel();
       LastFmService.configureApiKey(key);
-      if (key) taste.start();
+      if (key && !privateMode) taste.start();
       return { configured: Boolean(key) };
     },
   });
-  port.handle('library:persistenceStatus', () => database.getPersistenceStatus());
-  port.handle('db:getStats', () => database.getStatsSummary());
-  port.handle('db:getSmartPlaylist', (_event, kind) => database.getSmartPlaylist(kind));
   port.handle('app:findZapret', () => ZapretService.findListGeneral());
   port.handle('app:applyZapret', () => ZapretService.addDomainsToList());
   port.handle('internal:zapretList', (_event, file) => ZapretService.selectCustomFile(file));
-
-  port.handle('internal:exportLibrary', () => database.exportData());
-  port.handle('internal:importLibrary', (_event, data) => database.importData(data));
 
   port.handle('app:setInterfaceLanguage', (_event, language) => {
     if (language !== 'ru' && language !== 'en')
@@ -207,26 +253,7 @@ async function serve(profile: string, resources: string) {
     await fs.appendFile(location, '');
     return location;
   });
-  port.handle('internal:export', async (_event, file) => {
-    const result = database.exportData();
-    if (!result.success) return result;
-    try {
-      await fs.writeFile(file, JSON.stringify(result.payload, null, 2));
-      return { success: true, filePath: file, stats: result.stats };
-    } catch (error) {
-      return { success: false, error: 'FILE_WRITE_ERROR', message: (error as Error).message };
-    }
-  });
-  port.handle('internal:import', async (_event, file) => {
-    try {
-      return database.importData(await fs.readFile(file, 'utf8'));
-    } catch (error) {
-      return { success: false, error: 'FILE_READ_ERROR', message: (error as Error).message };
-    }
-  });
-  port.handle('internal:save', () => database.flushPending());
-
-  const event = { sender, senderFrame: sender.mainFrame } as unknown as Parameters<Handler>[0];
+  const event = { sender };
   dispatch = async (packet) => {
     if (packet.owner !== 'main' || !Number.isSafeInteger(packet.id)) return;
     const { id, channel, args, missing } = packet;
@@ -242,16 +269,15 @@ async function serve(profile: string, resources: string) {
   };
   lines.once('close', () => {
     owner.emit('destroyed');
-    mainWindow.emit('closed');
     stopping = true;
     taste.cancel();
-    database.getDb()?.close();
+    database.db.close();
     process.exit(0);
   });
   outbound({ ready: true });
 }
 
-PlaybackLogger.useProfile(process.argv[2]);
+PlaybackLogger.useProfile(process.argv[2], privateMode);
 serve(process.argv[2], process.argv[3]).catch((error: Error) => {
   process.exitCode = 1;
   write(JSON.stringify({ error: error.message }) + '\n', () => process.exit(1));

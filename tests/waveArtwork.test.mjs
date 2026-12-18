@@ -12,6 +12,7 @@ import { buildWaveTasteSeeds } from '../src/shared/utils/waveTaste.ts';
 import { WaveCandidatePool } from '../src/desktop/main/services/waveCandidatePool.ts';
 import { registerWaveHandlers } from '../src/desktop/main/ipc/waveHandlers.ts';
 import { MusicAggregatorService } from '../src/desktop/main/services/musicAggregator.ts';
+import { createTasteTrackExclusionMatcher } from '../src/shared/utils/tastePolicy.ts';
 
 const cover = 'https://i1.sndcdn.com/artworks-fixture-t500x500.jpg';
 const liked = {
@@ -75,6 +76,36 @@ test('main wave IPC keeps a liked recording cover through taste selection and th
   );
   assert.equal(result.length, 1);
   assert.equal(resolveTrackCover(result[0]), cover);
+});
+
+test('Wave drops alternate uploads before ranking and preserves a distinct version', () => {
+  const excludeTrack = createTasteTrackExclusionMatcher({
+    revision: 1,
+    exclusions: [{ scope: 'track', id: liked.deezer_id, label: liked.title }],
+    excludedTracks: [liked],
+  });
+  const pool = new WaveCandidatePool({
+    mood: 'default',
+    excluded: [],
+    excludeTrack,
+    disliked: [],
+    heard: [],
+    familiarArtists: [],
+  });
+  const duplicate = {
+    id: 'yt_testtrack01',
+    title: 'Signal (Official Audio)',
+    artist: { name: liked.artist },
+    duration: liked.duration + 1,
+    album: { title: '' },
+    preview: '',
+  };
+  const live = { ...duplicate, id: 'yt_liveversion', title: 'Signal (Live)', duration: 215 };
+  pool.addRanked([duplicate, live], 1);
+  assert.deepEqual(
+    pool.values().map((track) => track.id),
+    [live.id],
+  );
 });
 
 test('artwork skips invalid placeholders, derives YouTube covers and retains original SoundCloud size as fallback', () => {

@@ -1,15 +1,94 @@
-import { getElectronApp } from './electronRuntime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { preparePlaybackLog } from '../../../shared/utils/playbackLogSanitizer.ts';
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
 
-export interface LogEntry {
-  timestamp: string;
-  level: LogLevel;
-  message: string;
-  meta?: any;
+const events = new Set(
+  (
+    'Buffering DecoderStall Error HLS Load Normalization Playing Progressive Resumed Route Stalled ' +
+    'Statistics Playback Search Quality Recovery Format Formats HTTP Identity Cache Click Request ' +
+    'Resolve Stream Batch Compute Refresh Skip Start Account AccountAudio AccountBootstrap ' +
+    'AccountFormats AccountRecovery AccountRoute AccountTV AccountWatch API AudioRoute MediaProbe ' +
+    'Session Timing VideoRoute'
+  ).split(' '),
+);
+
+// Keep the report:playback JSON format without serializing the original metadata.
+function qualitySummary(record: Record<string, unknown>): string {
+  const pick = (key: string, allowed: string[], fallback?: string) => {
+    const value = record[key];
+    return typeof value === 'string' && allowed.includes(value) ? value : fallback;
+  };
+  const ms = (value: unknown) =>
+    typeof value === 'number' && value >= 0 && value <= 86400000 ? Math.round(value) : undefined;
+  const event = pick('event', [
+    'playback-attempt',
+    'playback-outcome',
+    'playback-interruption',
+    'playback-buffering',
+    'playback-recovery',
+  ]);
+  if (!event) return '[Playback:Quality]';
+  return (
+    '[Playback:Quality] | ' +
+    JSON.stringify({
+      event,
+      source: pick('source', ['youtube', 'soundcloud', 'deezer'], 'unknown'),
+      outcome: pick('outcome', ['started', 'failed', 'cancelled']),
+      recoveryOutcome: pick('recoveryOutcome', ['started', 'recovered', 'failed', 'cancelled']),
+      reason: pick('reason', [
+        'network',
+        'timeout',
+        'provider',
+        'rate-limit',
+        'unavailable',
+        'consecutive-errors',
+        'decoder-stall',
+        'sign-in-required',
+        'verification-required',
+        'age-restricted',
+        'account-stream-unavailable',
+        'play-rejected',
+      ]),
+      automaticRetry: record.automaticRetry === true,
+      elapsedMs: ms(record.elapsedMs),
+      durationMs: ms(record.durationMs),
+    })
+  );
+}
+
+// Persist diagnostic categories and measurements only. Free text can contain
+// search terms, listening history, local paths and opaque provider credentials.
+function diagnosticSummary(message: string, meta: unknown): string {
+  const category = message.match(
+    /^\[(AudioPlayer|Track|Playback|Wave|Clip|Import|Snippet|YouTubeMusic|SoundCloud|Aggregator|Last\.fm)(?::([a-zA-Z]+))?\]/,
+  );
+  const fields = [
+    category && (!category[2] || events.has(category[2])) ? category[0] : '[Playback]',
+  ];
+  const status = message.match(/\b(?:HTTP\s*|status=)([1-5]\d{2})\b/i);
+  if (status) fields.push('http=' + status[1]);
+  const duration = message.match(/\b(\d{1,7})ms\b/);
+  if (duration) fields.push('elapsedMs=' + duration[1]);
+  if (meta && typeof meta === 'object') {
+    const record = meta as Record<string, unknown>;
+    if (category?.[0] === '[Playback:Quality]') return qualitySummary(record);
+    for (const key of ['elapsedMs', 'durationMs', 'latencyMs', 'readyState', 'code']) {
+      const value = record[key];
+      if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 86400000)
+        fields.push(key + '=' + value);
+    }
+    for (const key of ['source', 'delivery']) {
+      const value = record[key];
+      if (
+        typeof value === 'string' &&
+        ['youtube', 'soundcloud', 'deezer', 'hls', 'progressive', 'local-cache'].includes(value)
+      )
+        fields.push(key + '=' + value);
+    }
+  }
+  return fields.join(' ');
 }
 
 export class PlaybackLogger {
@@ -24,8 +103,11 @@ export class PlaybackLogger {
   private static shutdownRegistered = false;
   private static MAX_FILE_SIZE_BYTES = 1 * 1024 * 1024; // 1MB per file (max 2MB total with .old.log)
 
-  public static useProfile(directory: string): void {
+  private static privateMode = false;
+
+  public static useProfile(directory: string, privateMode = false): void {
     this.profile = directory;
+    this.privateMode = privateMode;
   }
 
   private static initPaths(): void {
@@ -33,17 +115,11 @@ export class PlaybackLogger {
 
     try {
       // 1. User Data Directory (standard production log location)
-      let userData = '';
-      const electronApp = getElectronApp();
-      if (this.profile) {
-        userData = this.profile;
-      } else if (electronApp && typeof electronApp.getPath === 'function') {
-        userData = electronApp.getPath('userData');
-      } else {
-        userData = process.env.APPDATA
+      const userData =
+        this.profile ??
+        (process.env.APPDATA
           ? path.join(process.env.APPDATA, 'soso-music')
-          : path.join(process.cwd(), 'appData');
-      }
+          : path.join(process.cwd(), 'appData'));
       const logsDir = path.join(userData, 'logs');
       if (!fs.existsSync(logsDir)) {
         fs.mkdirSync(logsDir, { recursive: true });
@@ -51,15 +127,14 @@ export class PlaybackLogger {
       this.logFilePath = path.join(logsDir, 'playback.log');
 
       // Packaged apps write only to their private user-data folder.
-      if (!this.profile && !electronApp?.isPackaged) {
+      if (!this.profile) {
         const cwdLogsDir = path.join(process.cwd(), 'logs');
         if (!fs.existsSync(cwdLogsDir)) fs.mkdirSync(cwdLogsDir, { recursive: true });
         this.workspaceLogPath = path.join(cwdLogsDir, 'playback.log');
       }
       if (!this.shutdownRegistered) {
         this.shutdownRegistered = true;
-        if (electronApp?.once) electronApp.once('will-quit', () => this.flush());
-        else process.once('exit', () => this.flush());
+        process.once('exit', () => this.flush());
       }
     } catch (e) {
       console.warn('[PlaybackLogger] Failed to init log directory:', e);
@@ -128,10 +203,13 @@ export class PlaybackLogger {
     }
   }
 
-  public static log(level: LogLevel, message: string, meta?: any): void {
+  public static log(level: LogLevel, message: string, meta?: unknown): void {
+    if (this.privateMode) return;
     const safe = preparePlaybackLog(level, message, meta);
-    const formatted =
-      '[' + new Date().toISOString() + '] [' + safe.level + '] ' + safe.message + safe.suffix;
+    const detail = this.profile
+      ? diagnosticSummary(safe.message, safe.meta)
+      : safe.message + safe.suffix;
+    const formatted = '[' + new Date().toISOString() + '] [' + safe.level + '] ' + detail;
     if (safe.level === 'ERROR') console.error(formatted);
     else if (safe.level === 'WARN') console.warn(formatted);
     else console.log(formatted);
@@ -139,19 +217,19 @@ export class PlaybackLogger {
     if (safe.level === 'ERROR') this.flush();
   }
 
-  public static info(message: string, meta?: any): void {
+  public static info(message: string, meta?: unknown): void {
     this.log('INFO', message, meta);
   }
 
-  public static warn(message: string, meta?: any): void {
+  public static warn(message: string, meta?: unknown): void {
     this.log('WARN', message, meta);
   }
 
-  public static error(message: string, meta?: any): void {
+  public static error(message: string, meta?: unknown): void {
     this.log('ERROR', message, meta);
   }
 
-  public static debug(message: string, meta?: any): void {
+  public static debug(message: string, meta?: unknown): void {
     this.log('DEBUG', message, meta);
   }
 

@@ -155,7 +155,18 @@ impl Http<'_> {
         }
         request
     }
+}
 
+trait PlaylistTransport {
+    async fn json(
+        &self,
+        url: &Url,
+        fields: Option<String>,
+        referer: Option<&Url>,
+    ) -> ImportResult<Value>;
+}
+
+impl PlaylistTransport for Http<'_> {
     async fn json(
         &self,
         url: &Url,
@@ -324,3 +335,6 @@ fn number(value: &Value) -> Option<f64> {
         })
         .filter(|number| number.is_finite())
 }
+
+#[cfg(test)]
+mod tests;

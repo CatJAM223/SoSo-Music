@@ -1,5 +1,4 @@
 //! Decisions about stable desktop releases and their short notes.
-use crate::{INPUT, OUTPUT};
 
 fn version(tag: &str) -> Option<([u64; 3], &str)> {
     let value = tag.strip_prefix('v').unwrap_or(tag);
@@ -60,11 +59,6 @@ fn highlights(body: &str) -> Option<(String, Vec<String>)> {
     Some((summary, changes))
 }
 
-fn write_text(output: &mut Vec<u8>, value: &str) {
-    output.extend((value.len() as u32).to_le_bytes());
-    output.extend(value.bytes());
-}
-
 pub enum Release<'a> {
     Invalid,
     Unstable,
@@ -86,65 +80,28 @@ pub fn assess<'a>(unstable: bool, current: &str, tag: &'a str, body: &str) -> Re
     }
 }
 
-fn release(unstable: bool, current: &str, tag: &str, body: &str) -> Vec<u8> {
-    let (mut output, name, notes) = match assess(unstable, current, tag, body) {
-        Release::Unstable => return vec![3],
-        Release::Invalid => return vec![0],
-        Release::Current(name) => (vec![1], name, None),
-        Release::Available(name, notes) => (vec![2], name, notes),
-    };
-    write_text(&mut output, name);
-    if let Some((summary, changes)) = notes {
-        write_text(&mut output, &summary);
-        for change in changes {
-            write_text(&mut output, &change);
-        }
-    }
-    output
-}
-
-fn read_text<'a>(input: &mut &'a [u8]) -> Option<&'a str> {
-    let length = u32::from_le_bytes(input.get(..4)?.try_into().ok()?) as usize;
-    let value = input.get(4..4 + length)?;
-    *input = input.get(4 + length..)?;
-    std::str::from_utf8(value).ok()
-}
-
-fn read_packet(input: &[u8]) -> Option<Vec<u8>> {
-    let (&flags, mut rest) = input.split_first()?;
-    let current = read_text(&mut rest)?;
-    let tag = read_text(&mut rest)?;
-    let body = read_text(&mut rest)?;
-    (flags <= 1 && rest.is_empty()).then(|| release(flags != 0, current, tag, body))
-}
-
-#[no_mangle]
-pub extern "C" fn app_release(length: usize) -> i32 {
-    OUTPUT.with(|out| out.borrow_mut().clear());
-    INPUT.with(|input| {
-        let input = input.borrow();
-        let Some(output) = input.get(..length).and_then(read_packet) else {
-            return -1;
-        };
-        let length = output.len() as i32;
-        OUTPUT.with(|out| *out.borrow_mut() = output);
-        length
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn release_validates_versions_and_respects_stability() {
-        assert_eq!(release(false, "3.9.0", "v3.10.0", "")[0], 2);
-        assert_eq!(release(false, "3.0.0", "3.0.0", "")[0], 1);
-        assert_eq!(release(false, "3.0.0", "2.9.6", "")[0], 1);
-        assert_eq!(release(false, "3.0.0", "v3.1.0-beta", ""), [0]);
-        assert_eq!(release(false, "3.0.0", "3.0.0/../../evil", ""), [0]);
-        assert_eq!(release(false, "3.0.0", "9007199254740992.1.0", ""), [0]);
-        assert_eq!(release(true, "3.0.0", "v3.1.0", ""), [3]);
+        assert!(matches!(
+            assess(false, "3.9.0", "v3.10.0", ""),
+            Release::Available("3.10.0", None)
+        ));
+        for tag in ["3.0.0", "2.9.6"] {
+            assert!(
+                matches!(assess(false, "3.0.0", tag, ""), Release::Current(name) if name == tag)
+            );
+        }
+        for tag in ["v3.1.0-beta", "3.0.0/../../evil", "9007199254740992.1.0"] {
+            assert!(matches!(assess(false, "3.0.0", tag, ""), Release::Invalid));
+        }
+        assert!(matches!(
+            assess(true, "3.0.0", "v3.1.0", ""),
+            Release::Unstable
+        ));
     }
 
     #[test]
@@ -159,8 +116,7 @@ mod tests {
     }
 }
 /// Bound the retry delay and respect the server's Retry-After value.
-#[no_mangle]
-pub extern "C" fn app_update_backoff(failures: u32, interval: f64, retry_after: f64) -> f64 {
+pub fn app_update_backoff(failures: u32, interval: f64, retry_after: f64) -> f64 {
     let delay = (interval * f64::from(1u32 << failures.min(4))).min(900_000.0);
     delay.max(retry_after)
 }

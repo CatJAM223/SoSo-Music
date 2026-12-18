@@ -389,7 +389,7 @@ test('partial daily snapshots retry after five minutes and carry previous song m
 function dailyHook(fetch, useWindowVisible = () => true) {
   const window = Object.assign(new EventTarget(), {
       localStorage: storage(),
-      electronAPI: { getRecommendedTracks: fetch },
+      desktopAPI: { getRecommendedTracks: fetch },
     }),
     document = new EventTarget();
   return hookRuntime(

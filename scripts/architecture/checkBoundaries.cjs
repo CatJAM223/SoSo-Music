@@ -74,6 +74,8 @@ function targetFor(root, file, specifier) {
   return path.relative(root, base).replaceAll(path.sep, '/');
 }
 function violation(from, target, specifier) {
+  if (from.startsWith('src/') && /^(?:electron|sql\.js)(?:\/|$)/.test(specifier))
+    return 'production must use the Tauri host and native library';
   // Assets may be shared; implementation modules may not cross the following boundaries.
   if (from.startsWith('src/') && target?.startsWith('tests/'))
     return 'production cannot import historical test algorithms';
@@ -88,25 +90,17 @@ function violation(from, target, specifier) {
   )
     return 'main cannot import a renderer or mobile implementation';
   if (
-    from.startsWith('src/desktop/preload/') &&
-    target &&
-    (target.startsWith('src/desktop/main/') ||
-      target.startsWith('src/desktop/ui/') ||
-      target.startsWith('src/mobile/'))
-  )
-    return 'preload must expose contracts, not import services';
-  if (
     (from.startsWith('src/desktop/ui/') ||
       from.startsWith('src/renderer/') ||
       from.startsWith('src/mobile/')) &&
-    (specifier === 'electron' || builtin.has(specifier.replace(/^node:/, '')))
+    builtin.has(specifier.replace(/^node:/, ''))
   )
-    return 'renderer cannot import Electron or Node runtime';
+    return 'renderer cannot import Node runtime';
   if (from.startsWith('src/mobile/') && target?.startsWith('src/desktop/'))
     return 'mobile cannot import desktop implementation';
   if (from.startsWith('src/shared/')) {
-    if (specifier === 'electron' || builtin.has(specifier.replace(/^node:/, '')))
-      return 'shared code cannot import Electron or Node runtime';
+    if (builtin.has(specifier.replace(/^node:/, '')))
+      return 'shared code cannot import Node runtime';
     if (target?.startsWith('src/desktop/'))
       return 'shared code cannot import desktop implementation';
     // Current platform composition is isolated to this bridge; migrate adapters here incrementally.

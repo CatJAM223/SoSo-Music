@@ -122,18 +122,3 @@ export function createSongDeduplicator<T>(
     },
   };
 }
-
-/** The substantial-title rule is also owned by Rust, including metadata swap checks. */
-export function isDistinctiveSongTitle(tokens: readonly string[]): boolean {
-  const empty = { tokens: [], set: new Set<string>(), variants: new Set<string>(), dur: 0 };
-  const print = { ...empty, tokens: [...tokens] };
-  const flags = runRustCompute(
-    'compare_songs',
-    encodeSongs([
-      { print, artists: [] },
-      { print: empty, artists: [] },
-    ]),
-  );
-  if (flags.length !== 1) throw Error('Invalid Rust title classification');
-  return (flags[0] & 4) !== 0;
-}

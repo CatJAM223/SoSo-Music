@@ -1,16 +1,14 @@
+import { reopenFixture } from './fixtures/library/nativeLibrary.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import {
   matchesImportedRecording,
   matchesCanonicalRecording,
 } from '../src/shared/utils/recordingIdentity.ts';
-import {
-  recordingKey,
-  providerTrackRef,
-  queueEntryFromTrack,
-} from '../src/shared/types/musicDomain.ts';
+import { recordingKey, providerTrackRef } from '../src/shared/types/musicDomain.ts';
 import { createQueueEntry } from '../src/shared/utils/queueEntry.ts';
+import { createPersonalWave } from '../src/shared/services/wavePersonal.ts';
 import {
   PlaybackSessionWriter,
   readPlaybackSession,
@@ -35,13 +33,13 @@ async function database(t) {
   });
   return db;
 }
-test('Provider upload, recording, temporary source and queue occurrence have separate identities', () => {
+test('Queue occurrences share a recording key independent of the temporary stream URL', () => {
   const track = song('yt_one'),
     first = createQueueEntry(track),
     second = createQueueEntry(track);
   assert.deepEqual(providerTrackRef(track), { provider: 'youtube', providerId: 'one' });
   assert.notEqual(first.queueEntryId, second.queueEntryId);
-  assert.equal(queueEntryFromTrack(first).recording.id, queueEntryFromTrack(second).recording.id);
+  assert.equal(recordingKey(first), recordingKey(second));
   assert.notEqual(recordingKey(track), recordingKey(song('sc_one', 'soundcloud')));
   assert.equal(
     recordingKey({ ...track, resolvedStreamUrl: 'https://cdn.test/a?secret=expired' }),
@@ -105,17 +103,14 @@ test('Verified replacement keeps canonical ID, aliases, likes and removal throug
   assert.equal(db.recordings.link(original, replacement), true);
   assert.equal(db.recordings.id(original), db.recordings.id(replacement));
   assert.ok(db.getLikedTrackIds().includes(replacement.id));
-  const snapshot = db.db.export();
-  const SQL = (await import('sql.js')).default;
-  const runtime = await SQL();
-  const reopened = new runtime.Database(snapshot);
-  const { RecordingCatalog } = await import('../src/desktop/main/db/recordingCatalog.ts');
-  const catalog = new RecordingCatalog(
-    () => reopened,
-    () => {},
-  );
-  assert.equal(catalog.id(replacement), db.recordings.id(original));
-  reopened.close();
+  const reopened = reopenFixture(db.db);
+  try {
+    const { RecordingCatalog } = await import('../src/desktop/main/db/recordingCatalog.ts');
+    const catalog = new RecordingCatalog(() => reopened);
+    assert.equal(catalog.identify([replacement])[0].recordingId, db.recordings.id(original));
+  } finally {
+    reopened.close();
+  }
   const backup = db.exportData();
   assert.equal(backup.success, true);
   const imported = await database(t);
@@ -150,6 +145,52 @@ test('Legacy library and distinct versions survive identity schema initializatio
     db.recordings.id(song('sc_legacy', 'soundcloud')),
     db.recordings.id(song('yt_live')),
   );
+});
+test('Wave finds old provider rules through SQLite aliases and undo remains readable by v1', async (t) => {
+  const db = await database(t);
+  const original = song('yt_original'),
+    other = song('sc_123', 'soundcloud');
+  const live = song('yt_live', 'youtube', 'Silver River (Live)');
+  assert.ok(db.recordings.link(original, other));
+  assert.equal(db.recordings.link(original, live), false);
+  const [first, second, separate] = db.recordings.identify([original, other, live], true);
+  assert.deepEqual(first.recordingAliases, [other.id]);
+  assert.deepEqual(second.recordingAliases, [original.id]);
+  assert.equal(separate.recordingAliases, undefined);
+  const legacy = JSON.stringify([
+    [
+      '123',
+      {
+        until: 5000,
+        blocked: ['chill'],
+        ratings: { mix: { at: 100, skips: 3, value: -2 } },
+        features: { seconds: 12, energy: 0.9, bpm: 120 },
+      },
+    ],
+    [original.id, { blocked: ['energy'], ratings: { mix: { at: 50, skips: 0, value: 1 } } }],
+    [live.id, { blocked: ['discover'] }],
+  ]);
+  const values = new Map([['soso:wave:personal:v1', legacy]]);
+  const storage = { getItem: (k) => values.get(k), setItem: (k, v) => values.set(k, v) };
+  const wave = createPersonalWave(storage, () => 200);
+  assert.deepEqual(wave.rotate([first, second, separate], 'default'), [separate]);
+  assert.equal(wave.read(first).ratings.mix.skips, 3);
+  assert.equal(wave.read(first).features, undefined);
+  assert.equal(values.get('soso:wave:personal:v1'), legacy);
+  const before = wave.read(first);
+  wave.hide(first, 0);
+  assert.equal(wave.allowed(second, 'default'), true);
+  wave.save(first, { ...wave.read(first), until: before.until });
+  assert.equal(wave.allowed(second, 'default'), false);
+  wave.hide(second, 0);
+  const again = createPersonalWave(storage, () => 201);
+  assert.equal(again.allowed(original, 'default'), true);
+  assert.equal(again.allowed(other, 'energy'), false);
+  assert.equal(again.allowed(original, 'chill'), false);
+  const oldClient = new Map(JSON.parse(values.get('soso:wave:personal:v1')));
+  assert.equal(oldClient.get('123').until, 0);
+  assert.equal(oldClient.get('123').features.bpm, 120);
+  assert.deepEqual(oldClient.get(live.id), { blocked: ['discover'] });
 });
 test('Recording identity survives session restore while expired stream data is dropped', () => {
   const values = new Map(),
@@ -202,11 +243,10 @@ test('Identity migration preserves a version-2 library and never lowers a newer 
   db.db.run(
     "PRAGMA user_version=2; INSERT INTO liked_tracks(deezer_id,title,artist,duration) VALUES ('yt_old','Silver River','Fixture Band',180)",
   );
-  const { initializeLibrarySchema } = await import('../src/desktop/main/db/schema.ts');
-  initializeLibrarySchema(db.db);
+  db.db.migrate();
   assert.equal(db.getLikedTracks()[0].deezer_id, 'yt_old');
   assert.equal(db.db.exec('PRAGMA user_version')[0].values[0][0], 3);
   db.db.run('PRAGMA user_version=7');
-  initializeLibrarySchema(db.db);
+  db.db.migrate();
   assert.equal(db.db.exec('PRAGMA user_version')[0].values[0][0], 7);
 });

@@ -219,3 +219,20 @@ mod tests {
         assert_eq!(parse(netscape).unwrap()[0].http_only(), Some(true));
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_partial_invalid_and_expired_sessions() {
+        assert!(!youtube_domain("evilyoutube.com"));
+        assert!(!youtube_domain("youtube.com.evil.test"));
+        assert!(youtube_domain(".music.youtube.com"));
+        assert!(parse(&"x".repeat(MAX_EXPORT_BYTES + 1)).is_err());
+        for expiry in [serde_json::json!(500), serde_json::json!("tomorrow")] {
+            let input = serde_json::json!([{"domain":".youtube.com","name":"SAPISID","value":"synthetic"},{"domain":".youtube.com","name":"SID","value":"synthetic","expirationDate":expiry}]);
+            assert!(parse(&input.to_string()).is_err());
+        }
+    }
+}

@@ -1,4 +1,4 @@
-// Stable messages survive Electron IPC serialization of Error objects.
+// Stable messages survive desktop IPC serialization of Error objects.
 export const YOUTUBE_AUDIO_BOT_CHECK = 'YOUTUBE_AUDIO_BOT_CHECK';
 export const YOUTUBE_AUDIO_LOGIN_REQUIRED = 'YOUTUBE_AUDIO_LOGIN_REQUIRED';
 export const YOUTUBE_AUDIO_AGE_RESTRICTED = 'YOUTUBE_AUDIO_AGE_RESTRICTED';

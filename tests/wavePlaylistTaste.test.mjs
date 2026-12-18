@@ -7,7 +7,7 @@ import {
 } from '../src/shared/utils/waveTaste.ts';
 import { selectWaveRelatedSeeds } from '../src/shared/utils/waveRecommendations.ts';
 import { spreadWaveSeedArtists } from '../src/shared/utils/waveQueue.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 const row = (id, artist, playlist = 'small') => ({
   track_deezer_id: String(id),
   title: 'Song ' + id,

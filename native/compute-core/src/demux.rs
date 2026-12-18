@@ -1,7 +1,5 @@
 //! Bounded incremental MPEG-TS/PES audio extraction. PAT/PMT selects one audio PID;
 //! video, metadata, null packets, adaptation bytes and PES headers never enter the audio.
-use crate::{INPUT, OUTPUT};
-use std::cell::RefCell;
 const CHUNK: usize = 1024 * 1024;
 #[derive(Default)]
 struct Section {
@@ -69,7 +67,7 @@ impl Section {
     }
 }
 #[derive(Default)]
-struct Demux {
+pub struct TsAudioDemuxer {
     tail: Vec<u8>,
     pat: Section,
     pmt: Section,
@@ -85,7 +83,7 @@ struct Demux {
     failed: bool,
     total: usize,
 }
-impl Demux {
+impl TsAudioDemuxer {
     fn table(&mut self, section: &[u8], pat: bool) -> Option<()> {
         if section[5] & 1 == 0 {
             return Some(());
@@ -265,7 +263,15 @@ impl Demux {
         }
         Some(())
     }
-    fn push(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+    pub fn push(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        let output = self.push_chunk(bytes);
+        if output.is_none() {
+            self.failed = true;
+        }
+        output
+    }
+
+    fn push_chunk(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
         if self.failed || bytes.len() > CHUNK {
             return None;
         }
@@ -288,72 +294,27 @@ impl Demux {
         self.tail.extend_from_slice(packets.remainder());
         Some(out)
     }
-    fn finish(&self) -> bool {
-        !self.failed
+    pub fn finish(&self) -> Option<u32> {
+        (!self.failed
             && self.tail.is_empty()
             && self.audio_pid.is_some()
             && self.total > 0
             && self.header.is_empty()
-            && self.remaining.is_none_or(|n| n == 0)
+            && self.remaining.is_none_or(|n| n == 0))
+        .then_some(self.codec)
     }
-}
-thread_local! {static DEMUX:RefCell<Demux>=RefCell::new(Demux::default());}
-#[no_mangle]
-pub extern "C" fn demux_reset() {
-    DEMUX.with(|d| *d.borrow_mut() = Demux::default());
-}
-#[no_mangle]
-pub extern "C" fn demux_push(length: usize) -> i32 {
-    OUTPUT.with(|out| out.borrow_mut().clear());
-    INPUT.with(|input| {
-        let input = input.borrow();
-        let Some(bytes) = input.get(..length).filter(|_| length <= CHUNK) else {
-            return -1;
-        };
-        DEMUX.with(|d| {
-            let mut d = d.borrow_mut();
-            match d.push(bytes) {
-                Some(result) => {
-                    let size = result.len();
-                    OUTPUT.with(|out| *out.borrow_mut() = result);
-                    size as i32
-                }
-                None => {
-                    d.failed = true;
-                    -1
-                }
-            }
-        })
-    })
-}
-#[no_mangle]
-pub extern "C" fn demux_finish() -> i32 {
-    DEMUX.with(|d| {
-        let d = d.borrow();
-        if d.finish() {
-            d.codec as i32
-        } else {
-            -1
-        }
-    })
-}
 
-/// HLS discontinuities start an independent transport sequence; incomplete audio is rejected.
-#[no_mangle]
-pub extern "C" fn demux_boundary() -> i32 {
-    DEMUX.with(|state| {
-        let mut state = state.borrow_mut();
-        if !state.finish() {
-            state.failed = true;
-            return -1;
-        }
-        let total = state.total;
-        let codec = state.codec;
-        *state = Demux {
-            total,
-            codec,
-            ..Demux::default()
+    /// Begin an independent HLS transport sequence after validating the preceding sequence.
+    pub fn boundary(&mut self) -> Option<()> {
+        let Some(codec) = self.finish() else {
+            self.failed = true;
+            return None;
         };
-        0
-    })
+        *self = Self {
+            total: self.total,
+            codec,
+            ..Self::default()
+        };
+        Some(())
+    }
 }

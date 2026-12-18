@@ -2,7 +2,7 @@ import { requireRustCompute, rustComputeBytes } from './rustCore.ts';
 
 let compiledModule: WebAssembly.Module | null = null;
 
-/** Stateful audio jobs get isolated WASM memory; overlapping downloads/recordings cannot mix. */
+/** Stateful audio jobs get isolated WASM memory; concurrent recordings cannot mix. */
 export function createAudioCore() {
   requireRustCompute();
   const module = (compiledModule ??= new WebAssembly.Module(rustComputeBytes()));
@@ -10,43 +10,12 @@ export function createAudioCore() {
     typeof requireRustCompute
   >;
 }
-export function copyAudioInput(
-  engine: ReturnType<typeof createAudioCore>,
-  bytes: Uint8Array,
-): number {
+function copyAudioInput(engine: ReturnType<typeof createAudioCore>, bytes: Uint8Array): number {
   const pointer = engine.reserve(bytes.byteLength);
   if (!pointer || pointer + bytes.byteLength > engine.memory.buffer.byteLength)
     throw Error('Invalid Rust audio buffer');
   new Uint8Array(engine.memory.buffer, pointer, bytes.byteLength).set(bytes);
   return pointer;
-}
-export class RustTsDemuxer {
-  private engine = createAudioCore();
-  constructor() {
-    this.engine.demux_reset();
-  }
-  push(bytes: Uint8Array): Uint8Array<ArrayBuffer>[] {
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    for (let offset = 0; offset < bytes.length; offset += 1024 * 1024) {
-      const part = bytes.subarray(offset, offset + 1024 * 1024);
-      copyAudioInput(this.engine, part);
-      const size = this.engine.demux_push(part.byteLength);
-      if (size < 0) throw Error('Повреждённый или неподдерживаемый MPEG-TS поток');
-      if (size)
-        chunks.push(
-          new Uint8Array(this.engine.memory.buffer, this.engine.output_ptr(), size).slice(),
-        );
-    }
-    return chunks;
-  }
-  boundary(): void {
-    if (this.engine.demux_boundary() !== 0) throw Error('Неполный MPEG-TS сегмент перед разрывом');
-  }
-  finish(): 'audio/aac' | 'audio/mpeg' {
-    const codec = this.engine.demux_finish();
-    if (codec !== 1 && codec !== 2) throw Error('Неполный MPEG-TS аудиопоток');
-    return codec === 1 ? 'audio/aac' : 'audio/mpeg';
-  }
 }
 export interface LoudnessStats {
   lufs: number;

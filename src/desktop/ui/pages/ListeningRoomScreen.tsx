@@ -33,6 +33,7 @@ type Props = {
   onCancel?: () => void;
   onBrowse: () => void;
   onBrowseLibrary?: () => void;
+  onVote?: (entryId: string, vote: boolean) => void;
   onRemove?: (entryId: string) => void;
 };
 
@@ -48,6 +49,7 @@ export function ListeningRoomScreen({
   onBrowse,
   onBrowseLibrary,
   onRemove,
+  onVote,
 }: Props) {
   useLocale();
   const [form, setForm] = useState<'create' | 'join' | null>(null);
@@ -57,6 +59,9 @@ export function ListeningRoomScreen({
   const connected = session.status === 'connected';
   const host = session.role === 'host';
   const playback = session.playback;
+  const entry = playback?.track?.entryId;
+  const voted = session.skipVotes?.includes(session.selfId || '') ?? false;
+  const majority = Math.floor((session.members?.length ?? 1) / 2) + 1;
   const handleCopy = async () => {
     if (!session.invitation) return;
     try {
@@ -163,6 +168,22 @@ export function ListeningRoomScreen({
                   </div>
                 </div>
                 <div className="room-playback-footer">
+                  {onVote &&
+                    session.skipVotes &&
+                    entry &&
+                    !!playback?.queue.length &&
+                    majority > 1 && (
+                      <button
+                        type="button"
+                        className="room-button room-button-quiet"
+                        aria-pressed={voted}
+                        disabled={busy}
+                        onClick={() => onVote(entry, !voted)}
+                      >
+                        {voted ? t('Отозвать голос') : t('За пропуск')} · {session.skipVotes.length}
+                        /{majority}
+                      </button>
+                    )}
                   <button
                     type="button"
                     className="room-button room-button-brand"
@@ -268,7 +289,15 @@ export function ListeningRoomScreen({
                           {member.name}
                           {member.id === session.selfId && <span> · {t('Вы')}</span>}
                         </strong>
-                        <small>{member.isHost ? t('Ведущий') : t('Слушатель')}</small>
+                        <small>
+                          {member.isHost ? t('Ведущий') : t('Слушатель')}
+                          {session.memberLatency?.[member.id] != null && (
+                            <span title={t('Задержка до сервера комнаты')}>
+                              {' '}
+                              · {session.memberLatency[member.id]} {t('мс')}
+                            </span>
+                          )}
+                        </small>
                       </div>
                       {member.isHost && <Crown size={15} className="room-crown" />}
                     </li>

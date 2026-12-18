@@ -6,7 +6,7 @@ let owner: Window | undefined;
 let disabled = false;
 const listeners = new Set<() => void>();
 export function isYouTubePlaybackDisabled(): boolean {
-  if (typeof window === 'undefined' || !window.electronAPI?.connectYouTubeAccount) return false;
+  if (typeof window === 'undefined' || !window.desktopAPI?.connectYouTubeAccount) return false;
   if (owner !== window) {
     owner = window;
     try {
@@ -19,7 +19,7 @@ export function isYouTubePlaybackDisabled(): boolean {
 }
 export function setYouTubePlaybackDisabled(value: boolean): void {
   const previous = isYouTubePlaybackDisabled();
-  if (typeof window === 'undefined' || !window.electronAPI?.connectYouTubeAccount) return;
+  if (typeof window === 'undefined' || !window.desktopAPI?.connectYouTubeAccount) return;
   disabled = value;
   try {
     if (value) localStorage.setItem(key, 'true');

@@ -55,6 +55,8 @@ enum Request {
         key: String,
         db: Option<f64>,
         now: f64,
+        #[serde(default)]
+        provisional: bool,
     },
     Analyze {
         stats: Measurement,
@@ -182,11 +184,19 @@ pub fn run(bytes: &[u8]) -> Option<Vec<u8>> {
             key,
             db,
             now,
+            provisional,
         } => {
             let Some(db) = db else {
                 return Some(b"null".to_vec());
             };
             if !valid_key(&key) {
+                return Some(b"null".to_vec());
+            }
+            if provisional
+                && rows.iter().any(|(saved, entry)| {
+                    saved == &key && entry.validated && is_fresh(entry.at, now)
+                })
+            {
                 return Some(b"null".to_vec());
             }
             rows.retain(|(saved, entry)| saved != &key && is_fresh(entry.at, now));
@@ -195,7 +205,7 @@ pub fn run(bytes: &[u8]) -> Option<Vec<u8>> {
                 Profile {
                     db: clamp_db(db),
                     at: now,
-                    validated: true,
+                    validated: !provisional,
                 },
             ));
             let keep_from = rows.len().saturating_sub(LIMIT);

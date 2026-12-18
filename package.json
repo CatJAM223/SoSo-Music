@@ -1,33 +1,29 @@
 {
   "name": "soso-music",
   "productName": "SoSo Music",
-  "desktopName": "com.sosomusic.app.desktop",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "Desktop Music Player with SoundCloud, YouTube Music and SQLite",
-  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "node scripts/tauri/cli.mjs dev",
     "tauri:dev": "node scripts/tauri/cli.mjs dev",
     "tauri:build": "node scripts/tauri/cli.mjs build",
     "tauri:test": "node scripts/tauri/cli.mjs test",
     "make-ico": "powershell -ExecutionPolicy Bypass -File scripts/desktop/make-ico.ps1",
-    "inject-icon": "node scripts/desktop/inject-exe-icon.js",
-    "build": "powershell -ExecutionPolicy Bypass -File scripts/desktop/make-ico.ps1 && tsc && vite build && electron-builder --dir && node scripts/desktop/inject-exe-icon.js",
+    "build": "node scripts/tauri/cli.mjs build",
     "build:linux": "node scripts/release/buildLinux.cjs",
     "build:renderer": "tsc && vite build",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && oxlint --format unix src",
     "test": "node --experimental-strip-types tests/runAllTests.mjs",
-    "package:zip": "node scripts/release/packageDesktop.cjs",
-    "package:7z": "node scripts/release/packageDesktop.cjs --7z",
     "test:desktop-ui": "node scripts/testing/testDesktopUi.mjs",
     "test:all": "node scripts/testing/runAllChecks.mjs",
-    "test:youtube-login": "node scripts/testing/testYouTubeLogin.mjs",
+    "test:youtube-login": "node scripts/tauri/cli.mjs test auth::",
     "release:check": "node scripts/release/checkRelease.cjs",
     "release:version": "npm version --no-git-tag-version",
     "architecture:check": "node scripts/architecture/checkBoundaries.cjs",
     "test:player-state": "node scripts/testing/testPlayerState.mjs",
     "test:audio-transitions": "node scripts/testing/testAudioTransitions.mjs",
     "test:playback-quality": "node scripts/testing/testPlaybackQuality.mjs",
+    "test:playback-soak": "node scripts/testing/testPlaybackSoak.mjs",
     "test:equalizer": "node scripts/testing/testEqualizer.mjs",
     "test:ui-interactions": "node scripts/testing/testUiInteractions.mjs",
     "test:ui-performance": "node scripts/testing/testUiResponsiveness.mjs",
@@ -37,24 +33,24 @@
     "test:rooms-internet": "npm run build:rooms && node scripts/testing/testListeningRoomInternet.mjs",
     "test:rooms-ui": "node scripts/testing/testListeningRoomUi.mjs",
     "test:rooms-playback": "node scripts/testing/testListeningRoomPlayback.mjs",
-    "prebuild": "npm run build:compute && npm run build:rooms",
-    "prebuild:renderer": "npm run build:compute",
-    "pretest": "npm run build:compute",
-    "pretest:all": "npm run build:compute && npm run build:rooms",
+    "build:karaoke": "node scripts/native/buildKaraoke.mjs",
+    "pretest:desktop-ui": "node scripts/native/buildKaraoke.mjs --test",
+    "prebuild:renderer": "npm run build:compute && npm run build:karaoke",
+    "pretest": "npm run build:compute && node scripts/native/buildKaraoke.mjs --test",
+    "pretest:all": "npm run build:compute && npm run build:rooms && node scripts/native/buildKaraoke.mjs --test",
     "test:rust": "npm run build:compute && node --experimental-strip-types --test tests/rustCompute.test.mjs && node scripts/testing/testRustComputeBrowser.mjs",
     "bench:wave-full": "npm run build:compute && node --experimental-strip-types scripts/testing/benchmarkWaveFullRust.mjs",
     "bench:wave-ranking": "npm run build:compute && node --experimental-strip-types scripts/testing/benchmarkWaveRanking.mjs",
     "bench:wave": "npm run build:compute && node --experimental-strip-types scripts/testing/benchmarkWaveCompute.mjs",
     "test:sensitivity": "node scripts/testing/testTestSensitivity.mjs",
-    "test:widget-resources": "node scripts/testing/testWidgetResources.mjs",
+    "test:widget-resources": "node scripts/testing/testAuxiliaryResources.mjs widget",
     "test:settings-lifecycle": "node scripts/testing/testSettingsLifecycle.mjs",
     "format": "prettier --write src scripts tests *.json *.js \"*.{ts,mts}\"",
     "format:check": "prettier --check src scripts tests *.json *.js \"*.{ts,mts}\"",
-    "test:media-access": "node scripts/testing/testMediaFileAccess.mjs",
-    "test:desktop-bootstrap": "node scripts/testing/testDesktopBootstrap.mjs",
-    "test:production": "node scripts/testing/testYouTubeProductionClient.mjs && node scripts/testing/testDesktopBootstrap.mjs --production --crashes",
+    "test:media-access": "node scripts/tauri/cli.mjs test media::files::",
+    "test:desktop-bootstrap": "npm run tauri:build -- --debug --no-bundle --config src-tauri/tauri.smoke.conf.json && node scripts/testing/testDesktopBootstrap.mjs",
+    "test:production": "npm run test:desktop-bootstrap",
     "test:integration-sensitivity": "node scripts/testing/testIntegrationSensitivity.mjs",
-    "test:runtime-crashes": "node scripts/testing/testDesktopBootstrap.mjs --crashes",
     "test:startup-sensitivity": "node scripts/testing/testPlaybackStartupSensitivity.mjs",
     "bench:audio": "npm run build:compute && node --experimental-strip-types scripts/testing/benchmarkRustAudio.mjs",
     "test:startup-screen": "node scripts/testing/testStartupScreen.mjs",
@@ -66,109 +62,10 @@
     "report:wave": "node --experimental-strip-types scripts/testing/reportWaveQuality.mjs",
     "eval:wave-identity": "node --experimental-strip-types scripts/testing/evaluateWaveIdentity.mjs"
   },
-  "build": {
-    "appId": "com.sosomusic.app",
-    "productName": "SoSo Music",
-    "executableName": "SoSo Music",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "public/**/*",
-      "icon/**/*",
-      "node_modules/sql.js/dist/sql-wasm.wasm"
-    ],
-    "win": {
-      "icon": "icon/icon.ico",
-      "executableName": "SoSo Music",
-      "signAndEditExecutable": false,
-      "extraResources": [
-        {
-          "from": "build/native",
-          "to": "native",
-          "filter": [
-            "soso-rooms.exe"
-          ]
-        }
-      ],
-      "target": [
-        {
-          "target": "dir",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "linux": {
-      "icon": "icon/icon.png",
-      "executableName": "soso-music",
-      "category": "AudioVideo;Audio;Player",
-      "synopsis": "Music player for SoundCloud and YouTube Music",
-      "maintainer": "CatJAM223 <vanasutagin47@gmail.com>",
-      "syncDesktopName": true,
-      "artifactName": "SoSo-Music-${version}-linux-${arch}.${ext}",
-      "target": [
-        "deb",
-        "AppImage"
-      ],
-      "extraResources": [
-        {
-          "from": "build/native",
-          "to": "native",
-          "filter": [
-            "soso-rooms"
-          ]
-        }
-      ]
-    },
-    "toolsets": {
-      "appimage": "1.0.3"
-    },
-    "deb": {
-      "depends": [
-        "libc6 (>= 2.34)",
-        "libgcc-s1",
-        "libgtk-3-0",
-        "libnotify4",
-        "libnss3",
-        "libxss1",
-        "libxtst6",
-        "xdg-utils",
-        "libatspi2.0-0",
-        "libuuid1",
-        "libsecret-1-0",
-        "libgbm1",
-        "libasound2t64 | libasound2",
-        "libcups2",
-        "libudev1"
-      ]
-    },
-    "protocols": [
-      {
-        "name": "SoSo Music",
-        "schemes": [
-          "sosomusic"
-        ]
-      }
-    ],
-    "extraFiles": [
-      {
-        "from": "LICENSE",
-        "to": "LICENSE.txt"
-      },
-      {
-        "from": "USAGE_NOTICE.txt",
-        "to": "USAGE_NOTICE.txt"
-      }
-    ]
-  },
   "keywords": [
     "music",
     "player",
-    "electron",
+    "tauri",
     "react",
     "soundcloud",
     "youtube",
@@ -183,7 +80,6 @@
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sql.js": "^1.15.1",
     "youtubei.js": "18.3.0"
   },
   "devDependencies": {
@@ -193,22 +89,17 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@types/sql.js": "^1.4.9",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitejs/plugin-react": "^6.1.2",
-    "electron": "^45.0.0",
-    "electron-builder": "^26.15.3",
     "esbuild": "0.28.2",
     "jsqr": "^1.4.0",
+    "oxlint": "1.98.0",
+    "playwright-core": "1.66.0",
     "postcss": "^8.5.31",
     "prettier": "3.9.10",
-    "resedit": "^3.1.0",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "^8.3.5",
-    "vite-plugin-electron": "^1.1.2",
-    "vite-plugin-electron-renderer": "^1.0.0"
+    "vite": "^8.3.5"
   },
   "engines": {
     "node": ">=24"

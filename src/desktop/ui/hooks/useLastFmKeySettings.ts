@@ -13,8 +13,8 @@ export function useLastFmKeySettings(active: boolean) {
     setFeedback('');
     setKey('');
     setConfigured(null);
-    if (active && window.electronAPI?.getLastFmApiKeyStatus)
-      void window.electronAPI
+    if (active && window.desktopAPI?.getLastFmApiKeyStatus)
+      void window.desktopAPI
         .getLastFmApiKeyStatus()
         .then((status) => {
           if (generation.current === ticket) setConfigured(status.configured);
@@ -24,16 +24,16 @@ export function useLastFmKeySettings(active: boolean) {
             setFeedback(t('Не удалось прочитать настройки Last.fm.'));
         });
     return () => {
-      generation.current++;
+      generation.current += 1;
     };
   }, [active]);
   const save = async (value = key) => {
-    if (busy || !window.electronAPI?.saveLastFmApiKey) return;
+    if (busy || !window.desktopAPI?.saveLastFmApiKey) return;
     const ticket = ++generation.current;
     setBusy(true);
     setFeedback('');
     try {
-      const status = await window.electronAPI.saveLastFmApiKey(value.trim());
+      const status = await window.desktopAPI.saveLastFmApiKey(value.trim());
       if (generation.current !== ticket) return;
       setConfigured(status.configured);
       setKey('');

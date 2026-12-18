@@ -20,20 +20,9 @@ import {
 type Props = {
   onSelectWallpaper: () => void;
   onRestartTour?: () => void;
-  layout?: 'desktop' | 'mobile';
-  wallpaperLabel?: string;
-  onRemoveWallpaper?: () => void;
-  wallpaperBusy?: boolean;
 };
 
-export function SettingsAppearance({
-  onSelectWallpaper,
-  onRestartTour,
-  layout = 'desktop',
-  wallpaperLabel,
-  onRemoveWallpaper,
-  wallpaperBusy = false,
-}: Props) {
+export function SettingsAppearance({ onSelectWallpaper, onRestartTour }: Props) {
   const locale = useLocale();
   const {
     themePreset,
@@ -318,10 +307,7 @@ export function SettingsAppearance({
             <div className="settings-row-copy">
               <strong>{t('Файл фона')}</strong>
               <span>
-                {wallpaperLabel ||
-                  (wallpaperPath
-                    ? wallpaperPath.split(/[\\/]/).pop()
-                    : t('Видео или GIF не выбрано'))}
+                {wallpaperPath ? wallpaperPath.split(/[\\/]/).pop() : t('Видео или GIF не выбрано')}
               </span>
             </div>
             <div className="settings-inline-actions">
@@ -329,19 +315,13 @@ export function SettingsAppearance({
                 <button
                   type="button"
                   className="settings-text-action"
-                  disabled={wallpaperBusy}
-                  onClick={() => (onRemoveWallpaper ? onRemoveWallpaper() : setWallpaperPath(null))}
+                  onClick={() => setWallpaperPath(null)}
                 >
                   {t('Убрать')}
                 </button>
               )}
-              <button
-                type="button"
-                className="settings-action"
-                disabled={wallpaperBusy}
-                onClick={onSelectWallpaper}
-              >
-                {wallpaperBusy ? t('Сохраняем…') : t('Выбрать файл')}
+              <button type="button" className="settings-action" onClick={onSelectWallpaper}>
+                {t('Выбрать файл')}
               </button>
             </div>
           </div>
@@ -382,34 +362,32 @@ export function SettingsAppearance({
         </section>
       )}
 
-      {layout === 'desktop' && (
-        <section className="settings-section">
-          <h4>{t('Интерфейс')}</h4>
-          <div className="settings-row">
-            <div className="settings-row-copy">
-              <strong>{t('Сияние курсора')}</strong>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={cursorGlow}
-              aria-label={t('Сияние курсора')}
-              className={`settings-switch ${cursorGlow ? 'enabled' : ''}`}
-              onClick={toggleCursorGlow}
-            >
-              <span />
-            </button>
+      <section className="settings-section">
+        <h4>{t('Интерфейс')}</h4>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <strong>{t('Сияние курсора')}</strong>
           </div>
-          <div className="settings-row">
-            <div className="settings-row-copy">
-              <strong>{t('Обучение')}</strong>
-            </div>
-            <button type="button" className="settings-action" onClick={onRestartTour}>
-              {t('Пройти заново')}
-            </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cursorGlow}
+            aria-label={t('Сияние курсора')}
+            className={`settings-switch ${cursorGlow ? 'enabled' : ''}`}
+            onClick={toggleCursorGlow}
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <strong>{t('Обучение')}</strong>
           </div>
-        </section>
-      )}
+          <button type="button" className="settings-action" onClick={onRestartTour}>
+            {t('Пройти заново')}
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

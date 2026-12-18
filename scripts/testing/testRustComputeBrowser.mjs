@@ -48,6 +48,20 @@ window.computeResult=(async()=>{
   const adaptiveActual=await resequenceWaveQueueInWorker(...adaptive);
   if(JSON.stringify(adaptiveActual)!==JSON.stringify(adaptiveExpected))throw Error('Adaptive worker differs '+mood);
  }
+ const fixed=Array.from({length:25},(_,i)=>({id:'s'+i,title:'Tune '+i,artist:{name:'Artist '+i},duration:180,album:{},source:'soundcloud'}));
+ const openingTracks=[];
+ for(let visit=0;visit<5;visit++){
+  const result=await resequenceWaveQueueInWorker(fixed,-1,'default',[],new Map(),[],visit?fixed:[],{novelty:'balanced',openingTracks});
+  if(result.length!==25 || result.slice(0,5).some(track=>openingTracks.includes(track)))throw Error('Repeated Flow opening in worker');
+  openingTracks.push(...result.slice(0,5).reverse());
+ }
+ const groups=['library','same','nearby'];
+ const candidates=groups.flatMap((group,idx) => fixed.slice(0,20).map((track,i)=>({...track,id:group+i,title:group+' '+i,artist:{name:group+' artist '+i},waveModeGroup:group,waveSeedWeight:idx===0?2:undefined})));
+ for(const [mood,expected] of [['default',[10,10,0]],['discover',[4,0,16]],['mix',[7,5,8]]]){
+  const ranked=await resequenceWaveQueueInWorker(candidates,-1,mood,[],new Map(),[],[],{novelty:'balanced',openingTracks:[]});
+  const counts=groups.map(group=>ranked.slice(0,20).filter(t=>t.waveModeGroup===group).length);
+  if(counts.join()!==expected.join())throw Error('Incorrect worker shares for '+mood+': '+counts.join());
+ }
  const large=rankingCase(1000,300,1000);let ticks=0,maxGap=0,last=performance.now();
  const timer=setInterval(()=>{const now=performance.now();maxGap=Math.max(maxGap,now-last);last=now;ticks++;},4);
  const start=performance.now();
@@ -56,7 +70,7 @@ window.computeResult=(async()=>{
  if(result.length!==1000 || ticks<3)throw Error('Renderer heartbeat stalled during worker computation');
  let dynamicJavaScriptBlocked=false;try{new Function('return 1')();}catch(error){dynamicJavaScriptBlocked=error instanceof EvalError;}
  if(!dynamicJavaScriptBlocked)throw Error('CSP unexpectedly allowed general JavaScript eval');
- return {ok:true,orderedPairs:14400,modes:6,workerModes:6,workerTracks:1000,elapsedMs,ticks,maxGapMs:maxGap,dynamicJavaScriptBlocked};
+ return {ok:true,flowOpeners:openingTracks.length,orderedPairs:14400,modes:6,workerModes:6,workerTracks:1000,elapsedMs,ticks,maxGapMs:maxGap,dynamicJavaScriptBlocked};
 })().catch(error=>({ok:false,message:error.message,stack:error.stack}));
 `;
 try {
@@ -103,11 +117,10 @@ try {
     path.join(root, 'tests/fixtures/waveBeforeFullRust.wasm'),
     path.join(built, 'compute/reference.wasm'),
   );
-  const main = `const{app,BrowserWindow,session}=require('electron');const path=require('node:path');app.setPath('userData',path.join(__dirname,'profile'));const timer=setTimeout(()=>app.exit(1),30000);app.whenReady().then(async()=>{let external=0;session.defaultSession.webRequest.onBeforeRequest((details,reply)=>{const ok=/^(file|data|devtools):/.test(details.url);if(!ok)external++;reply({cancel:!ok});});const win=new BrowserWindow({show:false,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false}});await win.loadFile(path.join(__dirname,'built/index.html'));const result=await win.webContents.executeJavaScript('window.computeResult');require('node:fs').writeFileSync(path.join(__dirname,'..','rust-chromium-result.json'),JSON.stringify({...result,externalRequests:external,electron:process.versions.electron,chromium:process.versions.chrome},null,2));console.log('RUST_CHROMIUM_OK '+JSON.stringify({...result,externalRequests:external}));clearTimeout(timer);win.destroy();app.exit(result?.ok&&external===0?0:1);}).catch(error=>{console.error(error);clearTimeout(timer);app.exit(1);});`;
+  const main = `const {fixture,ChromiumPage,network}=require(${JSON.stringify(require.resolve('./browserFixture.cjs'))});const path=require('node:path');const timer=setTimeout(()=>fixture.exit(1),30000);fixture.start().then(async()=>{let external=0;network.onBeforeRequest((details,reply)=>{const ok=/^(file|data|devtools):/.test(details.url);if(!ok)external++;reply({cancel:!ok});});const win=new ChromiumPage();await win.loadFile(path.join(__dirname,'built/index.html'));const result=await win.evaluate('window.computeResult');require('node:fs').writeFileSync(path.join(__dirname,'..','rust-chromium-result.json'),JSON.stringify({...result,externalRequests:external},null,2));console.log('RUST_CHROMIUM_OK '+JSON.stringify({...result,externalRequests:external}));clearTimeout(timer);await win.close();fixture.exit(result?.ok&&external===0?0:1);}).catch(error=>{console.error(error);clearTimeout(timer);fixture.exit(1);});`;
   fs.writeFileSync(path.join(output, 'main.cjs'), main);
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(require('electron'), [path.join(output, 'main.cjs')], {
+  const result = spawnSync(process.execPath, [path.join(output, 'main.cjs')], {
     cwd: root,
     env,
     windowsHide: true,

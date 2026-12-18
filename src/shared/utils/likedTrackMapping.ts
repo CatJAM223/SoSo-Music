@@ -50,7 +50,7 @@ export function mapLikedTracks(likedList: readonly (LikedTrack | LibraryPlayback
         cover_xl: cover,
         cover_small: cover,
       },
-      duration: item.duration || 180,
+      duration: item.duration || 0,
       preview: item.preview_url,
       source: detectedSource,
     };

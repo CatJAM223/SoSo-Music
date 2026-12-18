@@ -64,15 +64,13 @@ for (const file of [
   'Cargo.toml',
   'Cargo.lock',
   'src/lib.rs',
-  'src/app_release.rs',
   'src/ranking.rs',
   'src/sequence.rs',
   'src/search.rs',
   'src/import_match.rs',
   'src/loudness.rs',
   'src/recording_loudness.rs',
-  'src/lyrics.rs',
-  'src/demux.rs',
+  'src/recording_identity.rs',
   'src/discovery.rs',
   'src/recommendations.rs',
   'src/metadata.rs',
@@ -80,11 +78,15 @@ for (const file of [
   'src/wave_pool.rs',
   'src/queue.rs',
   'src/playback.rs',
+  'src/provider_policy.rs',
+  'src/provider_policy/soundcloud.rs',
+  'src/text.rs',
   'src/library.rs',
   'src/library_schema.sql',
   'src/library_backup.rs',
   'src/library_history.rs',
   'src/library_stats.rs',
+  'src/library_taste.rs',
   'src/wave_learning.rs',
   'src/wave_memory.rs',
   'src/wave_preferences.rs',
@@ -104,7 +106,7 @@ fs.writeFileSync(
   path.join(output, 'soso-core.json'),
   JSON.stringify(
     {
-      abi: 13,
+      abi: 18,
       workletSha256: crypto
         .createHash('sha256')
         .update(fs.readFileSync(path.join(output, 'soso-normalization.js')))

@@ -1,3 +1,5 @@
+import { WaveRequests } from '../src/shared/services/waveRequests.ts';
+import { createPersonalWave } from '../src/shared/services/wavePersonal.ts';
 import { recordingKey } from '../src/shared/types/musicDomain.ts';
 import * as quality from '../src/shared/services/waveQuality.ts';
 import * as waveLearning from '../src/shared/services/waveLearning.ts';
@@ -15,7 +17,7 @@ import {
   createWavePreferences,
   WAVE_SESSION_IDLE_MS,
 } from '../src/shared/services/wavePreferences.ts';
-import { createWaveSessionState } from '../src/shared/services/waveSession.ts';
+import { acceptWaveReaction, createWaveSessionState } from '../src/shared/services/waveSession.ts';
 import { validateWaveContext } from '../src/desktop/main/ipc/waveInput.ts';
 import {
   createWaveRefreshPolicy,
@@ -36,13 +38,14 @@ import { stripTypeScriptTypes } from 'node:module';
 import * as identity from '../src/shared/utils/waveIdentity.ts';
 import * as queue from '../src/shared/utils/waveQueue.ts';
 import * as feedback from '../src/shared/utils/waveFeedback.ts';
-import { playedMediaDelta } from '../src/shared/utils/listeningTime.ts';
+import { createListeningTracker } from '../src/shared/services/listeningTracker.ts';
 import { createWaveMemory } from '../src/shared/services/waveMemory.ts';
 import { waveExclusionKey, waveExclusions } from '../src/shared/utils/waveHistoryLimits.ts';
 import { createQueueEntry, queueEntryKey } from '../src/shared/utils/queueEntry.ts';
 import { beginPlaybackIntent } from '../src/shared/utils/playbackIntent.ts';
 import { t as translate } from '../src/shared/i18n/locale.ts';
-import { normalizeWaveSeed, waveFamiliarArtists } from '../src/shared/utils/waveRecommendations.ts';
+import { createWaveTasteProfile } from '../src/shared/services/waveTasteProfile.ts';
+import { normalizeWaveSeed } from '../src/shared/utils/waveRecommendations.ts';
 
 const song = (id, artist, title = 'Melody', duration = 200) => ({
   id,
@@ -168,7 +171,6 @@ function waveHarness(
   now = Date.now,
   loadPolicy = async () => ({ revision: 0, exclusions: [] }),
   calculate = async (...args) => queue.resequenceWaveQueue(...args),
-  adaptiveWave = false,
   exclusions = [],
 ) {
   const calls = [],
@@ -240,7 +242,6 @@ function waveHarness(
     logWaveQuality: (event) => logs.push(event),
     ...waveLearning,
     createWaveLearning: () => waveLearning.createWaveLearning(storage ?? undefined, now),
-    wavePolicyEnabled: () => adaptiveWave,
     window: { addEventListener() {}, removeEventListener() {} },
     setTimeout,
     clearTimeout,
@@ -248,9 +249,12 @@ function waveHarness(
     ...queue,
     ...feedback,
     normalizeWaveSeed,
-    waveFamiliarArtists,
-    createWaveMemory: () => createWaveMemory(storage || { getItem: () => null, setItem() {} }),
+    createWaveTasteProfile,
+    personalWave: createPersonalWave(storage, now),
+    createWaveMemory: () => createWaveMemory(storage || { getItem: () => null, setItem() {} }, now),
+    WaveRequests,
     createWaveSessionState,
+    acceptWaveReaction,
     waveExclusions,
     waveExclusionKey,
     WAVE_REFRESH_PENDING_LIMIT,
@@ -273,9 +277,13 @@ function waveHarness(
     },
     platformBridge: bridge,
   });
-  const source = stripModuleImports(
-    readFileSync(new URL('../src/shared/hooks/useWaveEngine.ts', import.meta.url), 'utf8'),
-  ).replace(/\bexport\s+/g, '');
+  const source = ['useWaveLearning', 'useWaveEngine']
+    .map((name) =>
+      stripModuleImports(
+        readFileSync(new URL('../src/shared/hooks/' + name + '.ts', import.meta.url), 'utf8'),
+      ).replace(/\bexport\s+/g, ''),
+    )
+    .join('\n');
   vm.runInContext(stripTypeScriptTypes(source) + '\nthis.createWave=useWaveEngine;', sandbox);
   const api = sandbox.createWave({
     queueRef,
@@ -335,6 +343,22 @@ test('A mix from the playing recording keeps its occurrence and replaces its aut
   );
 });
 
+test('Disliking the mix seed allows the next refill to continue without it', async (t) => {
+  const seed = createQueueEntry(song('now', 'Aster', 'Paper Lantern'));
+  const h = waveHarness([[song('new', 'Fir', 'Snowfall')], [song('later', 'Olive', 'Clouds')]]);
+  t.after(h.unmount);
+  h.playback.currentTrackRef.current = seed;
+  h.queueRef.current = [seed];
+  h.queueIndexRef.current = 0;
+  await h.api.startTrackMix(seed);
+  h.playback.isTrackDisliked = (id) => id === seed.id;
+  h.api.handleWaveDislike(seed);
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.calls[1][3].mixSeedId, undefined);
+  assert.ok(!h.calls[1][1].some((track) => track.id === seed.id));
+  assert.ok(h.queueRef.current.some((track) => track.id === 'later'));
+});
+
 test('A mix makes the different selected track play only after a successful batch and media preparation', async () => {
   const current = song('opening', 'Aster', 'Opening');
   const seed = song('seed', 'Birch', 'River Boat');
@@ -378,7 +402,7 @@ test('A mix makes the different selected track play only after a successful batc
 test('A taste-excluded track does not start a generic wave in place of a mix', async () => {
   const seed = song('private', 'Aster', 'Paper Lantern');
   const next = song('public', 'Birch', 'Winter Rain');
-  const h = waveHarness([[next], []], [], undefined, Date.now, undefined, undefined, false, [
+  const h = waveHarness([[next], []], [], undefined, Date.now, undefined, undefined, [
     { scope: 'track', id: seed.id },
   ]);
   await h.api.startTrackMix(seed);
@@ -484,7 +508,7 @@ test('Hide filters a credited participant from late and later batches, keeping B
   });
   const pending = Promise.withResolvers();
   const h = waveHarness([
-    [duet, autoA],
+    [autoA],
     () => pending.promise,
     [song('fresh-a', 'Aster', 'North Light'), song('fresh-b', 'Birch', 'Autumn Rain')],
     [song('return-a', 'Aster', 'Mountain Lake')],
@@ -492,7 +516,12 @@ test('Hide filters a credited participant from late and later batches, keeping B
   ]);
   await h.api.startWave();
   const current = h.queueRef.current[0];
-  h.queueRef.current = [...h.queueRef.current, manualA];
+  // Stage a pending duet explicitly so the test is independent of the opening rank.
+  h.queueRef.current = [
+    ...h.queueRef.current,
+    createQueueEntry({ ...duet, queueEntryRole: 'wave' }),
+    manualA,
+  ];
   const refill = h.api.fetchMoreWaveTracks();
   h.api.hideWaveArtist('Aster');
   pending.resolve([song('late-a', 'Aster', 'Coming Home'), soloB]);
@@ -500,7 +529,7 @@ test('Hide filters a credited participant from late and later batches, keeping B
   assert.equal(h.queueRef.current[0], current);
   assert.deepEqual(
     Array.from(h.queueRef.current, (track) => track.id),
-    ['duet', 'manual-a', 'solo-b'],
+    ['auto-a', 'manual-a', 'solo-b'],
   );
   await h.api.changeWaveMood('chill');
   assert.deepEqual(Array.from(h.calls[2][3].hiddenArtistKeys), ['aster']);
@@ -666,9 +695,27 @@ test('A trial response cannot replace a newly announced entry and a failed batch
   assert.equal(h.calls.length, 3);
 });
 
-test('Novelty changes coalesce in Wave, preserve current and next, and expose the latest policy to Daily', async (t) => {
-  const settings = new Map();
-  let calls = 0;
+test('Station starts, refills and Daily ignore the retired preview balance setting', async (t) => {
+  const store = new Map([['soso:wave-balance:v1', 'fresh']]);
+  const h = waveHarness(
+    [[song('start', 'Pine', 'Morning')], []],
+    [],
+    {
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => store.set(key, value),
+    },
+    () => 1000,
+  );
+  t.after(h.unmount);
+  await h.api.startWave();
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.calls[0][3].novelty, 'balanced');
+  assert.equal(h.calls[1][3].novelty, 'balanced');
+  assert.equal(h.api.waveSearchOptions('default', 'all').novelty, 'balanced');
+});
+
+test('Wave modes use their own targets and retain learning for Daily despite an obsolete preference', async (t) => {
+  const settings = new Map([['soso:wave-novelty:v1', 'familiar']]);
   const songs = ['a', 'b', 'c', 'd'].map((id) => song(id, 'Artist ' + id, 'Song ' + id));
   const h = waveHarness(
     [songs],
@@ -678,25 +725,12 @@ test('Novelty changes coalesce in Wave, preserve current and next, and expose th
       setItem: (key, value) => settings.set(key, value),
     },
     () => 1000,
-    undefined,
-    async (...args) => {
-      calls++;
-      return queue.resequenceWaveQueue(...args);
-    },
-    true,
   );
   t.after(h.unmount);
   await h.api.startWave();
-  const [current, next] = h.queueRef.current;
-  const callsBefore = calls;
-  h.api.setWaveNovelty('familiar');
-  h.api.setWaveNovelty('fresh');
-  await new Promise((resolve) => setTimeout(resolve, 180));
-  assert.equal(h.calls.length, 1);
-  assert.equal(calls, callsBefore + 1);
-  assert.equal(h.queueRef.current[0], current);
-  assert.equal(h.queueRef.current[1], next);
-  assert.equal(h.api.waveSearchOptions('default', 'all').novelty, 'fresh');
+  assert.equal(h.calls[0][3].novelty, 'balanced');
+  assert.equal(h.api.waveSearchOptions('discover', 'all').novelty, 'balanced');
+  assert.ok(!('setWaveNovelty' in h.api));
   h.api.stopWave();
   for (let i = 0; i < 5; i++) {
     const [daily] = quality.attributeWaveBatch(
@@ -705,7 +739,7 @@ test('Novelty changes coalesce in Wave, preserve current and next, and expose th
       [],
       () => {},
       undefined,
-      { source: 'all', revision: 0, enabled: true, surface: 'daily' },
+      { source: 'all', revision: 0, surface: 'daily' },
     );
     const end = new quality.WaveQualityEpisode(daily, 'daily-' + i, (event) =>
       h.api.observeWaveQuality(daily, event),
@@ -806,6 +840,29 @@ test('A dislike followed by automatic next neither double-penalizes nor restores
   assert.equal(request[3].recentTracks.filter((t) => t.id === current.id).length, 1);
 });
 
+test('A dislike in another mood removes previous positive examples when returning to the station', async (t) => {
+  const original = song('original', 'First Artist', 'One Song');
+  const h = waveHarness([
+    [original],
+    [song('new', 'Other Artist', 'Two')],
+    [song('last', 'Final Artist', 'Three')],
+  ]);
+  t.after(h.unmount);
+  await h.api.startWave('default');
+  h.api.recordWavePlayback(original, 185, 200);
+  await h.api.startWave('discover');
+  h.api.handleWaveDislike(original);
+  await h.api.startWave('default');
+  assert.equal(
+    h.calls[2][3].positiveTracks.some((track) => track.id === original.id),
+    false,
+  );
+  assert.equal(
+    h.calls[2][1].some((track) => track.id === original.id),
+    false,
+  );
+});
+
 test('Refill preserves durable familiarity, records real listening, and counts an ended/next observation once', async () => {
   const current = song('current', 'Artist A', 'First');
   const h = waveHarness(
@@ -842,40 +899,98 @@ test('Switching mode retains listening history but restores only that mode tempo
   assert.equal(h.calls[2][3].skippedTracks[0].id, current.id);
 });
 
-test('Persistent taste records manual skips but keeps media-error transitions neutral', () => {
-  const source = readFileSync(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    'utf8',
-  );
-  const start = source.indexOf('  const finishPlaybackSession = (');
-  const end = source.indexOf('  // A network failure is not a dislike', start);
-  for (const [errorRequest, expectedSkip] of [
-    [7, false],
-    [6, true],
-    [null, true],
-  ]) {
-    const writes = [];
-    const sandbox = vm.createContext({
-      useCallback: (fn) => fn,
-      qualityEpisode: null,
-      samplePlayback: () => {},
-      playbackSessionRef: {
-        current: { track: song('one', 'Artist', 'A'), playedSeconds: 7, finalized: false },
+function listeningHarness(overrides = {}) {
+  let now = 0;
+  const writes = [];
+  const tracker = createListeningTracker(
+    {
+      enabled: () => true,
+      playbackFailed: () => false,
+      waveMood: () => undefined,
+      observeWavePlayback() {},
+      recordWavePlayback() {},
+      persist: async (checkpoint) => {
+        writes.push(checkpoint);
       },
-      crossfadeDurationRef: { current: 0 },
-      savePlaybackSession: (...args) => writes.push(args),
-      handledMediaErrorRef: { current: errorRequest === null ? null : { requestId: errorRequest } },
-      streamRequestIdRef: { current: 7 },
-      isWaveActiveRef: { current: false },
-      isWaveStartingRef: { current: false },
-      recordWavePlayback: () => {},
-    });
-    vm.runInContext(
-      stripTypeScriptTypes(source.slice(start, end)) + '\nthis.finish=finishPlaybackSession;',
-      sandbox,
-    );
-    sandbox.finish({ duration: 200, currentTime: 7 });
-    assert.equal(writes[0][2], expectedSkip);
+      ...overrides,
+    },
+    () => now,
+  );
+  const audio = { currentTime: 0, duration: 200, playbackRate: 1, paused: false, seeking: false };
+  return {
+    tracker,
+    writes,
+    audio,
+    sample(position, seeking = false) {
+      now += 1000;
+      audio.currentTime = position;
+      audio.seeking = seeking;
+      tracker.samplePlayback(audio);
+    },
+  };
+}
+
+test('Persistent taste records manual skips but keeps media-error transitions neutral', () => {
+  for (const [failed, reason, expectedSkip] of [
+    [true, 'skip', false],
+    [false, 'skip', true],
+    [false, 'interrupted', false],
+    [false, undefined, false],
+  ]) {
+    const { tracker, sample, writes, audio } = listeningHarness({ playbackFailed: () => failed });
+    tracker.startPlaybackSession(song('one', 'Artist', 'A'));
+    for (let second = 1; second <= 7; second++) sample(second);
+    tracker.finishPlaybackSession(audio, false, reason);
+    tracker.finishPlaybackSession(audio, false, reason);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].skipped, expectedSkip);
+  }
+});
+
+test('Five Flow restarts rotate all 25 opening slots even with identical provider results', async (t) => {
+  t.mock.method(Math, 'random', () => 0.5);
+  const rows = new Map();
+  const storage = {
+    getItem: (key) => rows.get(key),
+    setItem: (key, value) => rows.set(key, value),
+  };
+  const songs = Array.from({ length: 25 }, (_, i) => song('s' + i, 'Artist ' + i, 'Melody ' + i));
+  const opened = new Set();
+  for (let visit = 0; visit < 5; visit++) {
+    const h = waveHarness([songs], [], storage, () => 100000 + visit * 3600000);
+    await h.api.startWave();
+    assert.deepEqual(h.errors, []);
+    assert.equal(h.queueRef.current.length, 25);
+    for (const track of h.queueRef.current.slice(0, 5)) {
+      assert.ok(!opened.has(track.id), 'Repeated opener ' + track.id + ' in visit ' + visit);
+      opened.add(track.id);
+    }
+    h.unmount();
+  }
+  assert.equal(opened.size, 25);
+});
+
+test('Switching modes remembers opening song families and leaves small pools playable', async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const rows = new Map();
+  const storage = {
+    getItem: (key) => rows.get(key),
+    setItem: (key, value) => rows.set(key, value),
+  };
+  const songA = song('a', 'Aster', 'Ocean lights');
+  const upload = song('another', 'Aster', 'Ocean lights (Official Audio)');
+  const songB = song('b', 'Lilac', 'Cold rain');
+  for (const [mood, tracks, expected] of [
+    ['default', [songA], 'a'],
+    ['discover', [upload, songB], 'b'],
+    ['chill', [upload, songB], 'another'],
+    ['mix', [upload], 'another'],
+  ]) {
+    const h = waveHarness([tracks], [], storage, () => 100000);
+    await h.api.startWave(mood);
+    assert.equal(h.plays[0]?.id, expected);
+    assert.equal(h.queueRef.current.length, tracks.length);
+    h.unmount();
   }
 });
 
@@ -920,47 +1035,19 @@ test('Opening wave, failed starts and liking a queued song never pretend it was 
 });
 
 test('The real audio sampler observes measured progress and never counts seeking as heard time', () => {
-  const source = readFileSync(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    'utf8',
-  );
-  const start = source.indexOf('  const samplePlayback = ('),
-    end = source.indexOf('  const savePlaybackSession', start);
   const memory = createWaveMemory({ getItem: () => null, setItem() {} });
-  let now = 0;
-  const session = {
-    track: song('sample', 'Sampler singer', 'Sampler tune'),
-    playedSeconds: 0,
-    lastPosition: 0,
-    lastWallTime: 0,
-    finalized: false,
-  };
-  const ctx = vm.createContext({
-    NativeAudioElement: class {},
-    useCallback: (fn) => fn,
-    performance: { now: () => now },
-    playbackSessionRef: { current: session },
-    playedMediaDelta,
+  const { tracker, sample, writes } = listeningHarness({
     observeWavePlayback: (track, seconds) => memory.recordPlayback(track, seconds),
   });
-  vm.runInContext(
-    stripTypeScriptTypes(source.slice(start, end)) + '\nthis.sample=samplePlayback;',
-    ctx,
-  );
-  const audio = { currentTime: 80, playbackRate: 1, paused: false, seeking: true };
-  now = 1000;
-  ctx.sample(audio);
+  tracker.startPlaybackSession(song('sample', 'Sampler singer', 'Sampler tune'));
+  sample(80, true);
   assert.equal(memory.playedTracks().length, 0);
-  audio.seeking = false;
-  audio.currentTime = 81;
-  now = 2000;
-  ctx.sample(audio);
+  sample(81);
   assert.equal(memory.playedTracks().length, 1);
-  audio.currentTime = 82;
-  now = 3000;
-  ctx.sample(audio);
+  sample(82);
   assert.equal(memory.playedTracks()[0].id, 'sample');
-  assert.equal(session.playedSeconds, 2);
+  tracker.savePlaybackSession(true);
+  assert.equal(writes[0].playedSeconds, 2);
 });
 
 for (const mood of ['default', 'energy', 'chill', 'discover', 'mix', 'favorites']) {
@@ -1269,6 +1356,35 @@ test('Confirmed learning survives restart and reranks new artists independently 
   assert.equal(second.calls[0][3].learnedTracks[0].genre, 'Jazz');
   assert.equal(second.calls[0][3].positiveTracks.length, 0);
   assert.equal(second.plays[0].id, 'jazz-new');
+});
+
+test('A restored learned track stays out of the Wave while disliked and returns after undo', async (t) => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) || null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const anchor = song('anchor', 'Anchor musician', 'Anchor song');
+  const first = waveHarness([[anchor]], [], storage);
+  await first.api.startWave();
+  first.api.handleWaveLike(anchor);
+  first.api.recordWavePlayback(anchor, 195, 200);
+  first.api.handleWaveDislike(anchor);
+  first.unmount();
+  let blocked = true;
+  const second = waveHarness([[song('new', 'Other artist', 'New song')], []], [], storage);
+  t.after(second.unmount);
+  second.playback.isTrackDisliked = (id) => blocked && id === anchor.id;
+  await second.api.startWave();
+  assert.equal(second.calls[0][3].learnedTracks.length, 0);
+  assert.equal(
+    second.calls[0][1].some((track) => track.id === anchor.id),
+    false,
+  );
+  blocked = false;
+  second.api.handleWaveUndislike(anchor.id);
+  await second.api.fetchMoreWaveTracks();
+  assert.equal(second.calls[1][3].learnedTracks[0].id, anchor.id);
 });
 
 test('A sequence of actual unfamiliar skips updates the next provider request with a cautious novelty reduction', async () => {
@@ -1683,4 +1799,34 @@ test('Refill exposure remembers only candidates retained by the final worker seq
     h.queueRef.current.some((track) => track.id === 'drop'),
     false,
   );
+});
+
+test('Wave profiles preserve old numeric likes, artist familiarity and seed weights across formats', () => {
+  const profile = createWaveTasteProfile(
+    () => true,
+    () => false,
+  );
+  const oldLike = {
+    deezer_id: 741,
+    artist_name: 'Arches',
+    title: 'Water',
+    album: 'River',
+    duration: '184',
+    preview_url: 'local-preview',
+  };
+  profile.apply({ likes: [oldLike], artists: [{ name: 'Bridges' }] }, []);
+  const [seed] = profile.tracks;
+  assert.equal(seed.id, '741');
+  assert.equal(seed.preview, 'local-preview');
+  assert.equal(seed.album.title, 'River');
+  assert.equal(seed.artist.name, 'Arches');
+  assert.equal(seed.duration, 184);
+  assert.equal(seed.waveSeedWeight, 2);
+  assert.equal(profile.isNovelTrack(seed), 0);
+  assert.equal(profile.isNovelTrack(song('sc_5', 'Bridges')), 0.5);
+  const familiarNames = profile.familiarArtists;
+  profile.apply({ waveSeeds: [seed], familiarNames }, []);
+  assert.deepEqual(profile.tracks, [seed]);
+  assert.deepEqual(profile.familiarArtists, familiarNames);
+  assert.equal(profile.isNovelTrack(song('sc_5', 'Bridges')), 0.5);
 });

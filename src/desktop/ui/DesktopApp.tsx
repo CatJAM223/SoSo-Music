@@ -70,8 +70,10 @@ const ListeningSceneBackground = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/modals/SettingsModal').then((module) => ({ default: module.SettingsModal })),
 );
-const LyricsModal = lazy(() =>
-  import('./components/LyricsModal').then((module) => ({ default: module.LyricsModal })),
+const NowPlayingPanel = lazy(() =>
+  import('../../shared/components/NowPlayingPanel').then((module) => ({
+    default: module.NowPlayingPanel,
+  })),
 );
 const ChartsView = lazy(() =>
   import('./pages/ChartsView').then((module) => ({ default: module.ChartsView })),
@@ -109,7 +111,7 @@ export const DesktopApp: React.FC = () => {
     const warmup = requestIdleCallback(
       () => {
         if (navigator.onLine && !isYouTubePlaybackDisabled()) {
-          void window.electronAPI?.warmYouTubePlayback?.().catch(() => {});
+          void window.desktopAPI?.warmYouTubePlayback?.().catch(() => {});
         }
       },
       { timeout: 750 },
@@ -128,6 +130,8 @@ export const DesktopApp: React.FC = () => {
   const mainRef = useRef<HTMLElement | null>(null);
   const pageContentRef = useRef<HTMLDivElement | null>(null);
   const currentView = currentEntry.view;
+  const isLibraryView =
+    currentView === 'my-music' || currentView === 'liked' || currentView.startsWith('playlist_');
   const currentPlaylist = currentEntry.playlist || null;
   const selectedArtist = currentEntry.artist || null;
   const selectedAlbum = currentEntry.album || null;
@@ -261,11 +265,11 @@ export const DesktopApp: React.FC = () => {
 
   // Global Mouse Side Buttons (Mouse 4 = Back, Mouse 5 = Forward) & Keyboard Shortcuts
   useEffect(() => {
-    // 1. Electron Native OS AppCommand listener (Windows MM mouse events)
-    const unbindBack = window.electronAPI?.onNavBack?.(() => {
+    // 1. Native OS AppCommand listener (Windows MM mouse events)
+    const unbindBack = window.desktopAPI?.onNavBack?.(() => {
       triggerBack();
     });
-    const unbindForward = window.electronAPI?.onNavForward?.(() => {
+    const unbindForward = window.desktopAPI?.onNavForward?.(() => {
       triggerForward();
     });
 
@@ -385,7 +389,7 @@ export const DesktopApp: React.FC = () => {
 
           <main
             ref={mainRef}
-            className="flex-1 overflow-y-auto overflow-x-hidden relative px-6 md:px-8 py-6"
+            className={`flex-1 overflow-y-auto overflow-x-hidden relative px-6 md:px-8 pt-6 ${isLibraryView ? 'pb-3' : 'pb-6'}`}
           >
             <div ref={pageContentRef} key={currentEntry.id} className="soso-view-enter">
               <ErrorBoundary key={currentEntry.id} name="MainContent" mode="inline">
@@ -552,10 +556,10 @@ export const DesktopApp: React.FC = () => {
       <SnippetModal onNavigateToArtist={handleNavigateToArtist} />
 
       {/* Karaoke Lyrics Modal */}
-      <ErrorBoundary name="LyricsModal">
+      <ErrorBoundary name="NowPlayingPanel">
         <Suspense fallback={null}>
           {isLyricsOpen && (
-            <LyricsModal isOpen={isLyricsOpen} onClose={() => setIsLyricsOpen(false)} />
+            <NowPlayingPanel isOpen={isLyricsOpen} onClose={() => setIsLyricsOpen(false)} />
           )}
         </Suspense>
       </ErrorBoundary>

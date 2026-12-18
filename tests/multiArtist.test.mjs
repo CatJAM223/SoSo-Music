@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  parseMultiArtists,
-  extractAllArtists,
-  parseArtists,
-} from '../src/shared/utils/artistParser.ts';
+import { parseMultiArtists, extractAllArtists } from '../src/shared/utils/artistParser.ts';
 import { getWaveArtistNames, hasHiddenWaveArtist } from '../src/shared/utils/waveIdentity.ts';
 
 test('Wave artist hiding matches the selected collaborator by its normalized credit', () => {

@@ -35,6 +35,7 @@ interface CandidateOptions {
   source?: MusicSource;
   mood: WaveMood;
   excluded: readonly (string | number)[];
+  excludeTrack?: (track: Track) => boolean;
   disliked: readonly DislikedWaveTrack[];
   familiarArtists: string[];
   heard: readonly Track[];
@@ -149,6 +150,7 @@ export class WaveCandidatePool {
     }
     rows = rows.filter(
       (track) =>
+        !this.options.excludeTrack?.(track) &&
         !this.options.disliked.some((disliked) => matchesDislikedWaveTrack(track, disliked)),
     );
     const prints = readSongMetadata(songMetadataMode.print, rows);

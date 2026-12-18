@@ -117,7 +117,11 @@ export async function includeWaveGenreDiscovery(
   recent: readonly Track[] = [],
   signal?: AbortSignal,
 ): Promise<void> {
-  const selected = selectWaveLibraryGenres(genres, options.mood);
+  const plan = options.plan;
+  const queries = plan?.queries;
+  const selected = queries?.length
+    ? queries.map((name) => ({ name, share: 1, tracks: 0 }))
+    : selectWaveLibraryGenres(genres, options.mood);
   if (!selected.length) return;
   const replies = await mapConcurrentSettled(
     selected,
@@ -126,6 +130,28 @@ export async function includeWaveGenreDiscovery(
   );
   signal?.throwIfAborted();
   const targets = genreDiscoveryTargets(replies, selected, options, recent);
+  // A library may have tags even without a Last.fm key. Search the selected providers directly.
+  // Never label a search result as a genre without recording or artist evidence.
+  if (plan && queries?.length) {
+    await mapConcurrentSettled(
+      queries,
+      async (genre) => {
+        signal?.throwIfAborted();
+        const reply = await options.catalog.both(genre, 20);
+        signal?.throwIfAborted();
+        const tracks = (reply.data || []).filter(plan.isNewArtist);
+        options.pool.addRanked(
+          tracks,
+          queries.length === 1 ? 20 : 12,
+          undefined,
+          'genre',
+          (track) => (waveMusicProfile(track).styles.has(genre) ? 1 : 0),
+        );
+      },
+      2,
+    );
+    signal?.throwIfAborted();
+  }
   await mapConcurrentSettled(
     targets,
     (target) => resolveGenreDiscovery(options, target, signal),

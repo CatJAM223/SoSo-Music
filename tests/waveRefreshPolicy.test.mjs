@@ -5,7 +5,18 @@ import {
   fullWaveRefreshSlots,
   WAVE_REFRESH_COOLDOWN_MS,
 } from '../src/shared/services/waveRefreshPolicy.ts';
-import { createWaveSessionState } from '../src/shared/services/waveSession.ts';
+import { acceptWaveReaction, createWaveSessionState } from '../src/shared/services/waveSession.ts';
+
+test('A single double tap is neutral for taste, repeated rejection stays mode-specific', () => {
+  const state = createWaveSessionState();
+  const session = state.forMode('default');
+  assert.equal(acceptWaveReaction(session, 'song', 1, -0.6), 0);
+  assert.equal(acceptWaveReaction(state.forMode('mix'), 'song', 1, -0.6), 0);
+  assert.equal(acceptWaveReaction(session, 'song', 1, -0.6), -0.6);
+  assert.equal(acceptWaveReaction(session, 'song', 180, 0.35), 0.35);
+  assert.equal(acceptWaveReaction(session, 'song', 1, -0.6), 0);
+  assert.equal(acceptWaveReaction(session, 'other', 5, -0.6), -0.6);
+});
 
 test('Refresh requires three distinct early manual skips and never double-counts a transition', () => {
   const policy = createWaveRefreshPolicy(() => 100000);

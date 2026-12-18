@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { cardColumns, cardRowHeight, cardWindow } from '../../../shared/utils/virtualCardGrid';
+import { useState, type ReactNode } from 'react';
+import { useVirtualViewport } from '../hooks/useVirtualViewport';
+import {
+  CARD_GAP,
+  MAX_CARD_WIDTH,
+  cardColumns,
+  cardRowHeight,
+  cardWindow,
+} from '../../../shared/utils/virtualCardGrid';
 type Props<T> = {
   items: T[];
   kind: 'playlists' | 'albums' | 'artists';
@@ -9,47 +16,9 @@ type Props<T> = {
   label: string;
 };
 export function VirtualCardGrid<T>({ items, kind, itemKey, renderItem, leading, label }: Props<T>) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [geometry, setGeometry] = useState({
-    width: 0,
-    viewportWidth: 1024,
-    scroll: 0,
-    viewport: 800,
-  });
+  const geometry = useVirtualViewport();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const main = element.closest('main');
-    const host: HTMLElement | Window = main || window;
-    let frame = 0;
-    const measure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const rect = element.getBoundingClientRect();
-        const hostTop = main?.getBoundingClientRect().top || 0;
-        setGeometry({
-          width: rect.width,
-          viewportWidth: window.innerWidth,
-          scroll: Math.max(0, hostTop - rect.top),
-          viewport: main?.clientHeight || window.innerHeight,
-        });
-      });
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (main) observer.observe(main);
-    host.addEventListener('scroll', measure, { passive: true });
-    window.addEventListener('resize', measure, { passive: true });
-    measure();
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      host.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
-  const columns = cardColumns(geometry.viewportWidth, kind),
+  const columns = cardColumns(geometry.width, kind),
     height = cardRowHeight(geometry.width, columns, geometry.viewportWidth, kind);
   const count = items.length + (leading ? 1 : 0);
   const range = cardWindow(count, columns, height, geometry.scroll, geometry.viewport);
@@ -73,10 +42,10 @@ export function VirtualCardGrid<T>({ items, kind, itemKey, renderItem, leading, 
       key={rowIndex}
       style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))',
-        gap: 16,
+        gridTemplateColumns: `repeat(${columns}, minmax(0, ${MAX_CARD_WIDTH}px))`,
+        gap: CARD_GAP,
         height,
-        marginBottom: rowIndex < Math.ceil(count / columns) - 1 ? 16 : 0,
+        marginBottom: rowIndex < Math.ceil(count / columns) - 1 ? CARD_GAP : 0,
         ...(pinned
           ? { position: 'absolute' as const, top: rowIndex * range.stride, left: 0, right: 0 }
           : {}),
@@ -99,7 +68,7 @@ export function VirtualCardGrid<T>({ items, kind, itemKey, renderItem, leading, 
   );
   return (
     <div
-      ref={ref}
+      ref={geometry.ref}
       aria-label={label}
       style={{ position: 'relative' }}
       onFocusCapture={(event) =>
@@ -121,10 +90,7 @@ export function VirtualCardGrid<T>({ items, kind, itemKey, renderItem, leading, 
       )
         .sort((a, b) => a - b)
         .map((index) => row(index, index < range.first || index >= range.last))}
-      <div
-        aria-hidden="true"
-        style={{ height: Math.max(0, range.height - range.last * range.stride) }}
-      />
+      <div aria-hidden="true" style={{ height: range.bottom }} />
     </div>
   );
 }

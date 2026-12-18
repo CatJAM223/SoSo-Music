@@ -6,7 +6,7 @@ import { getWaveArtistKeys } from './waveIdentity.ts';
 
 /** Playlists express intent, but less strongly than likes or successful listening. */
 export function selectPlaylistWaveSeeds(
-  rows: readonly any[],
+  rows: readonly unknown[],
   excluded: ReadonlySet<string> = new Set(),
   limit = 6,
   random: () => number = Math.random,
@@ -22,7 +22,9 @@ export function selectPlaylistWaveSeeds(
       excluded.has(String(track.id))
     )
       continue;
-    const playlist = String(row.playlist_id || 'library');
+    const playlist = String(
+      (row && typeof row === 'object' && 'playlist_id' in row && row.playlist_id) || 'library',
+    );
     const group = groups.get(playlist) || [];
     group.push(track);
     groups.set(playlist, group);
@@ -75,8 +77,8 @@ export function selectPlaylistWaveSeeds(
 }
 
 export function mergeWaveTasteSeeds(
-  primary: readonly any[],
-  playlists: readonly any[],
+  primary: readonly unknown[],
+  playlists: readonly unknown[],
   dislikedIds: readonly (string | number)[],
   liked = false,
 ): Track[] {
@@ -110,10 +112,10 @@ export function mergeWaveTasteSeeds(
 
 /** Explicit likes reserve most of the profile; automatic listening cannot crowd them out. */
 export function buildWaveTasteSeeds(
-  likes: readonly any[],
-  session: readonly any[],
-  history: readonly any[],
-  playlists: readonly any[],
+  likes: readonly unknown[],
+  session: readonly unknown[],
+  history: readonly unknown[],
+  playlists: readonly unknown[],
   dislikedIds: readonly (string | number)[],
 ): Track[] {
   const liked = mergeWaveTasteSeeds(likes, [], dislikedIds, true);

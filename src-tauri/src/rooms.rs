@@ -38,6 +38,15 @@ impl Rooms {
     }
 
     pub async fn request(&self, app: &AppHandle, input: Value) -> Reply {
+        let app = app.clone();
+        self.dispatch(
+            input,
+            Arc::new(move |session| emit(&app, MAIN, "rooms:session", json!([session]))),
+        )
+        .await
+    }
+
+    async fn dispatch(&self, input: Value, publish: Publisher) -> Reply {
         let operation = input["op"].as_str().ok_or("invalid_command")?;
         if !matches!(
             operation,
@@ -72,7 +81,7 @@ impl Rooms {
                 if matches!(operation, "status" | "leave") {
                     return Ok(json!({ "status": "idle" }));
                 }
-                *slot = Some(Worker::spawn(&self.binary, app.clone())?);
+                *slot = Some(Worker::spawn(&self.binary, publish)?);
             }
             let worker = slot.as_ref().unwrap();
             let reply = worker.submit(operation, &input["payload"])?;
@@ -109,15 +118,16 @@ struct WorkerState {
     closed: bool,
 }
 
+type Publisher = Arc<dyn Fn(Value) + Send + Sync>;
 struct Worker {
-    app: AppHandle,
+    publish: Publisher,
     state: Mutex<WorkerState>,
     requests: mpsc::Sender<Vec<u8>>,
     shutdown: Notify,
 }
 
 impl Worker {
-    fn spawn(binary: &Path, app: AppHandle) -> Result<Arc<Self>, String> {
+    fn spawn(binary: &Path, publish: Publisher) -> Result<Arc<Self>, String> {
         let mut command = Command::new(binary);
         command
             .stdin(Stdio::piped())
@@ -131,7 +141,7 @@ impl Worker {
         let stdout = child.stdout.take().ok_or("native_rooms_unavailable")?;
         let (requests, mut pending) = mpsc::channel::<Vec<u8>>(QUEUE_LIMIT);
         let worker = Arc::new(Self {
-            app,
+            publish,
             requests,
             state: Mutex::default(),
             shutdown: Notify::new(),
@@ -226,7 +236,7 @@ impl Worker {
                     let _ = request.response.send(result);
                 }
             } else if packet["event"] == "session" {
-                emit(&self.app, MAIN, "rooms:session", json!([packet["session"]]));
+                (self.publish)(packet["session"].clone());
             }
         }
     }
@@ -241,14 +251,120 @@ impl Worker {
                 let _ = request.response.send(Err(reason.to_owned()));
             }
             if publish {
-                emit(
-                    &self.app,
-                    MAIN,
-                    "rooms:session",
-                    json!([{ "status": "idle", "error": reason }]),
-                );
+                (self.publish)(json!({"status":"idle","error":reason}));
             }
         }
         self.shutdown.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "run by testListeningRooms with the local relay and real worker"]
+    async fn real_worker_connects_publishes_and_restarts() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../build/native");
+        let port = std::env::var("SOSO_TEST_RELAY_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let rooms = Rooms::new(&root);
+        let (send, mut events) = mpsc::unbounded_channel();
+        let publish: Publisher = Arc::new(move |session| {
+            let _ = send.send(session);
+        });
+        for _ in 0..2 {
+            let input = json!({"op":"create","payload":{"mode":"relay","relay":format!("ws://127.0.0.1:{port}/"),"displayName":"IPC host","name":"IPC room"}});
+            let created = rooms.dispatch(input, publish.clone()).await.unwrap();
+            assert_eq!(created["role"], "host");
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while events.recv().await.unwrap()["status"] != "connected" {}
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                rooms
+                    .dispatch(json!({"op":"leave"}), publish.clone())
+                    .await
+                    .unwrap()["status"],
+                "idle"
+            );
+            rooms.stop();
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_during_connect_invalidates_the_worker_and_releases_all_waiters() {
+        let rooms = Rooms::new(Path::new("."));
+        let (tx, _rx) = mpsc::channel(QUEUE_LIMIT);
+        let publish: Publisher =
+            Arc::new(|_| panic!("intentional stop must not publish stale events"));
+        let worker = Arc::new(Worker {
+            state: Mutex::default(),
+            requests: tx,
+            publish: publish.clone(),
+            shutdown: Notify::new(),
+        });
+        *rooms.worker.lock().unwrap() = Some(worker.clone());
+        let first = worker.submit("join", &Value::Null).unwrap();
+        let second = worker.submit("status", &Value::Null).unwrap();
+        assert!(worker.connecting());
+        assert_eq!(
+            rooms
+                .dispatch(json!({"op":"leave"}), publish.clone())
+                .await
+                .unwrap()["status"],
+            "idle"
+        );
+        for task in [first, second] {
+            assert_eq!(task.await.unwrap().unwrap_err(), "connection_lost");
+        }
+        worker.stop("late_exit", true);
+        assert!(worker.stopped());
+        assert!(rooms
+            .dispatch(json!({"op":"unknown"}), publish.clone())
+            .await
+            .is_err());
+        assert!(rooms
+            .dispatch(
+                json!({"op":"create","payload":"a".repeat(REQUEST_LIMIT)}),
+                publish.clone()
+            )
+            .await
+            .is_err());
+        assert_eq!(
+            rooms
+                .dispatch(json!({"op":"status"}), publish)
+                .await
+                .unwrap()["status"],
+            "idle"
+        );
+    }
+    #[tokio::test]
+    async fn timeout_rejects_the_whole_queue_and_publishes_once() {
+        let (tx, _rx) = mpsc::channel(QUEUE_LIMIT);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let out = events.clone();
+        let worker = Worker {
+            state: Mutex::default(),
+            requests: tx,
+            publish: Arc::new(move |v| out.lock().unwrap().push(v)),
+            shutdown: Notify::new(),
+        };
+        let mut waiting = Vec::new();
+        for _ in 0..QUEUE_LIMIT {
+            waiting.push(worker.submit("pulse", &Value::Null).unwrap());
+        }
+        assert!(worker.submit("status", &Value::Null).is_err());
+        worker.stop("native_rooms_timeout", true);
+        worker.stop("connection_lost", true);
+        for task in waiting {
+            assert_eq!(task.await.unwrap().unwrap_err(), "native_rooms_timeout");
+        }
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["status"], "idle");
     }
 }

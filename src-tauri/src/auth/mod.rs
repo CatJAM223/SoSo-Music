@@ -394,3 +394,35 @@ fn track_sign_in(url: &Url, signed_in: &AtomicBool) -> bool {
             | "myaccount.google.com"
     )
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn login_navigation_only_marks_exact_https_account_hosts() {
+        for url in [
+            "https://accounts.google.ro/",
+            "https://accounts.google.de/",
+            "https://accounts.google.co.uk/",
+            "https://accounts.google.com.br/",
+            "https://accounts.youtube.com/accounts/SetSID",
+        ] {
+            let signed_in = AtomicBool::new(false);
+            assert!(track_sign_in(&Url::parse(url).unwrap(), &signed_in));
+            assert!(signed_in.load(Ordering::Acquire));
+        }
+        for url in [
+            "http://accounts.google.ro/",
+            "https://user:secret@accounts.google.ro/",
+            "https://accounts.google.ro:444/",
+            "https://accounts.google.ro.evil.test/",
+            "https://evil.google.ro/",
+            "https://accounts.evilgoogle.ro/",
+        ] {
+            let signed_in = AtomicBool::new(false);
+            assert!(!track_sign_in(&Url::parse(url).unwrap(), &signed_in));
+            assert!(!signed_in.load(Ordering::Acquire));
+        }
+    }
+}

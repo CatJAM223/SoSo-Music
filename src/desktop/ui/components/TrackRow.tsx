@@ -13,7 +13,7 @@ import type { PlaybackOrigin } from '../../../shared/types/tastePolicy';
 import {
   useAudioState,
   useAudioControls,
-  useAudioProgress,
+  useSnippetProgress,
 } from '../../../shared/context/AudioContext';
 import { advanceTrackArtwork } from '../../../shared/utils/trackArtwork';
 import { formatTime, detectTrackSource, resolveTrackCover } from '../../../shared/utils/formatters';
@@ -34,6 +34,8 @@ interface TrackRowProps {
   playlistContext?: Track[];
   playbackOrigin?: PlaybackOrigin;
   onPlayTrack?: (track: Track) => void;
+  onRemoveTrack?: (track: Track) => void;
+  selectedIds?: ReadonlySet<string>;
   isPreparingPlayback?: boolean;
   onNavigateToArtist?: NavigateToArtist;
   onNavigateToAlbum?: (album: any) => void;
@@ -46,7 +48,7 @@ export { shouldRenderTrackRow };
 // Subscribe only the active snippet's fill to the frequently changing playback clock.
 const SnippetProgress = () => {
   useLocale();
-  const { snippetProgress } = useAudioProgress();
+  const snippetProgress = useSnippetProgress();
   return (
     <div
       className="absolute left-0 top-0 bottom-0 bg-white/25 pointer-events-none smooth-progress"
@@ -96,6 +98,8 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
     playlistContext,
     playbackOrigin,
     onPlayTrack,
+    onRemoveTrack,
+    selectedIds,
     isPreparingPlayback,
     onNavigateToArtist,
     onNavigateToAlbum,
@@ -216,6 +220,7 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
         }}
         onClick={handleFullPlay}
         data-track-id={String(track.id)}
+        data-selected={selectedIds?.has(String(track.id)) || undefined}
         data-room-state={roomConnection ? roomTrackState : undefined}
         data-playback-state={
           isCurrentlyLoadingFull
@@ -307,6 +312,7 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
         {/* Track Title & Artist */}
         <div className="flex-1 min-w-0 pr-2">
           <div
+            title={track.title}
             className={`text-sm font-semibold truncate cursor-pointer hover:underline ${
               isCurrentlyPlayingFull || isCurrentlyLoadingFull
                 ? 'text-soso-brand font-bold'
@@ -457,12 +463,13 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
             id={track.id}
             label={track.title + ' — ' + track.artist?.name}
             onAdd={() => onOpenAddToPlaylist(track)}
+            onRemove={onRemoveTrack ? () => onRemoveTrack(track) : undefined}
           />
         </div>
 
         {/* Duration */}
         <div className="w-9 md:w-12 text-right text-[11px] md:text-xs text-slate-500 dark:text-zinc-400 font-sans tabular-nums font-medium shrink-0">
-          {formatTime(track.duration)}
+          {track.duration > 0 ? formatTime(track.duration) : '—'}
         </div>
       </div>
     );

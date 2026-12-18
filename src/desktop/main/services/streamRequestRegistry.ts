@@ -2,7 +2,7 @@ interface StreamRequestOwner {
   once(event: 'destroyed', listener: () => void): unknown;
   removeListener(event: 'destroyed', listener: () => void): unknown;
 }
-/** Each WebContents owns its IDs; destroying it releases every stream lease. */
+/** Each renderer owns its IDs; destroying it releases every stream lease. */
 export class StreamRequestRegistry {
   private owners = new Map<
     StreamRequestOwner,

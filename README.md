@@ -3,7 +3,7 @@
   <h1>SoSo Music</h1>
   <p>Your favorites, new discoveries and lyrics in a music player for Windows and Linux.</p>
   <p><a href="https://github.com/CatJAM223/SoSo-Music/releases">Download</a> · <a href="README.ru.md">Русский</a> · <a href="https://github.com/CatJAM223/SoSo-Music/issues">Report an issue</a></p>
-  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/version-5.0.0-eab308" alt="Version 5.0.0"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a></p>
+  <p><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"> <img src="https://img.shields.io/badge/version-5.1.0-eab308" alt="Version 5.1.0"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a></p>
 </div>
 
 Search SoundCloud and YouTube Music, build a personal library, and let **My Wave** find your next track. Switch between listening, karaoke and guitar practice without leaving the player.
@@ -26,7 +26,7 @@ Search SoundCloud and YouTube Music, build a personal library, and let **My Wave
 
 ### Windows x64
 
-1. Download `SoSo-Music-5.0.0-windows-x64-setup.exe` from [SoSo Music 5.0.0](https://github.com/CatJAM223/SoSo-Music/releases/tag/v5.0.0).
+1. Download the Windows x64 setup file from the [latest published SoSo Music release](https://github.com/CatJAM223/SoSo-Music/releases/latest).
 2. Run the installer and choose English or Russian. Use the accompanying SHA-256 file to verify the download.
 
 ### Linux x64
@@ -41,7 +41,10 @@ Closing the main window on Linux exits the player. Tray behavior and global shor
 ## Quick start
 
 - Search for music and select the heart beside tracks you enjoy. Add playlists and follow artists to build your library.
-- Open **My Wave** and use the gear button to choose a mode and music source.
+- Hover over a playlist in the sidebar and select the pin to keep it at the top. Use the magnifying glass beside **Playlists** to search by name. Open **View and sort** to change the order or switch to a compact list.
+- Open the record cabinet in **My Wave** to choose a mode and music source. Select a record to switch modes.
+- When searching both catalogs, use **Show other sources** to pick an alternate upload when available. It replaces the original in the queue. Search matches leave your library unchanged.
+- Open the current track’s **…** menu. Hiding a track from My Wave or a specific mode also applies to verified copies of the recording.
 - Change the interface language using **RU / EN** in **Settings → Appearance**. The choice is remembered and applies immediately.
 - Add your own Last.fm API key in **Settings → API** using the [Get a Last.fm key](https://www.last.fm/api/account/create) link, then visit **Settings → Statistics** to analyze genres. The key stays in local application settings and is excluded from source code, builds and library exports. This optional analysis sends track titles and artist names to Last.fm; liked tracks carry more weight. [How the taste profile works](docs/library-taste.md).
 - Use the lyrics button for karaoke and guitar. Repeat the introductory tour from **Settings → Appearance**.
@@ -54,11 +57,17 @@ The player restores your last track, position and queue. Playback resumes when y
 
 **Local wallpapers:** after the security update, reselect your existing file in Appearance settings once. Access to the selected file persists across restarts; arbitrary local paths are no longer accepted.
 
+### Private mode and library snapshots on Windows
+
+Enable **Settings → Overview → Private mode**, quit from the tray and reopen the player. Local playback and listening history remain available. Online providers, remote artwork, update checks, listening rooms, network sync and playback logging are disabled. Discord keeps its own settings.
+
+The player keeps up to three rotating database snapshots plus one separate copy before a library import. These files share the profile drive. Keep an independent backup for disk failure.
+
 ### Accounts and library transfer
 
 YouTube may request sign-in or verification. Connect an account in **Settings → Integrations**. **Refresh session** keeps your sign-in and requests fresh stream data. A YouTube Data API key is optional and used for official video search, not ordinary music playback.
 
-To transfer a library, open **Settings → Data → Sync** on your PC and scan the QR code in the companion phone app on the same local network. The transfer carries library metadata, not audio files or account cookies. JSON library backup and restore are also available in Settings.
+Wi-Fi library transfer requires a client that supports the **SM2** secure QR code. Open **Settings → Data → Sync** on your PC, scan the code on your own device, and confirm the transfer direction on the PC. Keep the QR code private. The copy includes search history and taste exclusions. Audio files and account cookies are excluded. JSON backup export remains available for older clients.
 
 ## Development
 
@@ -66,7 +75,7 @@ To transfer a library, open **Settings → Data → Sync** on your PC and scan t
 
 SoSo Music's features are implemented independently for the application's own architecture.
 
-See the [5.0.0 release notes](docs/releases/v5.0.0.md) for what moved to Rust, playback changes and measurements.
+See the release notes for the [5.1.0 changes](docs/releases/v5.1.0.md) and [5.0.0 measurements](docs/releases/v5.0.0.md).
 
 [Implementation status and validation](docs/player-improvements.md).
 
@@ -74,7 +83,7 @@ See the [5.0.0 release notes](docs/releases/v5.0.0.md) for what moved to Rust, p
 
 - Windows x64 with WebView2, the MSVC C++ build tools and Windows SDK.
 - **Node.js 24+** and npm.
-- Stable Rust with the **wasm32-unknown-unknown** target for the local compute module.
+- Stable Rust with the **wasm32-unknown-unknown** target for the compute module and karaoke.
 
 ```powershell
 rustup toolchain install stable-msvc --profile minimal
@@ -85,41 +94,42 @@ npm run dev
 
 In PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`.
 
+`native/karaoke` owns the karaoke view and timing. `src-tauri/src/lyrics.rs` handles lyric lookup and caching. On the first build or test run, Cargo installs the pinned `wasm-bindgen-cli` in `.tools/karaoke` if the matching version is missing from PATH. Run `npm run test:desktop-ui` to exercise the screen separately.
+
 ### Build
 
 ```powershell
 npm run tauri:build -- --bundles nsis
 ```
 
-The installer is written to `src-tauri/target/release/bundle/nsis/`.
+The Windows installer is written to `src-tauri/target/release/bundle/nsis/`. On Linux x64, install the [Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/#linux) and GStreamer media plugins, then run `npm run build:linux` for Debian and AppImage bundles with checksums in `release/`.
 
 ### Checks
 
-| Command                                | Purpose                                                               |
-| -------------------------------------- | --------------------------------------------------------------------- |
-| `npm run lint`                         | TypeScript type checking                                              |
-| `npm run format:check`                 | Formatting                                                            |
-| `npm run architecture:check`           | Main, preload and renderer dependency boundaries                      |
-| `npm test`                             | Node regression tests and Rust/WASM preparation                       |
-| `npm run test:desktop-ui`              | Electron UI scenarios, settings and onboarding                        |
-| `npm run test:player-state`            | Player state and lifecycle checks                                     |
-| `npm run test:audio-transitions`       | Real audio transitions                                                |
-| `npm run test:ui-performance`          | Large library responsiveness                                          |
-| `npm run release:check`                | Version and release metadata consistency                              |
-| `npm run test:desktop-bootstrap`       | Real main/preload/IPC, video wallpaper and restart                    |
-| `npm run test:runtime-crashes`         | Native renderer/main crashes, recovery and local dumps                |
-| `npm run test:integration-sensitivity` | Five deliberate UI, IPC, video and CSP regressions                    |
-| `npm run test:production`              | Built main/preload crash recovery and YouTube adapter, after building |
-| `npm run test:all`                     | Complete local validation suite                                       |
-| `npm run tauri:test`                   | Tauri desktop and native SQLite checks                                |
+| Command                                | Purpose                                           |
+| -------------------------------------- | ------------------------------------------------- |
+| `npm run lint`                         | TypeScript type checking                          |
+| `npm run format:check`                 | Formatting                                        |
+| `npm run architecture:check`           | Native service and renderer dependency boundaries |
+| `npm test`                             | Node tests with Rust/WASM and native SQLite       |
+| `npm run test:desktop-ui`              | Chromium UI scenarios, settings and onboarding    |
+| `npm run test:player-state`            | Player state and lifecycle checks                 |
+| `npm run test:audio-transitions`       | Real audio transitions                            |
+| `npm run test:ui-performance`          | Large library responsiveness                      |
+| `npm run release:check`                | Version and release metadata consistency          |
+| `npm run test:desktop-bootstrap`       | Built Tauri app, WebView2 bridge and SQLite       |
+| `npm run test:integration-sensitivity` | Deliberate player UI regression                   |
+| `npm run test:production`              | Build and open an isolated Tauri smoke-test app   |
+| `npm run test:all`                     | Complete local validation suite                   |
+| `npm run tauri:test`                   | Tauri, Rust compute core and SQLite checks        |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Some checks launch Electron and require a desktop session. Test outputs and local builds go into ignored folders.
+See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Browser fixtures use Microsoft Edge on Windows and Playwright Chromium on Linux. For Linux browser tests, run `npx playwright-core install --with-deps chromium`. Test outputs and local builds go into ignored folders.
 
 ### CI and releases
 
-GitHub Actions runs `test:all`, including formatting, types, architecture, Node, Electron UI and deliberate regression sensitivity checks. Built main/preload and the production YouTube adapter are checked after building. Per-step logs are written to `scratch/check-logs` and uploaded on CI failures. Documentation-only and empty pushes do not start CI; newer runs cancel outdated ones.
+GitHub Actions runs `test:all`, including formatting, types, architecture, Node, Chromium UI and regression sensitivity checks. An isolated Tauri build verifies WebView2 and native SQLite. Per-step logs are written to `scratch/check-logs` and uploaded on CI failures. Documentation-only and empty pushes do not start CI; newer runs cancel outdated ones.
 
-Run **Desktop release** manually for a Windows installer artifact. A tag matching the package version, such as `v5.0.0`, publishes the Windows installer with its SHA-256 checksum and release notes. The separate Linux workflow covers the existing Electron build.
+Run **Desktop release** manually for a Windows installer artifact. A tag matching the package version, such as `v5.1.0`, publishes the Windows installer with its SHA-256 checksum and release notes. The Linux workflow builds Tauri Debian and AppImage packages.
 
 ### Project layout
 

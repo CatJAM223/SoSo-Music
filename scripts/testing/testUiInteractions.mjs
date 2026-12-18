@@ -35,10 +35,10 @@ window.fixturePosition=0;
 window.actions=[];
 const sleepListeners=new Set();
 window.setAnimationSleep=value=>sleepListeners.forEach(listener=>listener(value));
-const bridge=new Proxy({getAnimationsPaused:async()=>false,onAnimationsPaused:listener=>{sleepListeners.add(listener);return()=>sleepListeners.delete(listener);},listeningRoomRequest:async request=>{if(request.op==='command')window.roomCommands=(window.roomCommands||[]).concat(request.payload);return {status:"idle"};},onListeningRoomSession:listener=>{window.setRoomSession=listener;return()=>{};},getCharts:async()=>({tracks:{data:[]}}),getLyrics:async()=>[],getChords:async()=>null},{get:(target,key)=>target[key]??(async()=>[])});
+const bridge=new Proxy({getAnimationsPaused:async()=>false,onAnimationsPaused:listener=>{sleepListeners.add(listener);return()=>sleepListeners.delete(listener);},listeningRoomRequest:async request=>{if(request.op==='command')window.roomCommands=(window.roomCommands||[]).concat(request.payload);return {status:"idle"};},onListeningRoomSession:listener=>{window.setRoomSession=listener;return()=>{};},getCharts:async()=>({tracks:{data:[]}}),hasLyrics:async()=>false,getChords:async()=>null},{get:(target,key)=>target[key]??(async()=>[])});
 bridge.getWindowVisible=async()=>true;
 bridge.onWindowVisible=()=>()=>{};
-window.electronAPI=bridge;
+window.desktopAPI=bridge;
 const waveSearchOptions=()=>({});
 function Fixture(){
  const [state,setState]=useState(initial),[layout,setLayout]=useState('desktop'),[mode,setMode]=useState('rows'),[view,setView]=useState('discover'),[queueOpen,setQueueOpen]=useState(false);
@@ -63,7 +63,7 @@ function Fixture(){
    <TitleBar currentPageLabel="Fixture playlist"/>
    <PlaylistView playlist={{id:'fixture-playlist',name:'Fixture playlist',cover_url:art('#7b57ce')}} onOpenAddToPlaylist={noop} onPlaylistUpdated={noop} onPlaylistDeleted={noop}/>
  </FixtureAudioState.Provider>;
- return <FixtureAudioState.Provider value={state}><div className="p-5"><button id="press-target" className="rounded-lg px-4 py-2 bg-soso-brand text-black">Control</button><button id="disabled-target" disabled className="ml-4 rounded-lg px-4 py-2">Disabled</button></div><main key={layout+mode} className="soso-view-enter px-4 pb-32">{mode==='motion'?<div className="flex gap-6 h-96"><Sidebar currentView={view} onNavigate={setView} onOpenCreatePlaylist={noop} onOpenSettings={noop} refreshPlaylistsTrigger={0}/><div className="flex-1 pt-4"><SearchAlbumResults albums={[{id:'album_1',title:'Measured album',artist:{name:'Fixture'},cover:art('#7b57ce')}]} onOpenAlbum={()=>window.actions.push('album')}/></div></div>:mode==='wave'?<Discover onNavigate={noop} onNavigateToArtist={noop} onOpenAddToPlaylist={noop}/>:window.tracks.map((track,index)=><Row key={track.id} track={track} index={index} playlistContext={window.tracks} onOpenAddToPlaylist={noop}/>)}</main><Bar onToggleQueue={()=>setQueueOpen(value=>!value)} isQueueOpen={queueOpen} onToggleLyrics={noop} onOpenMobilePlayer={noop} onOpenAddToPlaylist={noop}/><QueueDrawer isOpen={queueOpen} onClose={()=>setQueueOpen(false)}/></FixtureAudioState.Provider>;
+ return <FixtureAudioState.Provider value={state}><div className="p-5"><button id="press-target" className="rounded-lg px-4 py-2 bg-soso-brand text-black">Control</button><button id="disabled-target" disabled className="ml-4 rounded-lg px-4 py-2">Disabled</button></div><main key={layout+mode} className="soso-view-enter px-4 pb-32">{mode==='motion'?<div className="flex gap-6 h-96"><Sidebar currentView={view} onNavigate={setView} onOpenCreatePlaylist={noop} onOpenSettings={noop} refreshPlaylistsTrigger={0}/><div className="flex-1 pt-4"><SearchAlbumResults albums={[{id:'album_1',title:'Measured album',artist:{name:'Fixture'},cover:art('#7b57ce')}]} onOpenAlbum={()=>window.actions.push('album')}/></div></div>:mode==='wave'?<Discover onNavigate={noop} onNavigateToArtist={noop} onOpenAddToPlaylist={noop}/>:window.tracks.map((track,index)=><Row key={track.id} track={track} index={index} playlistContext={window.tracks} onOpenAddToPlaylist={noop}/>)}</main><Bar onToggleQueue={()=>setQueueOpen(value=>!value)} isQueueOpen={queueOpen} onToggleLyrics={noop} onOpenAddToPlaylist={noop}/><QueueDrawer isOpen={queueOpen} onClose={()=>setQueueOpen(false)}/></FixtureAudioState.Provider>;
 }
 const root=createRoot(document.getElementById('root'));
 window.fixtureComputeReady=initializeRustCompute(wasm).then(ready=>{if(ready)root.render(<Fixture/>);return ready;});
@@ -127,14 +127,14 @@ try {
                 resolveDir: root,
                 loader: 'js',
                 contents:
-                  'import React,{createContext,useContext} from "react";export const FixtureAudioState=createContext({});export const useAudioState=()=>useContext(FixtureAudioState);export const useAudioProgress=()=>({...useContext(FixtureAudioState),bufferedRanges:[],snippetProgress:0});export const useAudioControls=()=>new Proxy(window.fixtureControls,{get:(target,key)=>target[key]??(()=>{})});',
+                  'import React,{createContext,useContext} from "react";export const FixtureAudioState=createContext({});export const useAudioState=()=>useContext(FixtureAudioState);export const useAudioProgress=()=>({...useContext(FixtureAudioState),bufferedRanges:[]});export const useSnippetProgress=()=>0;export const useAudioControls=()=>new Proxy(window.fixtureControls,{get:(target,key)=>target[key]??(()=>{})});',
               };
             if (args.path.endsWith('ToastContext'))
               return { loader: 'js', contents: 'export const emitToast=()=>{};' };
             return {
               loader: 'js',
               contents:
-                'export const platformBridge=new Proxy({getTastePolicy:async()=>({revision:0,exclusions:[]}),getCharts:async()=>({tracks:{data:[]}}),getLyrics:async()=>[],getChords:async()=>null,getLibraryPage:(...args)=>window.electronAPI.getLibraryPage(...args),getListeningHistory:(...args)=>window.electronAPI.getListeningHistory(...args)},{get:(target,key)=>target[key]??(async()=>[])});',
+                'export const platformBridge=new Proxy({getTastePolicy:async()=>({revision:0,exclusions:[]}),getCharts:async()=>({tracks:{data:[]}}),hasLyrics:async()=>false,getChords:async()=>null,getLibraryPage:(...args)=>window.desktopAPI.getLibraryPage(...args),getListeningHistory:(...args)=>window.desktopAPI.getListeningHistory(...args)},{get:(target,key)=>target[key]??(async()=>[])});',
             };
           });
         },
@@ -158,9 +158,8 @@ try {
     '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fonts/fonts.css"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script>',
   );
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(
-    require('electron'),
+    process.execPath,
     [
       path.join(root, 'scripts/testing/uiInteractionsProbe.cjs'),
       output,
