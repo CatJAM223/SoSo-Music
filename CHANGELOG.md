@@ -18,7 +18,7 @@ This release includes the 5.0.1 and 5.0.2 changes listed below. The previous pub
 
 - Pin playlists, search their names and switch to a compact sidebar. Sort by name or track count in either direction. Keep the results visible when the search and sorting controls are open together.
 - Select multiple tracks with Ctrl or Shift. Play a selection, move it as a group in manual order or remove it from a personal playlist with an undo option.
-- Browse the 100 most recent favorites and review possible duplicates across catalogs without automatic deletion. Filter the smart playlist by genre, mood and play frequency. Frequency uses the latest 500 history entries.
+- Filter a playlist by track title, artist or album. Sort by title, artist or duration and return to the saved order.
 - Review dislikes separately from tracks excluded from the taste profile. Select an alternate source directly in combined search results without merging library records.
 - Keep more playlist rows visible in short windows and limit cover sizes on wide screens.
 

@@ -273,8 +273,14 @@ fixture
         if(window.fixtureTrackClicks.join(',')!=='sc_456,sc_456')throw Error('Exclusions playback lost the provider ID');
         delete window.fixtureTrackClicks;
         const restoreRule=async row=>{
-          row.querySelector('button[aria-label="Настройки вкуса"]').click();
-          (await wait(()=>button('[role="group"]','Снова учитывать во вкусе'))).click();
+          // Let scrolling from the previous filter or row removal finish.
+          // The menu intentionally closes when its scroll container moves.
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          const trigger=row.querySelector('button[aria-label="Настройки вкуса"]');
+          trigger.click();
+          const menu=await wait(()=>document.getElementById(trigger.getAttribute('aria-controls')));
+          const restore=await wait(()=>Array.from(menu.querySelectorAll('button')).find(b=>b.textContent.trim()==='Снова учитывать во вкусе'&&!b.disabled));
+          restore.click();
         };
         await restoreRule(restoredRow);
         await wait(()=>!document.querySelector(trackSelector));
@@ -1424,7 +1430,9 @@ fixture
       await window.close();
       fixture.exit();
     } catch (error) {
+      clearTimeout(timeout);
       reportProgress('failed');
+      if (errors.length) console.error(errors);
       console.error(error);
       fixture.exit(1);
     }
