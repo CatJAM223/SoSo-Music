@@ -99,7 +99,6 @@ function sineWave(): string {
     service.setBandGain(5, -12);
     await audio.play();
     await next.play();
-    await sleep(250);
     const context = Reflect.get(service, 'context') as AudioContext;
     const bindings = Reflect.get(service, 'bindings') as WeakMap<
       HTMLAudioElement,
@@ -110,6 +109,14 @@ function sineWave(): string {
     analyser.fftSize = 4096;
     binding.preamp.connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
+    // Measure the warm-up in media time. Audio output can start after play() resolves.
+    const startupDeadline = performance.now() + 3000;
+    while (audio.currentTime < 0.25 || next.currentTime < 0.25) {
+      if (performance.now() >= startupDeadline) {
+        throw Error(`No equalizer input: context=${context.state}, position=${audio.currentTime}`);
+      }
+      await sleep(25);
+    }
     const rms = async () => {
       await sleep(220);
       analyser.getFloatTimeDomainData(samples);
