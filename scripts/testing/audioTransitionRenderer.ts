@@ -289,6 +289,16 @@ export async function runAudioTransitions() {
     old.volume = volume;
     setAudioFadeVolume(next, volume, 0);
     await Promise.all([old.play(), next.play()]);
+    // Edge can resolve play() before both media clocks are advancing.
+    const startupDeadline = performance.now() + 3000;
+    while (old.currentTime < 0.1 || next.currentTime < 0.1) {
+      if (performance.now() >= startupDeadline) {
+        throw Error(`Decoder startup timed out: old=${old.currentTime}, next=${next.currentTime}`);
+      }
+      await sleep(25);
+    }
+    const oldStart = old.currentTime;
+    const nextStart = next.currentTime;
     transition.hold(
       old,
       () => service.release(old),
@@ -304,7 +314,10 @@ export async function runAudioTransitions() {
       raw(old) < 0.99 && raw(next) < 0.99 && Math.abs(power - 1) < 0.001,
       'Normalized endpoints flattened the fade',
     );
-    assert(old.currentTime > 0.2 && next.currentTime > 0.2, 'Real decoders must advance');
+    assert(
+      old.currentTime - oldStart > 0.2 && next.currentTime - nextStart > 0.2,
+      'Real decoders must advance during the fade',
+    );
     results.push({ scenario: 'normalized-real-audio', ok: true, combinedPower: power });
     volume = 0.03;
     applyAudioVolume(next, volume, false);
