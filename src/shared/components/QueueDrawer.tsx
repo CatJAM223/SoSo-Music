@@ -289,7 +289,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
 
   return (
     <>
-      {/* Mobile Backdrop Overlay */}
+      {/* Backdrop for narrow windows */}
       <div
         onClick={onClose}
         inert={!isOpen}
@@ -314,11 +314,6 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
           isGeneralDragOver ? 'ring-2 ring-soso-brand ring-inset bg-soso-brand/[0.03]' : ''
         }`}
       >
-        {/* Mobile Pull Handle */}
-        <div className="md:hidden pt-2.5 pb-1 flex justify-center">
-          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-zinc-700" />
-        </div>
-
         {/* Header */}
         <div className="px-4 py-3 border-b border-slate-100 dark:border-zinc-800/80 flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -337,7 +332,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
               setActionsOpenFor(null);
               onClose();
             }}
-            className="p-1.5 rounded-xl text-slate-400 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 active:scale-90 transition-all"
+            className="p-1.5 rounded-xl text-slate-400 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 active:scale-95 transition-ui"
           >
             <X className="w-5 h-5" />
           </button>
@@ -402,7 +397,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
                     closeButton.current?.focus();
                     notifyQueueEdit(t('Очередь очищена'), clearQueue());
                   }}
-                  className="text-xs text-slate-400 dark:text-zinc-400 hover:text-red-500 active:scale-95 transition-all font-semibold"
+                  className="text-xs text-slate-400 dark:text-zinc-400 hover:text-red-500 active:scale-95 transition-ui font-semibold"
                 >
                   {t('Очистить')}
                 </button>
@@ -610,7 +605,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
                                   setActionsOpenFor(null);
                                   reorderQueue(actualIndex, upcomingItems[idx - 1].actualIndex);
                                 }}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-90 transition-all"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-95 transition-ui"
                               >
                                 <ChevronUp className="w-4 h-4" />
                                 <span>{t('Переместить выше')}</span>
@@ -625,7 +620,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
                                   setActionsOpenFor(null);
                                   reorderQueue(actualIndex, upcomingItems[idx + 1].actualIndex);
                                 }}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-90 transition-all"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-95 transition-ui"
                               >
                                 <ChevronDown className="w-4 h-4" />
                                 <span>{t('Переместить ниже')}</span>
@@ -646,7 +641,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({ isOpen, onClose }) => 
                                   removeFromQueue(actualIndex),
                                 );
                               }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-90 transition-all"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-200 dark:hover:bg-zinc-700 active:scale-95 transition-ui"
                             >
                               <Trash2 className="w-4 h-4" />
                               <span>{t('Удалить из очереди')}</span>

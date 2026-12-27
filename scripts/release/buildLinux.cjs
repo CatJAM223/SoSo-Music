@@ -1,47 +1,41 @@
 'use strict';
-
-const { execFileSync } = require('node:child_process');
-const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { statFile } = require('@electron/asar');
-const { readVersion, assertArchiveVersion } = require('./version.cjs');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const { readVersion } = require('./version.cjs');
 
-const root = path.resolve(__dirname, '../..');
-const release = path.join(root, 'release');
+async function main() {
+  if (process.platform !== 'linux' || process.arch !== 'x64')
+    throw new Error('The Linux x64 release must be built on a Linux x64 host.');
+  const root = path.resolve(__dirname, '../..');
+  const result = spawnSync(process.execPath, ['scripts/tauri/cli.mjs', 'build', '--bundles', 'deb,appimage'], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`Tauri build exited with ${result.status}`);
 
-async function build() {
-  if (process.platform !== 'linux' || process.arch !== 'x64') {
-    throw new Error('Run the Linux x64 build on an x64 Linux host or in WSL.');
-  }
-
-  const options = { cwd: root, stdio: 'inherit' };
-  execFileSync('npm', ['run', 'build:renderer'], options);
-  execFileSync('npm', ['run', 'build:rooms'], options);
-  execFileSync(
-    process.execPath,
-    [require.resolve('electron-builder/cli.js'), '--linux', '--x64', '--publish', 'never'],
-    options,
-  );
-
-  const { version, linuxDeb, linuxAppImage } = readVersion(root);
-  const resources = path.join(release, 'linux-unpacked', 'resources');
-  const archive = path.join(resources, 'app.asar');
-  assertArchiveVersion(archive, version);
-  statFile(archive, 'dist/compute/soso-core.wasm');
-  statFile(archive, 'node_modules/sql.js/dist/sql-wasm.wasm');
-  fs.accessSync(path.join(resources, 'native', 'soso-rooms'), fs.constants.X_OK);
-
-  for (const file of [linuxDeb, linuxAppImage]) {
-    const artifact = path.join(release, file);
-    const hash = createHash('sha256');
-    for await (const chunk of fs.createReadStream(artifact)) hash.update(chunk);
-    fs.writeFileSync(artifact + '.sha256', hash.digest('hex') + '  ' + file + '\n');
-    console.log('Linux package: ' + artifact);
+  const info = readVersion(root);
+  const bundle = path.join(root, 'src-tauri/target/release/bundle');
+  const release = path.join(root, 'release');
+  fs.mkdirSync(release, { recursive: true });
+  for (const [kind, suffix, name] of [
+    ['deb', `_${info.version}_amd64.deb`, info.linuxDeb],
+    ['appimage', `_${info.version}_amd64.AppImage`, info.linuxAppImage],
+  ]) {
+    const directory = path.join(bundle, kind);
+    const candidates = fs.readdirSync(directory).filter((entry) => entry.endsWith(suffix));
+    if (candidates.length !== 1) throw new Error(`Expected one ${kind} bundle for ${info.version}`);
+    const target = path.join(release, name);
+    fs.copyFileSync(path.join(directory, candidates[0]), target);
+    const hash = crypto.createHash('sha256');
+    for await (const chunk of fs.createReadStream(target)) hash.update(chunk);
+    fs.writeFileSync(target + '.sha256', `${hash.digest('hex')}  ${name}\n`);
   }
 }
 
-build().catch((error) => {
-  console.error(error);
+main().catch((error) => {
+  console.error(error.message);
   process.exitCode = 1;
 });

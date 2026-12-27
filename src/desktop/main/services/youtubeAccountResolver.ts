@@ -75,6 +75,7 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
   private deliveryRecovery: Promise<boolean> | null = null;
   private lastDeliveryRecoveryAt = 0;
   private preferredWatchUntil = 0;
+  private preferredTvUntil = 0;
   protected playerCache = new Map<string, ArrayBuffer>();
   protected mutation: Promise<Status> | null = null;
   protected onChange: (invalidate?: boolean) => void;
@@ -83,17 +84,17 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
     this.onChange = onChange;
   }
 
-  protected abstract refreshCookies(force?: boolean): Promise<void>;
   protected abstract fetchForAccount(url: string, init?: RequestInit): Promise<Response>;
   protected abstract recoverAccountDelivery(): Promise<unknown>;
   protected abstract evaluateCipher(code: string): Promise<Record<string, unknown>>;
   protected resolveTvMediaUrl?: (playerId: string, cipher: string) => Promise<string>;
 
-  protected invalidate(): void {
+  protected invalidate(notify = true): void {
     this.preferredWatchUntil = 0;
+    this.preferredTvUntil = 0;
     this.epoch++;
     this.clientRequest = null;
-    this.onChange(true);
+    if (notify) this.onChange(true);
   }
 
   /** Active playback shares at most one recovery per 30 seconds; never remove login cookies. */
@@ -348,6 +349,29 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
     return response.text();
   }
 
+  private tvPlayer(player: Innertube['session']['player']) {
+    if (!player) return undefined;
+    let nativeSignerFailed = false;
+    return {
+      decipher: async (...args: Parameters<typeof player.decipher>) => {
+        const [, signatureCipher, cipher] = args;
+        const signed = signatureCipher || cipher;
+        if (signed && this.resolveTvMediaUrl && !nativeSignerFailed) {
+          try {
+            return await this.resolveTvMediaUrl(player.player_id, signed);
+          } catch (error) {
+            assertStreamResolveActive();
+            nativeSignerFailed = true;
+            const message = error instanceof Error ? error.message : '';
+            if (/^YouTube TV [A-Za-z0-9 -]{1,90}$/.test(message))
+              PlaybackLogger.debug('[YouTubeMusic:AccountTV] ' + message);
+          }
+        }
+        return player.decipher(...args);
+      },
+    };
+  }
+
   private async tryAccountTvAudio(
     videoId: string,
     client: Innertube,
@@ -362,58 +386,75 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
         ...(info.streaming_data?.adaptive_formats ?? []),
         ...(info.streaming_data?.formats ?? []),
       ];
+      const direct = formats.filter((format) => !!format.url).length;
+      const cipher = formats.filter((format) => format.signature_cipher || format.cipher).length;
       PlaybackLogger.debug(
         '[YouTubeMusic:AccountTV] status=' +
           String(info.playability_status?.status || 'unknown').replace(/[^A-Z_]/g, '') +
           ' sameId=' +
           (info.basic_info.id === videoId) +
           ' direct=' +
-          formats.filter((format) => !!format.url).length +
+          direct +
           ' cipher=' +
-          formats.filter((format) => format.signature_cipher || format.cipher).length +
+          cipher +
           ' drm=' +
           formats.filter((format) => format.drm_families?.length).length,
+        { direct, cipher },
       );
       if (epoch !== this.epoch || info.basic_info.id !== videoId) return null;
-      const currentPlayer = client.session.player;
-      let nativeSignerFailed = false;
-      const televisionPlayer =
-        currentPlayer && this.resolveTvMediaUrl
-          ? {
-              decipher: (url?: string, signatureCipher?: string, cipher?: string) => {
-                const signed = signatureCipher || cipher;
-                if (!signed || nativeSignerFailed)
-                  return currentPlayer.decipher(url, signatureCipher, cipher);
-                return this.resolveTvMediaUrl!(currentPlayer.player_id, signed).catch((error) => {
-                  assertStreamResolveActive();
-                  nativeSignerFailed = true;
-                  const message = error instanceof Error ? error.message : '';
-                  if (/^YouTube TV [A-Za-z0-9 -]{1,90}$/.test(message))
-                    PlaybackLogger.debug('[YouTubeMusic:AccountTV] ' + message);
-                  return currentPlayer.decipher(url, signatureCipher, cipher);
-                });
-              },
-            }
-          : currentPlayer;
-      const stream = await extractYouTubeAccountStream(
-        videoId,
-        info,
-        televisionPlayer,
-        (url) => this.fetchManifest(url),
-        options,
-      );
+      let stream: YouTubeAccountStream;
+      try {
+        stream = await extractYouTubeAccountStream(
+          videoId,
+          info,
+          this.tvPlayer(client.session.player),
+          (url) => this.fetchManifest(url),
+          options,
+        );
+      } catch (error) {
+        assertStreamResolveActive();
+        if (
+          epoch !== this.epoch ||
+          !direct ||
+          !client.session.player ||
+          accountAudioFailureReason(error) !== 'no-supported-audio'
+        )
+          throw error;
+        // Prefer any successfully processed format. Only then try a direct URL
+        // from the same response, subject to the same selection and delivery checks.
+        const directFormats = formats.filter(
+          (format) => format.url && !format.signature_cipher && !format.cipher,
+        );
+        PlaybackLogger.debug('[YouTubeMusic:AccountTV] Checking direct media URL', {
+          reason: 'direct-fallback',
+        });
+        stream = await extractYouTubeAccountStream(
+          videoId,
+          {
+            basic_info: info.basic_info,
+            playability_status: info.playability_status,
+            player_config: info.player_config,
+            streaming_data: { formats: directFormats },
+          },
+          undefined,
+          (url) => this.fetchManifest(url),
+          options,
+        );
+      }
       const delivery = await timeYouTubeResolve(videoId, 'account-tv-delivery', () =>
         probeYouTubeMedia(stream.url, 'audio'),
       );
       if (epoch !== this.epoch || !delivery.ok) return null;
+      this.preferredTvUntil = Date.now() + 5 * 60_000;
       PlaybackLogger.info('[YouTubeMusic:AccountRoute] track=' + videoId + ' via=tv');
       return { ...stream, url: delivery.url, deliveryVerified: true, client: 'TVHTML5' };
     } catch (error) {
       assertStreamResolveActive();
       if (getStreamResolveFailure(error) === 'rate-limit') throw error;
-      PlaybackLogger.debug(
-        '[YouTubeMusic:AccountTV] No compatible stream (' + accountAudioFailureReason(error) + ')',
-      );
+      const reason = getYouTubeAudioAccessError(error) || accountAudioFailureReason(error);
+      PlaybackLogger.debug('[YouTubeMusic:AccountTV] No compatible stream (' + reason + ')', {
+        reason,
+      });
       return null;
     }
   }
@@ -438,13 +479,15 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
     options: StreamResolveOptions = {},
   ): Promise<YouTubeAccountStream | null> {
     assertStreamResolveActive();
-    await timeYouTubeResolve(videoId, 'account-cookies', () =>
-      streamShared(() => this.refreshCookies()),
-    );
+    // Tauri pushes WebView cookie changes to this resolver.
     if (!this.cookieHeader) return null;
     const epoch = this.epoch;
     const start = Date.now();
     let tvClient: Innertube | undefined;
+    const canTryTv = () =>
+      kind === 'audio' &&
+      (options.prefetch || options.allowSessionRecovery || options.allowAccountFallback);
+    let triedTv = false;
     let stage: 'bootstrap' | 'player' | 'audio' | 'video' | 'delivery' = 'bootstrap';
     try {
       // Reuse a verified route briefly across songs, rather than paying the same 403 on every click.
@@ -509,10 +552,9 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
         );
         if (
           kind === 'audio' &&
-          options.allowSessionRecovery &&
           info.basic_info.id === videoId &&
           info.playability_status?.status === 'OK' &&
-          data?.server_abr_streaming_url
+          (data?.server_abr_streaming_url || (!addressed.length && !data?.hls_manifest_url))
         ) {
           tvClient = client;
         }
@@ -559,8 +601,22 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
           assertStreamResolveActive();
           if (getStreamResolveFailure(error) || getYouTubeAudioAccessError(error)) throw error;
           if (attempt === 0 && !watch) {
-            // WEB can return SABR-only formats with no playable addresses. The same
+            // WEB can return formats without addresses even when SABR is absent. The same
             // signed-in recording's watch response is a delivery fallback, not a new login.
+            // WEB has confirmed access to this recording. Reuse a recently verified
+            // delivery route before paying for another unsupported watch page.
+            if (
+              canTryTv() &&
+              tvClient &&
+              Date.now() < this.preferredTvUntil &&
+              accountAudioFailureReason(error) === 'no-supported-audio'
+            ) {
+              triedTv = true;
+              const alternate = await this.tryAccountTvAudio(videoId, tvClient, options, epoch);
+              if (epoch !== this.epoch) throw createStreamResolveError('provider');
+              if (alternate) return alternate;
+              this.preferredTvUntil = 0;
+            }
             formatFallbackError = error;
             useWatchPage = true;
             PlaybackLogger.info(
@@ -659,6 +715,8 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
       const reason = accountAudioFailureReason(error);
       if (
         !access &&
+        !triedTv &&
+        canTryTv() &&
         tvClient &&
         ['no-supported-audio', 'cdn-http-403', 'cdn-response'].includes(reason)
       ) {
@@ -671,11 +729,18 @@ export abstract class YouTubeAccountResolver<Status = unknown> {
           videoId +
           (access ? ' (' + access + ')' : ' (stream unavailable)') +
           ' source=' +
-          (kind === 'video' ? 'clip' : options.allowSessionRecovery ? 'playback' : 'prefetch') +
+          (kind === 'video'
+            ? 'clip'
+            : options.allowSessionRecovery
+              ? 'playback'
+              : options.allowAccountFallback
+                ? 'download'
+                : 'prefetch') +
           ' stage=' +
           stage +
           ' failure=' +
           (access || reason),
+        { reason: access || reason },
       );
       if (access) throw error;
       const failure = new Error(

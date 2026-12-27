@@ -1,5 +1,12 @@
-import type { MusicSource, RepeatMode, Track, WaveMood } from '../types';
-import type { WaveNovelty, WaveSearchOptions } from '../types/wavePolicy.ts';
+import type {
+  LibraryAlbumInput,
+  LibraryArtistInput,
+  MusicSource,
+  RepeatMode,
+  Track,
+  WaveMood,
+} from '../types';
+import type { WaveSearchOptions } from '../types/wavePolicy.ts';
 import type { BufferedAudioRange } from '../utils/audioBuffer';
 
 export const SNIPPET_DURATION = 10; // 10 seconds snippet
@@ -10,7 +17,6 @@ export interface AudioProgressContextType {
   currentTime: number;
   duration: number;
   bufferedRanges: BufferedAudioRange[];
-  snippetProgress: number; // 0 to 1
 }
 
 export interface AudioStateContextType {
@@ -35,7 +41,6 @@ export interface AudioStateContextType {
   isWaveStarting: boolean;
   waveMood: WaveMood;
   waveSource: MusicSource;
-  waveNovelty?: WaveNovelty;
   waveHiddenArtists: ReadonlyArray<{ key: string; name: string }>;
 
   // Snippet preview (10-second clip)
@@ -70,7 +75,6 @@ export interface AudioStateContextType {
 export interface AudioControlsContextType {
   // Wave actions
   setWaveSource: (source: MusicSource) => void;
-  setWaveNovelty: (value: WaveNovelty) => void;
   waveSearchOptions: (mood: WaveMood, source: MusicSource) => WaveSearchOptions;
   startWave: (mood?: WaveMood, seedTrack?: Track) => Promise<void>;
   startTrackMix: (track: Track) => Promise<void>;
@@ -98,6 +102,7 @@ export interface AudioControlsContextType {
   selectPausedTrack: (track: Track, queue: Track[], position: number) => void;
   preparePlayback: (track: Track, queue: Track[], position: number) => void;
   isPlaybackReady: () => boolean;
+  getPlaybackDuration: () => number;
   getEndedPlaybackEntryId: () => string | undefined;
   resumePlayback: () => void | Promise<void>;
   setRoomFollower: (enabled: boolean) => void;
@@ -134,7 +139,7 @@ export interface AudioControlsContextType {
   refreshLikedTracks: () => Promise<void>;
 
   // Saved albums actions
-  toggleSaveAlbum: (album: any) => Promise<boolean>;
+  toggleSaveAlbum: (album: LibraryAlbumInput) => Promise<boolean>;
   refreshSavedAlbums: () => Promise<void>;
   isAlbumSaved: (albumId: string | number) => boolean;
 
@@ -144,11 +149,7 @@ export interface AudioControlsContextType {
   toggleScrobbling: () => void;
 
   // Followed artists
-  toggleFollowArtist: (artist: {
-    id: string | number;
-    name: string;
-    picture_url?: string;
-  }) => Promise<boolean>;
+  toggleFollowArtist: (artist: LibraryArtistInput) => Promise<boolean>;
   refreshFollowedArtists: () => Promise<void>;
   isArtistFollowed: (artistId: string | number) => boolean;
 
@@ -164,7 +165,3 @@ export interface AudioControlsContextType {
   isOfflineCached: (trackId: string | number, source?: Track['source']) => boolean;
   refreshCachedTracks: () => Promise<void>;
 }
-
-export type AudioContextType = AudioStateContextType &
-  AudioProgressContextType &
-  AudioControlsContextType;

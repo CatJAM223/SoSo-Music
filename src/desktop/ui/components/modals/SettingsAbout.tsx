@@ -5,7 +5,7 @@ import { AppVersion } from '../../../../shared/components/settings/AppVersion';
 import { PROJECT_REPOSITORY } from '../../../../shared/utils/projectRepository';
 import type { AppUpdateStatus } from '../../../../shared/types';
 
-export function SettingsAbout() {
+export function SettingsAbout({ privateMode }: { privateMode: boolean }) {
   useLocale();
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<AppUpdateStatus | null>(null);
@@ -17,12 +17,12 @@ export function SettingsAbout() {
     [],
   );
   const check = async () => {
-    if (checking || !window.electronAPI?.checkAppUpdates) return;
+    if (checking || !window.desktopAPI?.checkAppUpdates) return;
     const id = ++request.current;
     setChecking(true);
     setResult(null);
     try {
-      const status = await window.electronAPI.checkAppUpdates();
+      const status = await window.desktopAPI.checkAppUpdates();
       if (id === request.current) setResult(status);
     } catch {
       if (id === request.current)
@@ -39,9 +39,10 @@ export function SettingsAbout() {
     <div className="settings-page settings-about">
       <div className="settings-page-heading">
         <h3>SoSo Music</h3>
-        <p>{t('Музыкальный плеер для Windows, Linux и Android')}</p>
+        <p>{t('Музыкальный плеер для Windows и Linux')}</p>
       </div>
       <section className="settings-section" aria-label={t('Проект и обновления')}>
+        <h4>{t('Проект и обновления')}</h4>
         <div className="settings-row">
           <div className="settings-row-copy">
             <strong>{t('Репозиторий')}</strong>
@@ -60,15 +61,17 @@ export function SettingsAbout() {
           <div className="settings-row-copy">
             <strong>{t('Обновления')}</strong>
             <span>
-              {t(
-                'Новые релизы проверяются автоматически каждые 90 секунд. Можно проверить вручную.',
-              )}
+              {privateMode
+                ? t('В приватном режиме проверка обновлений отключена.')
+                : t(
+                    'Новые релизы проверяются автоматически каждые 90 секунд. Можно проверить вручную.',
+                  )}
             </span>
           </div>
           <button
             type="button"
             className="settings-action"
-            disabled={checking || !window.electronAPI?.checkAppUpdates}
+            disabled={checking || privateMode || !window.desktopAPI?.checkAppUpdates}
             onClick={() => void check()}
           >
             {checking ? t('Проверяем…') : t('Проверить обновления')}

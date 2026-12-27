@@ -1,10 +1,11 @@
-use super::{domain, provider, Media};
+mod hls;
+
+use super::{domain, files::temporary_file_id, playlist_path, provider, Media};
 use crate::{desktop::MAIN, runtime::emit};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{header, Client, Response, StatusCode, Url};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -19,27 +20,37 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const MAX_BYTES: usize = 100 * 1024 * 1024;
+const MAX_TEMPORARY_ITEM: usize = 16 * 1024 * 1024;
+const MAX_TEMPORARY_BYTES: usize = 2 * MAX_TEMPORARY_ITEM;
+const MIN_TEMPORARY_BYTES: usize = 15_001;
 const RANGE_BYTES: usize = 1024 * 1024;
 const LIMIT: Duration = Duration::from_secs(60);
+const TEMPORARY_LIMIT: Duration = Duration::from_secs(25);
 const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
 #[derive(Default)]
 pub struct Downloads {
-    active: Mutex<HashMap<String, CancellationToken>>,
+    requests: Mutex<Requests>,
     transfer: tokio::sync::Mutex<()>,
 }
 
+#[derive(Default)]
+struct Requests {
+    active: HashMap<String, CancellationToken>,
+    cancelled_before_start: VecDeque<String>,
+}
+
 struct Lease<'a> {
-    active: &'a Mutex<HashMap<String, CancellationToken>>,
+    requests: &'a Mutex<Requests>,
     key: String,
     cancel: CancellationToken,
 }
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.active.lock() {
-            active.remove(&self.key);
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.active.remove(&self.key);
         }
     }
 }
@@ -56,27 +67,59 @@ impl Downloads {
             format!("#{}", Uuid::new_v4())
         };
         let cancel = CancellationToken::new();
-        let mut active = self
-            .active
+        let mut requests = self
+            .requests
             .lock()
             .map_err(|_| "Audio transfers unavailable")?;
-        if active.len() >= 64 || active.contains_key(&key) {
+        if let Some(position) = requests
+            .cancelled_before_start
+            .iter()
+            .position(|id| id == &key)
+        {
+            requests.cancelled_before_start.remove(position);
+            return Err("Audio download cancelled".into());
+        }
+        if requests.active.len() >= 64 || requests.active.contains_key(&key) {
             return Err("Too many stream requests".into());
         }
-        active.insert(key.clone(), cancel.clone());
+        requests.active.insert(key.clone(), cancel.clone());
         Ok(Lease {
-            active: &self.active,
+            requests: &self.requests,
             key,
             cancel,
         })
     }
 
     pub fn cancel(&self, id: &Value) {
-        if let Some(cancel) = id
-            .as_str()
-            .and_then(|id| self.active.lock().ok()?.get(id).cloned())
-        {
+        let (Some(id), Ok(mut requests)) =
+            (id.as_str().filter(|id| valid_id(id)), self.requests.lock())
+        else {
+            return;
+        };
+        if let Some(cancel) = requests.active.get(id) {
             cancel.cancel();
+        } else if !requests.cancelled_before_start.iter().any(|key| key == id) {
+            if requests.cancelled_before_start.len() >= 64 {
+                requests.cancelled_before_start.pop_front();
+            }
+            requests.cancelled_before_start.push_back(id.to_owned());
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        if let Ok(requests) = self.requests.lock() {
+            for cancel in requests.active.values() {
+                cancel.cancel();
+            }
+        }
+    }
+
+    pub async fn clear_temporary(&self, root: &Path) {
+        let _slot = self.transfer.lock().await;
+        if let Ok(entries) = temporary_entries(root) {
+            for entry in entries {
+                let _ = fs::remove_file(entry.path());
+            }
         }
     }
 
@@ -86,78 +129,98 @@ impl Downloads {
         media: &Media,
         raw: &Value,
         id: Option<&Value>,
-        max_bytes: Option<&Value>,
-        disk: bool,
+        destination: Destination<'_>,
     ) -> Result<Value, String> {
-        let Some(raw) = raw.as_str().filter(|value| !value.is_empty()) else {
-            return if disk {
-                Err("Invalid audio URL".into())
-            } else {
-                Ok(Value::Null)
-            };
-        };
+        let raw = raw.as_str().ok_or("Invalid audio URL")?;
         let lease = self.begin(id)?;
         let slot = tokio::select! {
-            _ = lease.cancel.cancelled() => return transfer_result(Err("Audio download cancelled".into()), disk),
+            _ = lease.cancel.cancelled() => return Err("Audio download cancelled".into()),
             slot = self.transfer.lock() => slot,
         };
-        let progress_id = id
-            .and_then(Value::as_str)
-            .filter(|id| disk || id.len() <= 80);
         let mut progress = Progress {
             app,
-            id: progress_id,
+            id: id
+                .and_then(Value::as_str)
+                .filter(|_| matches!(destination, Destination::Offline(_))),
             loaded: 0,
             expected: 0,
+            fraction: None,
             last: None,
+        };
+        let time_limit = match destination {
+            Destination::Offline(_) => LIMIT,
+            Destination::Temporary(_) => TEMPORARY_LIMIT,
         };
         let operation = async {
             let url = media
                 .unwrap(raw)
                 .and_then(|url| Url::parse(&url).ok())
                 .ok_or("Invalid audio URL")?;
-            let max = match max_bytes.filter(|value| !value.is_null()) {
-                Some(value) => value
-                    .as_f64()
-                    .filter(|value| *value >= 1.0)
-                    .ok_or("Invalid audio size limit")?
-                    .min(MAX_BYTES as f64) as usize,
-                None => MAX_BYTES,
+            let directory = match destination {
+                Destination::Offline(directory) => directory,
+                Destination::Temporary(_) => &media.files().temporary,
             };
-            if disk {
-                store(
-                    &media.0.client,
-                    url,
-                    &media.files().offline,
-                    max,
-                    &mut progress,
-                    &lease.cancel,
-                )
-                .await
-            } else {
-                let mut sink = Sink::Memory(Vec::new());
-                transfer(&media.0.client, url, max, &mut sink, &mut progress).await?;
-                let Sink::Memory(bytes) = sink else {
-                    unreachable!()
-                };
-                Ok(json!({"audioBase64": STANDARD.encode(bytes)}))
-            }
+            let audio = store(
+                &media.client(),
+                url,
+                directory,
+                destination,
+                &mut progress,
+                &lease.cancel,
+            )
+            .await?;
+            Ok(match destination {
+                Destination::Offline(_) => json!({"id": audio.id, "size": audio.size}),
+                Destination::Temporary(_) => {
+                    json!({"id": audio.id, "size": audio.size, "url": format!("media://temporary/{}", audio.id)})
+                }
+            })
         };
         let result = tokio::select! {
+            biased;
             _ = lease.cancel.cancelled() => Err("Audio download cancelled".into()),
-            result = tokio::time::timeout(LIMIT, operation) => result.unwrap_or_else(|_| Err("Audio download timed out".into())),
+            result = tokio::time::timeout(time_limit, operation) => result.unwrap_or_else(|_| Err("Audio download timed out".into())),
         };
         drop(slot);
-        transfer_result(result, disk)
+        result
     }
 }
 
-fn transfer_result(result: Result<Value, String>, disk: bool) -> Result<Value, String> {
-    if disk {
-        result
-    } else {
-        Ok(result.unwrap_or(Value::Null))
+#[derive(Clone, Copy)]
+pub enum Destination<'a> {
+    Offline(&'a Path),
+    Temporary(usize),
+}
+
+fn temporary_entries(root: &Path) -> io::Result<impl Iterator<Item = fs::DirEntry>> {
+    let actual = dunce::canonicalize(root)?;
+    let parent = dunce::canonicalize(root.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    if Some(actual.as_path()) != root.file_name().map(|name| parent.join(name)).as_deref() {
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
+    Ok(fs::read_dir(actual)?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry.file_name().to_str().is_some_and(temporary_file_id)
+        }))
+}
+
+fn temporary_budget(root: &Path, requested: usize) -> Result<usize, String> {
+    let used = temporary_entries(root)
+        .map_err(io_error)?
+        .try_fold(0u64, |total, entry| {
+            entry
+                .metadata()
+                .map(|metadata| total.saturating_add(metadata.len()))
+        })
+        .map_err(io_error)?;
+    let remaining = (MAX_TEMPORARY_BYTES as u64).saturating_sub(used) as usize;
+    let budget = requested.min(MAX_TEMPORARY_ITEM).min(remaining);
+    if budget < MIN_TEMPORARY_BYTES {
+        return Err("Temporary audio cache is full".into());
+    }
+    Ok(budget)
 }
 
 fn valid_id(id: &str) -> bool {
@@ -172,6 +235,7 @@ struct Progress<'a> {
     id: Option<&'a str>,
     loaded: usize,
     expected: usize,
+    fraction: Option<f64>,
     last: Option<Instant>,
 }
 
@@ -190,6 +254,7 @@ impl Progress<'_> {
                     "music:audioDownloadProgress",
                     json!([{
                         "requestId":id, "receivedBytes":self.loaded, "totalBytes":self.expected,
+                        "fraction": self.fraction,
                     }]),
                 );
             }
@@ -235,15 +300,28 @@ impl Drop for Temporary {
     }
 }
 
+struct SavedAudio {
+    id: String,
+    size: usize,
+}
+
 async fn store(
     client: &Client,
     url: Url,
     root: &Path,
-    max: usize,
+    destination: Destination<'_>,
     progress: &mut Progress<'_>,
     cancel: &CancellationToken,
-) -> Result<Value, String> {
+) -> Result<SavedAudio, String> {
     async_fs::create_dir_all(root).await.map_err(io_error)?;
+    let (max, minimum, durable) = match destination {
+        Destination::Offline(_) => (MAX_BYTES, 20_000, true),
+        Destination::Temporary(requested) => (
+            temporary_budget(root, requested)?,
+            MIN_TEMPORARY_BYTES,
+            false,
+        ),
+    };
     let token = Uuid::new_v4();
     let pending = Temporary(root.join(format!("{token}.part")));
     let file = fs::OpenOptions::new()
@@ -253,20 +331,23 @@ async fn store(
         .open(&pending.0)
         .map_err(io_error)?;
     let mut sink = Sink::File(File::from_std(file));
-    let size = transfer(client, url, max, &mut sink, progress).await?;
-    if size < 20000 {
+    let size = transfer(client, url, max, &mut sink, progress, durable).await?;
+    if size < minimum {
         return Err("Audio file is too small".into());
     }
     let Sink::File(mut file) = sink else {
         unreachable!()
     };
+    file.flush().await.map_err(io_error)?;
     file.seek(std::io::SeekFrom::Start(0))
         .await
         .map_err(io_error)?;
     let mut header = [0; 32];
     file.read_exact(&mut header).await.map_err(io_error)?;
     let extension = audio_extension(&header).ok_or("Downloaded file is not supported audio")?;
-    file.sync_all().await.map_err(io_error)?;
+    if durable {
+        file.sync_all().await.map_err(io_error)?;
+    }
     drop(file);
     if cancel.is_cancelled() {
         return Err("Audio download cancelled".into());
@@ -274,20 +355,27 @@ async fn store(
     let id = format!("{token}.{extension}");
     // Commit after the final cancellation check. There are no await points in the rename.
     fs::rename(&pending.0, root.join(&id)).map_err(io_error)?;
-    Ok(json!({"id": id, "size": size}))
+    Ok(SavedAudio { id, size })
 }
 
 fn io_error(error: io::Error) -> String {
     error.to_string()
 }
 
-fn audio_extension(header: &[u8; 32]) -> Option<&'static str> {
-    if matches!(&header[4..8], b"ftyp" | b"styp") {
+pub(crate) fn audio_extension(header: &[u8; 32]) -> Option<&'static str> {
+    if matches!(
+        &header[4..8],
+        b"ftyp" | b"styp" | b"moov" | b"moof" | b"sidx"
+    ) {
         Some("mp4")
     } else if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         Some("webm")
     } else if header.starts_with(b"OggS") {
         Some("ogg")
+    } else if header.starts_with(b"fLaC") {
+        Some("flac")
+    } else if header.starts_with(b"RIFF") && &header[8..12] == b"WAVE" {
+        Some("wav")
     } else if header.starts_with(b"ID3") {
         Some("mp3")
     } else if header[0] == 0xff && header[1] & 0xf6 == 0xf0 {
@@ -325,9 +413,10 @@ async fn request(
     client: &Client,
     mut url: Url,
     part: Option<(usize, usize)>,
+    media_only: bool,
 ) -> Result<(Response, Url), String> {
     for _ in 0..=5 {
-        if !allowed(&url) {
+        if !allowed(&url) || (media_only && provider(&url).is_none()) {
             return Err("Audio URL is not an allowed HTTPS CDN".into());
         }
         let mut request = client
@@ -363,7 +452,6 @@ async fn request(
             .unwrap_or_default();
         if [
             "text/html",
-            "text/plain",
             "application/json",
             "application/xml",
             "text/xml",
@@ -484,7 +572,7 @@ async fn fetch_range(
     end: usize,
     total: usize,
 ) -> Result<Vec<u8>, String> {
-    let (response, _) = request(client, url.clone(), Some((start, end))).await?;
+    let (response, _) = request(client, url.clone(), Some((start, end)), false).await?;
     validate_range(&response, start, end, total, Some(total))?;
     let mut sink = Sink::Memory(Vec::new());
     let length = end - start + 1;
@@ -513,11 +601,22 @@ async fn transfer(
     max: usize,
     sink: &mut Sink,
     progress: &mut Progress<'_>,
+    allow_hls: bool,
 ) -> Result<usize, String> {
     let youtube = url
         .host_str()
         .is_some_and(|host| host.ends_with(".googlevideo.com"));
-    let (mut response, mut target) = request(client, url, None).await?;
+    let hls_path = playlist_path(&url);
+    if hls_path && !allow_hls {
+        return Err("HLS is streamed directly".into());
+    }
+    let (mut response, mut target) = request(client, url, None, hls_path).await?;
+    if hls_path || playlist_path(&target) || hls::has_manifest_type(&response) {
+        if !allow_hls {
+            return Err("HLS is streamed directly".into());
+        }
+        return hls::transfer(client, response, target, max, sink, progress).await;
+    }
     let length = |response: &Response, target: &Url| {
         let length = response_length(response);
         if length > 0 {
@@ -540,7 +639,8 @@ async fn transfer(
             Err(BodyError::Slow) => {
                 sink.reset().await.map_err(io_error)?;
                 progress.loaded = 0;
-                (response, target) = request(client, target, Some((0, RANGE_BYTES - 1))).await?;
+                (response, target) =
+                    request(client, target, Some((0, RANGE_BYTES - 1)), false).await?;
             }
             Err(error) => return Err(read_error(error)),
         }
@@ -619,5 +719,96 @@ mod tests {
         }
         assert!(valid_id("local_audio-cache01"));
         assert!(!valid_id("..\\private"));
+    }
+
+    #[test]
+    fn temporary_budget_includes_partial_files_and_honors_cancel_before_start() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("temporary-audio");
+        fs::create_dir(&cache).unwrap();
+        assert_eq!(
+            temporary_budget(&cache, usize::MAX).unwrap(),
+            MAX_TEMPORARY_ITEM
+        );
+        let part = fs::File::create(cache.join(format!("{}.part", Uuid::new_v4()))).unwrap();
+        part.set_len((MAX_TEMPORARY_BYTES - 25_000) as u64).unwrap();
+        assert_eq!(temporary_budget(&cache, usize::MAX).unwrap(), 25_000);
+        assert_eq!(temporary_budget(&cache, 20_000).unwrap(), 20_000);
+        assert!(temporary_budget(&cache, 15_000).is_err());
+        let transfers = Downloads::default();
+        let id = json!("cancel-early-1");
+        transfers.cancel(&id);
+        assert!(transfers.begin(Some(&id)).is_err());
+        let active = transfers.begin(Some(&id)).unwrap();
+        transfers.cancel_all();
+        assert!(active.cancel.is_cancelled());
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    fn response(range: &str, length: usize, data: &[u8]) -> Response {
+        axum::http::Response::builder()
+            .status(206)
+            .header(header::CONTENT_RANGE, range)
+            .header(header::CONTENT_LENGTH, length)
+            .body(data.to_vec())
+            .unwrap()
+            .into()
+    }
+    #[tokio::test]
+    async fn partial_downloads_require_exact_offsets_and_complete_bodies() {
+        let mut sink = Sink::Memory(Vec::new());
+        for (start, bytes) in [(0, b"abcd".as_slice()), (4, b"ef".as_slice())] {
+            let response = response(
+                &format!("bytes {start}-{}/6", start + bytes.len() - 1),
+                bytes.len(),
+                bytes,
+            );
+            assert_eq!(
+                validate_range(&response, start, start + 3, 6, Some(6)).unwrap(),
+                6
+            );
+            assert_eq!(
+                read(response, bytes.len(), &mut sink, None, false)
+                    .await
+                    .ok(),
+                Some(bytes.len())
+            );
+        }
+        assert!(matches!(sink,Sink::Memory(ref bytes) if bytes==b"abcdef"));
+        for header in [
+            "bytes 1-3/6",
+            "bytes 0-3/7",
+            "bytes 0-3/*",
+            "bytes 0-2/6",
+            "invalid",
+        ] {
+            assert!(validate_range(&response(header, 4, b"abcd"), 0, 3, 6, Some(6)).is_err());
+        }
+        for length in [2, 5, 50] {
+            assert!(
+                read(response("", length, b"abcd"), 5, &mut sink, None, false)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    #[test]
+    fn audio_format_and_cancellation_follow_the_native_file_contract() {
+        let mut bytes = [0u8; 32];
+        bytes[..3].copy_from_slice(b"ID3");
+        assert!(audio_extension(&bytes).is_some());
+        bytes[..6].copy_from_slice(b"<html>");
+        assert!(audio_extension(&bytes).is_none());
+        let downloads = Downloads::default();
+        let id = json!("fixture-download-1234");
+        let active = downloads.begin(Some(&id)).unwrap();
+        assert!(downloads.begin(Some(&id)).is_err());
+        downloads.cancel(&id);
+        drop(active);
+        assert!(downloads.begin(Some(&id)).is_ok());
     }
 }

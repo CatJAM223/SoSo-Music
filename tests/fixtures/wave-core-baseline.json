@@ -112,12 +112,12 @@
   },
   "empty:default": {
     "ids": [
-      "sc_805732131",
-      "yt_3036ec0c945",
-      "sc_2995134892",
-      "yt_cca37ee277c",
-      "sc_2428756957",
-      "yt_5914ef0bbac"
+      "sc_1797775310",
+      "yt_0496bc2c5d1",
+      "sc_213145026",
+      "yt_127efab6dce",
+      "sc_1007055158",
+      "yt_799c37c400b"
     ],
     "counters": {
       "soundcloud": 6,
@@ -127,7 +127,7 @@
     }
   },
   "empty:mix": {
-    "ids": ["sc_3824396422", "yt_d29e98ff7df", "sc_2990833779", "yt_28d7d55dc62"],
+    "ids": ["sc_1797775310", "yt_0496bc2c5d1", "sc_213145026", "yt_127efab6dce"],
     "counters": {
       "soundcloud": 4,
       "youtube": 4,
@@ -136,7 +136,7 @@
     }
   },
   "empty:favorites": {
-    "ids": ["sc_3824396422", "yt_d29e98ff7df", "sc_2990833779", "yt_28d7d55dc62"],
+    "ids": ["sc_1797775310", "yt_0496bc2c5d1", "sc_213145026", "yt_127efab6dce"],
     "counters": {
       "soundcloud": 4,
       "youtube": 4,
@@ -145,7 +145,7 @@
     }
   },
   "empty:energy": {
-    "ids": ["sc_3051381925", "yt_3036ec0c945", "sc_3081563114"],
+    "ids": ["sc_76987436", "yt_127efab6dce", "sc_889578366"],
     "counters": {
       "soundcloud": 3,
       "youtube": 3,
@@ -154,7 +154,7 @@
     }
   },
   "empty:chill": {
-    "ids": ["sc_3743831320", "yt_e6a23476f43", "sc_3463628967"],
+    "ids": ["sc_249511702", "yt_b6238518e0a", "sc_2098759690"],
     "counters": {
       "soundcloud": 3,
       "youtube": 3,
@@ -163,7 +163,7 @@
     }
   },
   "empty:discover": {
-    "ids": ["sc_1379897471", "yt_b5f4ea37e35", "sc_1302775671"],
+    "ids": ["sc_1797775310", "yt_0496bc2c5d1", "sc_213145026"],
     "counters": {
       "soundcloud": 3,
       "youtube": 3,

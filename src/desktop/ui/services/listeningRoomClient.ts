@@ -14,7 +14,7 @@ function receive(next: RoomSession) {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (listeners.size === 1) {
-    unsubscribe = window.electronAPI?.onListeningRoomSession?.(receive);
+    unsubscribe = window.desktopAPI?.onListeningRoomSession?.(receive);
     const before = generation;
     void requestRoom<RoomSession>({ op: 'status' })
       .then((status) => {
@@ -48,8 +48,8 @@ export function useRoomTrackState(id: string | number, source: string) {
   });
 }
 export async function requestRoom<T>(request: RoomRequest): Promise<T> {
-  if (!window.electronAPI?.listeningRoomRequest) throw Error('native_rooms_unavailable');
-  const value = await window.electronAPI.listeningRoomRequest(request);
+  if (!window.desktopAPI?.listeningRoomRequest) throw Error('native_rooms_unavailable');
+  const value = await window.desktopAPI.listeningRoomRequest(request);
   if (request.op === 'create' || request.op === 'join' || request.op === 'leave')
     receive(value as RoomSession);
   return value as T;

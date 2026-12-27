@@ -8,6 +8,8 @@ mod backup;
 mod history;
 #[path = "library_stats.rs"]
 mod stats;
+#[path = "library_taste.rs"]
+pub mod taste;
 
 pub const LIBRARY_SCHEMA: &str = include_str!("library_schema.sql");
 
@@ -93,9 +95,6 @@ fn library_page(input: &Value, output: &str) -> Result<Value, &'static str> {
     let limit = bounded_integer(&input["limit"], 100, 1, 200).ok_or("Invalid library limit")?;
     let request =
         json!({ "kind": kind, "query": search, "sort": sort, "offset": offset, "limit": limit });
-    if output == "validate" {
-        return Ok(json!({ "request": request }));
-    }
 
     let Layout {
         table,
@@ -150,27 +149,30 @@ fn library_page(input: &Value, output: &str) -> Result<Value, &'static str> {
     }
 }
 
-fn migrations(input: &Value) -> Vec<&'static str> {
-    let has_column = |table: &str, column: &str| {
-        input[table]
-            .as_array()
-            .is_some_and(|columns| columns.iter().any(|name| name == column))
-    };
-    library_migrations(
-        input["version"].as_i64().unwrap_or_default(),
-        has_column("liked", "album_id"),
-        has_column("playlists", "cover_url"),
-    )
-}
-
 pub fn library_migrations(
     version: i64,
     liked_has_album_id: bool,
     playlist_has_cover: bool,
+    disliked_has_details: bool,
+    sessions_have_counted: bool,
+    sessions_have_taste_neutral: bool,
 ) -> Vec<&'static str> {
     let mut statements = Vec::new();
+    // Historical sessions already contributed one play to track_scrobbles.
+    if !sessions_have_counted {
+        statements
+            .push("ALTER TABLE playback_sessions ADD COLUMN counted INTEGER NOT NULL DEFAULT 1;");
+    }
+    if !sessions_have_taste_neutral {
+        statements.push(
+            "ALTER TABLE playback_sessions ADD COLUMN taste_neutral INTEGER NOT NULL DEFAULT 0;",
+        );
+    }
     if !liked_has_album_id {
         statements.push("ALTER TABLE liked_tracks ADD COLUMN album_id TEXT;");
+    }
+    if !disliked_has_details {
+        statements.push("ALTER TABLE disliked_tracks ADD COLUMN details TEXT;");
     }
     statements.push(
         "INSERT INTO listening_daily_time (day, played_seconds)
@@ -297,6 +299,41 @@ fn collection(input: &Value) -> Option<Value> {
             sql("DELETE FROM playlists WHERE id = ?", vec![id()]),
         ])),
         "track_playlist_ids" => sql("SELECT playlist_id FROM playlist_tracks WHERE track_deezer_id = ?", vec![id()]),
+        // A virtual playlist. Keep the exact excluded provider ID and use the label
+        // only for older rules without a saved recording. Playlist rules are separate.
+        "playlist_tracks" if id().as_str() == Some(crate::TASTE_EXCLUSIONS_PLAYLIST_ID) => sql(
+            "WITH saved AS (
+                SELECT track_deezer_id, MAX(NULLIF(cover_url,'')) AS cover_url, MAX(NULLIF(album,'')) AS album,
+                    MAX(title) AS title, MAX(artist) AS artist, MAX(duration) AS duration
+                FROM playlist_tracks WHERE track_deezer_id IN (SELECT id FROM taste_exclusions WHERE scope='track')
+                GROUP BY track_deezer_id
+             )
+             SELECT e.rowid AS id, ? AS playlist_id, e.id AS track_deezer_id,
+                COALESCE(NULLIF(r.title,''), l.title, s.title, h.title, CASE WHEN instr(e.label,' — ')>0
+                    THEN substr(e.label,1,instr(e.label,' — ')-1) ELSE NULLIF(e.label,'') END,e.id) AS title,
+                COALESCE(NULLIF(r.artist,''), l.artist, s.artist, h.artist, CASE WHEN instr(e.label,' — ')>0
+                    THEN substr(e.label,instr(e.label,' — ')+3) ELSE '' END) AS artist,
+                COALESCE(NULLIF(l.album,''),s.album,h.album,'') AS album,
+                COALESCE(NULLIF(l.cover_url,''),s.cover_url,h.cover_url,'') AS cover_url,
+                COALESCE(l.preview_url,'') AS preview_url, h.source AS source,
+                COALESCE(NULLIF(r.duration,0),NULLIF(l.duration,0),NULLIF(s.duration,0),h.duration,0) AS duration
+             FROM taste_exclusions e
+             LEFT JOIN recordings r ON r.id=(SELECT recording_id FROM provider_tracks WHERE legacy_id=e.id LIMIT 1)
+             LEFT JOIN liked_tracks l ON l.deezer_id=e.id
+             LEFT JOIN saved s ON s.track_deezer_id=e.id
+             LEFT JOIN listening_history h ON h.id=(SELECT id FROM listening_history WHERE track_id=e.id
+                ORDER BY played_at DESC,id DESC LIMIT 1)
+             WHERE e.scope='track' ORDER BY e.rowid DESC",
+            vec![id()]),
+        "playlist_tracks" if id().as_str() == Some(crate::DISLIKED_PLAYLIST_ID) => sql(
+            "SELECT rowid AS id, ? AS playlist_id, track_id AS track_deezer_id, title, artist,
+                COALESCE(json_extract(details, '$.album'), '') AS album,
+                COALESCE(json_extract(details, '$.cover_url'), '') AS cover_url,
+                '' AS preview_url,
+                COALESCE(json_extract(details, '$.duration'), 180) AS duration,
+                json_extract(details, '$.source') AS source, disliked_at AS added_at
+             FROM disliked_tracks WHERE track_id <> '' ORDER BY disliked_at DESC, track_id ASC",
+            vec![id()]),
         "playlist_tracks" => sql("SELECT playlist_id, track_deezer_id, title, artist, album, cover_url, preview_url, duration, position, added_at
             FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC, added_at ASC", vec![id()]),
         "playlist_recommendations" => sql("SELECT DISTINCT track_deezer_id, title, artist, duration FROM playlist_tracks", vec![]),
@@ -321,11 +358,8 @@ fn collection(input: &Value) -> Option<Value> {
     serde_json::to_value(statement).ok()
 }
 
-fn command(bytes: &[u8]) -> Option<Vec<u8>> {
-    let input: Value = serde_json::from_slice(bytes).ok()?;
+pub fn library_command(input: &Value) -> Option<Value> {
     let result = match input["op"].as_str()? {
-        "schema" => json!(LIBRARY_SCHEMA),
-        "migrations" => json!(migrations(&input)),
         "page" => library_page(&input["request"], input["output"].as_str()?)
             .unwrap_or_else(|error| json!({ "error": error })),
         "next_offset" => {
@@ -333,22 +367,41 @@ fn command(bytes: &[u8]) -> Option<Vec<u8>> {
             let end = input["offset"].as_u64()?.checked_add(count)?;
             json!((count > 0 && end < input["total"].as_u64()?).then_some(end))
         }
-        "collection" => collection(&input)?,
-        "backup" => backup::command(&input)?,
+        "collection" => collection(input)?,
+        "backup" => backup::command(input)?,
         "history" => history::command(&input["request"])?,
+        "recording_identity" => json!(crate::recording_metadata_match(
+            &input["wanted"],
+            &input["candidate"]
+        )),
+        "recording_keys" => json!(input["tracks"]
+            .as_array()?
+            .iter()
+            .map(crate::recording_identity::metadata)
+            .map(
+                |(title, artist, _)| (!title.is_empty() && !artist.is_empty())
+                    .then_some((title, artist))
+            )
+            .collect::<Vec<_>>()),
         "stats_overview" => json!(stats::overview()),
-        "stats_details" => {
-            if input["overview"]["totalPlays"].as_f64().unwrap_or_default() == 0.0 {
-                Value::Null
-            } else {
-                json!(stats::details())
-            }
-        }
+        "stats_details" => json!(stats::details()),
         "stats_summary" => stats::summary(&input["overview"], &input["facts"]),
-        "smart_playlist" => json!(stats::smart(&input)),
+        "library_taste_artist_key" => json!(taste::artist_key(input["artist"].as_str()?)),
+        "library_taste_track_key" => {
+            json!(taste::track_key(input["artist"].as_str()?, input["title"].as_str()?).0)
+        }
+        "library_taste_title" => json!(taste::last_fm_title(
+            input["title"].as_str()?,
+            input["artist"].as_str()?
+        )),
         _ => return None,
     };
-    serde_json::to_vec(&result).ok()
+    Some(result)
+}
+
+fn command(bytes: &[u8]) -> Option<Vec<u8>> {
+    let input = serde_json::from_slice(bytes).ok()?;
+    serde_json::to_vec(&library_command(&input)?).ok()
 }
 
 #[no_mangle]

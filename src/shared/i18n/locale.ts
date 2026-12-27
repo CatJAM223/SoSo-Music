@@ -1,6 +1,6 @@
 import { english } from './en.ts';
 export type Locale = 'ru' | 'en';
-export const LANGUAGE_KEY = 'soso_language';
+const LANGUAGE_KEY = 'soso_language';
 const listeners = new Set<() => void>();
 function readLocale(): Locale {
   try {
@@ -21,7 +21,7 @@ function syncNativeLanguage() {
   // Its empty localStorage must never reset the application's selected language.
   if (typeof window !== 'undefined' && window.location?.hash === '#/overlay') return;
   if (typeof window !== 'undefined')
-    void window.electronAPI?.setInterfaceLanguage?.(locale).catch(() => {});
+    void window.desktopAPI?.setInterfaceLanguage?.(locale).catch(() => {});
 }
 function notify() {
   syncNativeLanguage();

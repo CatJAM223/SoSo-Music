@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs';
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import { build } from 'esbuild';
 import net from 'node:net';
+import { createPeer } from './roomPeer.cjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const executable = fileURLToPath(
   new URL(
@@ -15,46 +11,10 @@ const executable = fileURLToPath(
   ),
 );
 const processes = [];
-let bridge;
 function peer() {
-  const child = spawn(executable, [], { cwd: root, windowsHide: true });
-  processes.push(child);
-  let seq = 0;
-  const pending = new Map();
-  const events = [];
-  child.stderr.resume();
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const message = JSON.parse(line);
-    if (message.event === 'session') events.push(message.session);
-    const task = pending.get(message.id);
-    if (!task) return;
-    pending.delete(message.id);
-    clearTimeout(task.timer);
-    if (message.error) task.reject(Error(message.error));
-    else task.resolve(message.result);
-  });
-  child.on('exit', (code) => {
-    for (const task of pending.values()) {
-      clearTimeout(task.timer);
-      task.reject(Error('Native process exited: ' + code));
-    }
-    pending.clear();
-  });
-  return {
-    child,
-    events,
-    request(op, payload) {
-      const id = ++seq;
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(Error('Native command timed out: ' + op));
-        }, 7000);
-        pending.set(id, { resolve, reject, timer });
-        child.stdin.write(JSON.stringify({ id, op, payload }) + '\n');
-      });
-    },
-  };
+  const client = createPeer(executable, root);
+  processes.push(client.child);
+  return client;
 }
 async function until(read, predicate) {
   const deadline = Date.now() + 6000;
@@ -137,6 +97,18 @@ try {
   );
   assert.equal(queued.playback.playing, true);
   assert.ok(queued.playback.track);
+  const vote = { action: 'voteSkip', entryId: queued.playback.track.entryId, vote: true };
+  await guest.request('command', vote);
+  await until(
+    () => host.request('status'),
+    (s) =>
+      s.skipVotes?.length === 1 && s.members.every((m) => Number.isFinite(s.memberLatency[m.id])),
+  );
+  await guest.request('command', { ...vote, vote: false });
+  await until(
+    () => host.request('status'),
+    (s) => s.skipVotes?.length === 0,
+  );
   for (const action of ['play', 'pause', 'next', 'remove', 'seek'])
     await assert.rejects(guest.request('command', { action }), /host_only/);
   await assert.rejects(
@@ -345,112 +317,38 @@ try {
     for (const socket of sockets) socket.destroy();
     await new Promise((resolve) => silent.close(resolve));
   }
-  // Exercise the real main-process adapter against native Rust, while replacing
-  // only Electron's window objects in this Node fixture.
-  const fixture = path.join(root, 'scratch/listening-room-ipc.cjs');
-  fs.mkdirSync(path.dirname(fixture), { recursive: true });
-  await build({
-    stdin: {
-      contents: "export { ListeningRooms } from './src/desktop/main/services/listeningRooms';",
-      resolveDir: root,
-      loader: 'ts',
-    },
-    outfile: fixture,
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    plugins: [
+  // The actual Tauri request bridge uses this same relay and its own native child.
+  await new Promise((resolve, reject) => {
+    const test = spawn(
+      process.execPath,
+      [
+        'scripts/tauri/cli.mjs',
+        'test',
+        'rooms::regression_tests::real_worker_connects_publishes_and_restarts',
+        '--',
+        '--ignored',
+        '--exact',
+      ],
       {
-        name: 'electron-window-fixture',
-        setup(builder) {
-          builder.onResolve({ filter: /^electron$/ }, () => ({
-            path: 'electron',
-            namespace: 'fixture',
-          }));
-          builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-            contents:
-              'export const app={isPackaged:false,getAppPath:()=>' + JSON.stringify(root) + '};',
-          }));
-        },
+        cwd: root,
+        windowsHide: true,
+        stdio: 'inherit',
+        env: { ...process.env, SOSO_TEST_RELAY_PORT: String(port) },
       },
-    ],
+    );
+    test.once('error', reject);
+    test.once('exit', (code) =>
+      code === 0 ? resolve() : reject(Error('Room bridge integration failed: ' + code)),
+    );
   });
-  const { ListeningRooms } = createRequire(import.meta.url)(fixture);
-  bridge = new ListeningRooms();
-  const handlers = new Map(),
-    events = [];
-  const window = {
-    isDestroyed: () => false,
-    webContents: { mainFrame: {}, send: (...args) => events.push(args) },
-  };
-  bridge.register({ handle: (key, handler) => handlers.set(key, handler) }, () => window);
-  const invoke = handlers.get('rooms:request');
-  const sender = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
-  assert.throws(
-    () => invoke({ sender: {}, senderFrame: {} }, { op: 'status' }),
-    /main application window/,
-  );
-  assert.throws(() => invoke(sender, { op: 'unknown' }), /invalid_command/);
-  const ipcRoom = await invoke(sender, {
-    op: 'create',
-    payload: {
-      mode: 'relay',
-      relay: `ws://127.0.0.1:${port}/`,
-      displayName: 'IPC host',
-      name: 'IPC room',
-    },
-  });
-  assert.equal(ipcRoom.role, 'host');
-  await until(
-    async () => events,
-    (value) =>
-      value.some(
-        ([channel, status]) => channel === 'rooms:session' && status.status === 'connected',
-      ),
-  );
-  assert.equal((await invoke(sender, { op: 'leave' })).status, 'idle');
-  bridge.dispose();
-  // Restart the same adapter before the old child's exit callback fires.
-  const restarted = await invoke(sender, {
-    op: 'create',
-    payload: {
-      mode: 'relay',
-      relay: `ws://127.0.0.1:${port}/`,
-      displayName: 'Restarted host',
-      name: 'Restarted room',
-    },
-  });
-  assert.equal(restarted.role, 'host');
-  const afterRestart = events.length;
-  bridge.child.kill();
-  await until(
-    async () => events.slice(afterRestart),
-    (value) =>
-      value.some(([channel, status]) => channel === 'rooms:session' && status.status === 'idle'),
-  );
-  assert.equal((await invoke(sender, { op: 'status' })).status, 'idle');
-  const afterCrash = await invoke(sender, {
-    op: 'create',
-    payload: {
-      mode: 'relay',
-      relay: `ws://127.0.0.1:${port}/`,
-      displayName: 'Recovered host',
-      name: 'Recovered room',
-    },
-  });
-  assert.equal(afterCrash.role, 'host');
-  await invoke(sender, { op: 'leave' });
-  bridge.dispose();
-  bridge = undefined;
   relay.kill();
   await until(
     () => guest.request('status'),
     (s) => s.status === 'idle' && s.error === 'connection_lost',
   );
   console.log(
-    'Rust room integration passed: relay, invitations, 8 participants, host authority, queue, synchronization, leave, host loss, reconnect, relay failure and real main IPC with foreign-window rejection.',
+    'Rust room integration passed: relay, invitations, 8 participants, host authority, queue, synchronization, leave, host loss, reconnect, relay failure and Tauri worker restart.',
   );
 } finally {
-  bridge?.dispose();
   for (const child of processes) child.kill();
 }

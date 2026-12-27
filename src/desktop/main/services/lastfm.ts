@@ -1,5 +1,6 @@
 import { requestSignal } from '../../../shared/utils/requestSignal.ts';
 import { desktopFetch } from './desktopFetch.ts';
+import { PlaybackLogger } from './playbackLogger.ts';
 
 export interface LastFmSimilarArtist {
   id: string | number;
@@ -26,9 +27,15 @@ export interface LastFmGenreTrack {
 export class LastFmService {
   private static API_URL = 'https://ws.audioscrobbler.com/2.0/';
   private static API_KEY = '';
+  private static metadataRetryAt = 0;
+
+  public static metadataAvailable(): boolean {
+    return this.hasApiKey() && Date.now() >= this.metadataRetryAt;
+  }
 
   public static configureApiKey(key: string): void {
     this.API_KEY = key;
+    this.metadataRetryAt = 0;
     this.cache.clear();
   }
   public static hasApiKey(): boolean {
@@ -66,6 +73,10 @@ export class LastFmService {
       if (required) throw new Error('Добавьте ключ Last.fm в Настройки → API.');
       return null;
     }
+    if (!this.metadataAvailable()) {
+      if (required) throw new Error('Last.fm Pro required (33)');
+      return null;
+    }
     const query = new URLSearchParams({
       method,
       api_key: apiKey,
@@ -82,8 +93,19 @@ export class LastFmService {
         },
         signal: requestSignal(signal, 6000),
       });
-      if (res.ok) {
+      if (res.ok || res.status === 403) {
         const json = await res.json();
+        if (Number(json?.error) === 33 && this.API_KEY === apiKey) {
+          // All metadata endpoints share this entitlement. Retain cached answers.
+          if (this.metadataAvailable()) PlaybackLogger.warn('[Last.fm:API]', { code: 33 });
+          this.metadataRetryAt = Date.now() + 30 * 60 * 1000;
+          if (required) throw new Error('Last.fm Pro required (33)');
+          return null;
+        }
+        if (!res.ok) {
+          if (required) throw new Error('Last.fm request failed');
+          return null;
+        }
         if (json?.error) {
           console.debug(`[LastFmService] API error for ${method}:`, safeMessage(json.message));
           if (required && Number(json.error) !== 6)

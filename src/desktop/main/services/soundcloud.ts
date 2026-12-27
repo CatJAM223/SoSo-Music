@@ -1,3 +1,11 @@
+import { fetchSoundCloudArtist, fetchSoundCloudDiscography } from './soundcloudArtistCatalog.ts';
+import type {
+  SoundCloudPage,
+  SoundCloudTrack,
+  SoundCloudPlaylist,
+  SoundCloudUser,
+  SoundCloudTranscoding,
+} from '../../../shared/types/soundcloud.ts';
 import { recordResolvedAlias } from './recordingCatalog.ts';
 import {
   assertStreamResolveActive,
@@ -16,7 +24,6 @@ import {
 } from '../../../shared/utils/streamResolveError.ts';
 import { matchesImportedRecording } from '../../../shared/utils/recordingIdentity.ts';
 import type {
-  Album,
   Artist,
   ArtistDetails,
   AutocompleteSuggestion,
@@ -25,11 +32,16 @@ import type {
   Track,
 } from '../../../shared/types/index.ts';
 import { normalizeText } from '../../../shared/utils/artistParser.ts';
+import { BoundedMap } from '../../../shared/utils/boundedCache.ts';
 import { fixMojibake } from '../../../shared/utils/formatters.ts';
 import { withSoundCloudClientId } from '../../../shared/utils/soundcloudUrl.ts';
 import { SoundCloudTransport } from './soundcloudTransport.ts';
 import { cleanDiscoveryTracks } from '../../../shared/utils/discoveryTracks.ts';
-import { getGenreSearchConfig, trackHasGenreTag } from '../../../shared/utils/genreSearch.ts';
+import {
+  listGenres,
+  getGenreSearchConfig,
+  trackHasGenreTag,
+} from '../../../shared/utils/genreSearch.ts';
 import { isYouTubeAudioStreamUrl } from '../../../shared/utils/audioUrlValidator.ts';
 import { PlaybackLogger } from './playbackLogger.ts';
 import {
@@ -38,8 +50,7 @@ import {
   extractPlaylistCover,
   fetchSoundCloudPlaylistTrackDetails,
   hydrateSoundCloudPlaylistTracks,
-  transformSCTrack,
-  isValidTrackForArtist,
+  transformSCTracks,
 } from '../../../shared/services/parsers/soundCloudParser.ts';
 
 export class SoundCloudService {
@@ -47,58 +58,38 @@ export class SoundCloudService {
   private static genreChartRequests = new Map<string, Promise<Track[]>>();
   private static pendingStreams = new Map<string, Promise<string>>();
   private static unavailableStreams = new Map<string, number>();
-  // Cache with TTL: Map<key, { value: any, expiresAt: number }>
-  private static cache = new Map<string, { value: any; expiresAt: number }>();
-  private static MAX_CACHE_SIZE = 500;
-  private static CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-
-  // Client IDs are loaded from env var (injected by Vite at build time).
-  // Fallback to empty string forces runtime key discovery via getSoundCloudKey().
-  // Never hardcode real keys in source — rotate them in .env.local instead.
-  private static scClientId: string =
-    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SC_CLIENT_ID) || '';
-  private static lastKeyFetch = 0; // force fetch on first use when no env key
-
-  private static customProxyUrl: string = '';
-
-  static setCustomProxy(url: string) {
-    this.customProxyUrl = (url || '').trim();
-  }
-
-  /** TTL-aware cache write: evicts expired entries before falling back to LRU eviction. */
-  private static setCache(key: string, value: any): void {
-    const now = Date.now();
-    // First pass: evict all expired entries (free space without losing valid data)
-    for (const [k, entry] of this.cache.entries()) {
-      if (now >= entry.expiresAt) {
-        this.cache.delete(k);
-      }
+  private static readonly MAX_CACHE_SIZE = 500;
+  private static readonly cache = new BoundedMap<
+    string,
+    {
+      value: { data: Track[]; total: number };
+      expiresAt: number;
     }
-    // Second pass: LRU eviction if still at capacity
-    if (this.cache.size >= this.MAX_CACHE_SIZE) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest !== undefined) this.cache.delete(oldest);
-    }
-    this.cache.set(key, { value, expiresAt: now + this.CACHE_TTL_MS });
-  }
+  >(
+    this.MAX_CACHE_SIZE,
+    (entry) => entry.expiresAt,
+    () => Date.now(),
+  );
+
+  private static scClientId = globalThis.process?.env.VITE_SC_CLIENT_ID || '';
+  private static lastKeyFetch = 0;
 
   /**
    * Network fetcher for SoundCloud API endpoints
    */
-  private static async fetchWithRelay(
+  private static async fetchProviderJson<T>(
     endpoint: string,
     isRetry: boolean = false,
     retryTransient: boolean = false,
     signal?: AbortSignal,
     onStatus?: (status: number) => void,
     strict = retryTransient,
-  ): Promise<any> {
+  ): Promise<T | null> {
     const currentEndpoint = this.scClientId
       ? withSoundCloudClientId(endpoint, this.scClientId)
       : endpoint;
-    return SoundCloudTransport.fetchJson(
+    return SoundCloudTransport.fetchJson<T>(
       currentEndpoint,
-      this.customProxyUrl,
       () => this.getSoundCloudKey(true),
       isRetry,
       retryTransient,
@@ -194,10 +185,7 @@ export class SoundCloudService {
       console.debug('[SoundCloudService] Failed to scrape public client_id:', e);
     }
 
-    const envKey =
-      (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SC_CLIENT_ID) ||
-      (typeof process !== 'undefined' && process.env?.VITE_SC_CLIENT_ID) ||
-      '';
+    const envKey = globalThis.process?.env.VITE_SC_CLIENT_ID;
     if (envKey) {
       this.scClientId = envKey;
       this.lastKeyFetch = now;
@@ -206,13 +194,6 @@ export class SoundCloudService {
 
     this.lastKeyFetch = 0;
     return this.scClientId || '';
-  }
-
-  /**
-   * Converts SoundCloud API item into normalized SoSo Music Track model
-   */
-  public static transformSCTrack(item: any): Track | null {
-    return transformSCTrack(item);
   }
 
   /**
@@ -229,32 +210,28 @@ export class SoundCloudService {
 
     const cacheKey = `search:${cleanQ}:${limit}`;
     const cached = this.cache.get(cacheKey);
-    if (cached && Date.now() < cached.expiresAt) {
-      return cached.value;
-    }
+    if (cached) return cached.value;
 
     signal?.throwIfAborted();
     try {
       const clientId = await streamShared(() => this.getSoundCloudKey());
       const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(cleanQ)}&client_id=${clientId}&limit=${limit}`;
       const json = await streamWait(
-        this.fetchWithRelay(url, false, false, signal, undefined, true),
+        this.fetchProviderJson<SoundCloudPage<SoundCloudTrack>>(
+          url,
+          false,
+          false,
+          signal,
+          undefined,
+          true,
+        ),
       );
       // A failed request is not an authoritative empty catalog; allow the next search to recover.
       if (!Array.isArray(json?.collection)) throw createStreamResolveError('provider');
 
-      const items: any[] = json.collection;
-      const tracks: Track[] = [];
-
-      for (const item of items) {
-        const transformed = this.transformSCTrack(item);
-        if (transformed) {
-          tracks.push(transformed);
-        }
-      }
-
+      const tracks = transformSCTracks(json.collection);
       const result = { data: tracks, total: json?.total_results || tracks.length };
-      this.setCache(cacheKey, result);
+      this.cache.set(cacheKey, { value: result, expiresAt: Date.now() + 60 * 60 * 1000 });
       return result;
     } catch (e) {
       assertStreamResolveActive();
@@ -270,13 +247,13 @@ export class SoundCloudService {
     if (!allowed.has(playlistSlug)) throw new Error('Unknown SoundCloud chart');
     const cacheKey = `published-chart:us:${playlistSlug}`;
     const cached = this.cache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    if (cached) return cached.value.data;
     const pending = this.genreChartRequests.get(playlistSlug);
     if (pending) return pending;
     const request = (async () => {
       const clientId = await this.getSoundCloudKey();
       const permalink = `https://soundcloud.com/music-charts-us/sets/${playlistSlug}`;
-      const playlist = await this.fetchWithRelay(
+      const playlist = await this.fetchProviderJson<SoundCloudPlaylist>(
         `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(permalink)}&client_id=${clientId}`,
       );
       // A matching title alone cannot establish the provenance of a chart.
@@ -291,15 +268,17 @@ export class SoundCloudService {
       )
         throw new Error('SoundCloud chart is unavailable');
       const details = await fetchSoundCloudPlaylistTrackDetails(playlist.tracks, (ids) =>
-        this.fetchWithRelay(
+        this.fetchProviderJson<SoundCloudTrack[]>(
           `https://api-v2.soundcloud.com/tracks?ids=${ids.join('%2C')}&client_id=${clientId}`,
         ),
       );
       // Hydrate in playlist order. A chart is not an album: preserve each song's own release.
       const tracks = hydrateSoundCloudPlaylistTracks(playlist.tracks, details);
       if (tracks.length) {
-        this.setCache(cacheKey, tracks);
-        this.cache.set(cacheKey, { value: tracks, expiresAt: Date.now() + 5 * 60 * 1000 });
+        this.cache.set(cacheKey, {
+          value: { data: tracks, total: tracks.length },
+          expiresAt: Date.now() + 5 * 60 * 1000,
+        });
       }
       return tracks;
     })();
@@ -312,205 +291,8 @@ export class SoundCloudService {
     }
   }
 
-  /**
-   * Predefined genres with SoundCloud artwork and descriptions
-   */
   public static async getGenres(): Promise<{ data: Genre[] }> {
-    const genres: Genre[] = [
-      {
-        id: 1,
-        name: 'Phonk & Drift',
-        picture_medium: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&q=80',
-      },
-      {
-        id: 2,
-        name: 'Hip-Hop & Rap',
-        picture_medium: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&q=80',
-      },
-      {
-        id: 3,
-        name: 'Русский Рэп & Хип-Хоп',
-        picture_medium: 'https://images.unsplash.com/photo-1571266028243-3716f02d2d2e?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1571266028243-3716f02d2d2e?w=800&q=80',
-      },
-      {
-        id: 4,
-        name: 'Hyperpop & Glitchcore',
-        picture_medium: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=800&q=80',
-      },
-      {
-        id: 5,
-        name: 'Dance & EDM',
-        picture_medium: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&q=80',
-      },
-      {
-        id: 6,
-        name: 'Поп-музыка',
-        picture_medium: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&q=80',
-      },
-      {
-        id: 7,
-        name: 'Русская Поп-музыка',
-        picture_medium: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=800&q=80',
-      },
-      {
-        id: 8,
-        name: 'Рок & Альтернатива',
-        picture_medium: 'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=800&q=80',
-      },
-      {
-        id: 9,
-        name: 'Русский Рок',
-        picture_medium: 'https://images.unsplash.com/photo-1464375117522-1311d6a5b81f?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1464375117522-1311d6a5b81f?w=800&q=80',
-      },
-      {
-        id: 10,
-        name: 'Метал & Кор',
-        picture_medium: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&q=80',
-      },
-      {
-        id: 11,
-        name: 'Lo-Fi Beats & Chill',
-        picture_medium: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=800&q=80',
-      },
-      {
-        id: 12,
-        name: 'House & Deep House',
-        picture_medium: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=800&q=80',
-      },
-      {
-        id: 13,
-        name: 'Techno & Rave',
-        picture_medium: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&q=80',
-      },
-      {
-        id: 14,
-        name: 'Synthwave & 80s',
-        picture_medium: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=800&q=80',
-      },
-      {
-        id: 15,
-        name: 'Инди & Пост-панк',
-        picture_medium: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&q=80',
-      },
-      {
-        id: 16,
-        name: 'Russian Doomer & Тоска',
-        picture_medium: 'https://images.unsplash.com/photo-1571266028243-3716f02d2d2e?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1571266028243-3716f02d2d2e?w=800&q=80',
-      },
-      {
-        id: 17,
-        name: 'R&B & Soul',
-        picture_medium: 'https://images.unsplash.com/photo-1445985543468-39086c88ff67?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1445985543468-39086c88ff67?w=800&q=80',
-      },
-      {
-        id: 18,
-        name: 'Trap & Drill',
-        picture_medium: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&q=80',
-      },
-      {
-        id: 19,
-        name: 'K-Pop & Asian Pop',
-        picture_medium: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=800&q=80',
-      },
-      {
-        id: 20,
-        name: 'Drum & Bass / Jungle',
-        picture_medium: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&q=80',
-      },
-      {
-        id: 21,
-        name: 'Cyberpunk & Midtempo',
-        picture_medium: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=800&q=80',
-      },
-      {
-        id: 22,
-        name: 'Акустика & Инди-фолк',
-        picture_medium: 'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=800&q=80',
-      },
-      {
-        id: 23,
-        name: 'Dubstep & Bass Drop',
-        picture_medium: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&q=80',
-      },
-      {
-        id: 24,
-        name: 'Jazz & Smooth Blues',
-        picture_medium: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&q=80',
-      },
-      {
-        id: 25,
-        name: 'Неоклассика & Piano',
-        picture_medium: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=800&q=80',
-      },
-      {
-        id: 26,
-        name: 'Reggae & Dub Roots',
-        picture_medium: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=800&q=80',
-      },
-      {
-        id: 27,
-        name: 'Hardstyle & Rawstyle',
-        picture_medium: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800&q=80',
-      },
-      {
-        id: 28,
-        name: 'Punk Rock & Поп-панк',
-        picture_medium: 'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=800&q=80',
-      },
-      {
-        id: 29,
-        name: 'Witch House & Darkwave',
-        picture_medium: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=800&q=80',
-      },
-      {
-        id: 30,
-        name: 'Cloud Rap & Sad Trap',
-        picture_medium: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800&q=80',
-      },
-      {
-        id: 31,
-        name: 'Shoegaze & Dream Pop',
-        picture_medium: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800&q=80',
-      },
-      {
-        id: 32,
-        name: 'Eurodance 90s',
-        picture_medium: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=500&q=80',
-        picture_big: 'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=800&q=80',
-      },
-    ];
-    return { data: genres };
+    return { data: listGenres() };
   }
 
   /**
@@ -558,8 +340,8 @@ export class SoundCloudService {
       const userUrl = `https://api-v2.soundcloud.com/search/users?q=${encodeURIComponent(cleanQ)}&client_id=${clientId}&limit=2`;
 
       const [trackSettled, userSettled] = await Promise.allSettled([
-        this.fetchWithRelay(trackUrl),
-        this.fetchWithRelay(userUrl),
+        this.fetchProviderJson<SoundCloudPage<SoundCloudTrack>>(trackUrl),
+        this.fetchProviderJson<SoundCloudPage<SoundCloudUser>>(userUrl),
       ]);
 
       const suggestions: AutocompleteSuggestion[] = [];
@@ -581,14 +363,13 @@ export class SoundCloudService {
       }
 
       // Track suggestions
-      const items: any[] =
+      const items =
         trackSettled.status === 'fulfilled' && Array.isArray(trackSettled.value?.collection)
           ? trackSettled.value.collection
           : [];
 
-      for (const item of items) {
-        const track = this.transformSCTrack(item);
-        if (!track || track.playbackUnavailable) continue;
+      for (const track of transformSCTracks(items)) {
+        if (track.playbackUnavailable) continue;
         suggestions.push({
           id: track.id,
           title: track.title,
@@ -603,8 +384,11 @@ export class SoundCloudService {
       // If fewer than 5 items, add query text suggestions
       if (suggestions.length < 5) {
         const queryUrl = `https://api-v2.soundcloud.com/search/queries?q=${encodeURIComponent(cleanQ)}&client_id=${clientId}&limit=5`;
-        const qJson = await this.fetchWithRelay(queryUrl);
-        const qItems: any[] = qJson?.collection || [];
+        const qJson =
+          await this.fetchProviderJson<SoundCloudPage<{ query?: string; output?: string }>>(
+            queryUrl,
+          );
+        const qItems = qJson?.collection || [];
         for (const q of qItems) {
           const text = q.query || q.output;
           if (text && !suggestions.some((s) => s.title.toLowerCase() === text.toLowerCase())) {
@@ -638,7 +422,7 @@ export class SoundCloudService {
   }
 
   private static async resolveStreamFromTranscodings(
-    transcodings: any[],
+    transcodings: SoundCloudTranscoding[],
     clientId: string,
     attempted = new Set<string>(),
     fullDuration = 0,
@@ -687,7 +471,9 @@ export class SoundCloudService {
         attempted.add(endpointKey);
         const sep = tc.url.includes('?') ? '&' : '?';
         const streamEndpoint = `${tc.url}${sep}client_id=${clientId}`;
-        const streamJson = await streamWait(this.fetchWithRelay(streamEndpoint, false, true));
+        const streamJson = await streamWait(
+          this.fetchProviderJson<{ url?: string }>(streamEndpoint, false, true),
+        );
         if (
           streamJson?.url &&
           typeof streamJson.url === 'string' &&
@@ -720,13 +506,13 @@ export class SoundCloudService {
    * Resolves direct high quality audio CDN stream URL from track
    */
   public static async getFullStreamUrl(
-    track: Track,
+    track: Track & { forDownload?: boolean },
     options: StreamResolveOptions = {},
   ): Promise<string> {
     assertStreamResolveActive();
     if (!track) return '';
     const id = String(track.id || track.preview || track.title);
-    const fresh = !!options.forceRefresh || !!(track as any).forDownload;
+    const fresh = !!options.forceRefresh || !!track.forDownload;
     if (fresh) this.unavailableStreams.delete(id);
     else if ((this.unavailableStreams.get(id) || 0) > Date.now()) return '';
     const key = id + (fresh ? ':fresh' : ':normal');
@@ -753,7 +539,7 @@ export class SoundCloudService {
   }
 
   private static async resolveFullStreamUrl(
-    track: Track,
+    track: Track & { forDownload?: boolean },
     options: StreamResolveOptions,
     recoverMissing = true,
   ): Promise<string> {
@@ -765,7 +551,7 @@ export class SoundCloudService {
 
     // Downloads always resolve a fresh URL — signed CDN links cached for
     // playback may already be expired, which yields 403 XML instead of audio.
-    const bypassCache = !!(track as any).forDownload || !!options.forceRefresh;
+    const bypassCache = !!track.forDownload || !!options.forceRefresh;
 
     // If stream URL is already resolved and fresh
     const now = Date.now();
@@ -819,14 +605,20 @@ export class SoundCloudService {
         const trackEndpoint = `https://api-v2.soundcloud.com/tracks/${numericId}?client_id=${clientId}`;
         let metadataStatus = 0;
         const trackJson = await streamWait(
-          this.fetchWithRelay(trackEndpoint, false, true, undefined, (status) => {
-            metadataStatus = status;
-          }),
+          this.fetchProviderJson<SoundCloudTrack>(
+            trackEndpoint,
+            false,
+            true,
+            undefined,
+            (status) => {
+              metadataStatus = status;
+            },
+          ),
         );
         if (metadataStatus === 404 || metadataStatus === 410) {
           if (
             recoverMissing &&
-            !(track as any).forDownload &&
+            !track.forDownload &&
             Number.isFinite(track.duration) &&
             track.duration > 0
           ) {
@@ -847,7 +639,7 @@ export class SoundCloudService {
                   this.resolveFullStreamUrl(candidate, options, false),
                 );
                 if (!replacement) continue;
-                recordResolvedAlias(track, candidate);
+                await recordResolvedAlias(track, candidate);
                 if (this.streamCache.size >= this.MAX_CACHE_SIZE)
                   this.streamCache.delete(this.streamCache.keys().next().value!);
                 this.streamCache.set(cacheKey, {
@@ -877,7 +669,7 @@ export class SoundCloudService {
           Number(trackJson?.full_duration) || 0,
           Number(trackJson?.duration) || 0,
         );
-        const transcodings: any[] = trackJson?.media?.transcodings || [];
+        const transcodings = trackJson?.media?.transcodings || [];
 
         const streamUrl = await streamWait(
           this.resolveStreamFromTranscodings(
@@ -915,7 +707,9 @@ export class SoundCloudService {
       ) {
         const sep = track.preview.includes('?') ? '&' : '?';
         const streamEndpoint = `${track.preview}${sep}client_id=${clientId}`;
-        const streamJson = await streamWait(this.fetchWithRelay(streamEndpoint, false, true));
+        const streamJson = await streamWait(
+          this.fetchProviderJson<{ url?: string }>(streamEndpoint, false, true),
+        );
         if (
           streamJson?.url &&
           typeof streamJson.url === 'string' &&
@@ -982,14 +776,13 @@ export class SoundCloudService {
     try {
       const clientId = await this.getSoundCloudKey();
       const url = `https://api-v2.soundcloud.com/tracks/${rawId}/related?client_id=${clientId}&limit=${limit}`;
-      const json = await this.fetchWithRelay(url, false, false, signal);
-      const items: any[] = json?.collection || [];
-      const tracks: Track[] = [];
-      for (const item of items) {
-        const transformed = this.transformSCTrack(item);
-        if (transformed) tracks.push(transformed);
-      }
-      return tracks;
+      const json = await this.fetchProviderJson<SoundCloudPage<SoundCloudTrack>>(
+        url,
+        false,
+        false,
+        signal,
+      );
+      return Array.isArray(json?.collection) ? transformSCTracks(json.collection) : [];
     } catch (e) {
       signal?.throwIfAborted();
       console.error('[SoundCloudService] getRelatedTracks error:', e);
@@ -1007,13 +800,20 @@ export class SoundCloudService {
       const clientId = await streamShared(() => this.getSoundCloudKey());
       const endpoint = `https://api-v2.soundcloud.com/search/users?q=${encodeURIComponent(query.trim())}&client_id=${clientId}&limit=${limit}`;
       const json = await streamWait(
-        this.fetchWithRelay(endpoint, false, false, undefined, undefined, true),
+        this.fetchProviderJson<SoundCloudPage<SoundCloudUser>>(
+          endpoint,
+          false,
+          false,
+          undefined,
+          undefined,
+          true,
+        ),
       );
       if (!Array.isArray(json?.collection)) throw createStreamResolveError('provider');
-      const items: any[] = json?.collection || [];
-      return items.map((u: any) => {
+      const items = json?.collection || [];
+      return items.map((u) => {
         const rawAvatar = u.avatar_url || '';
-        const hdAvatar = this.toSoundCloudHdCover(rawAvatar);
+        const hdAvatar = toSoundCloudHdCover(rawAvatar);
         return {
           id: `sc_art_${u.id}`,
           name: u.username,
@@ -1037,439 +837,31 @@ export class SoundCloudService {
     if (!/^\d+$/.test(userId)) return [];
     const clientId = await streamShared(() => this.getSoundCloudKey());
     const result = await streamWait(
-      this.fetchWithRelay(
+      this.fetchProviderJson<SoundCloudPage<SoundCloudTrack>>(
         `https://api-v2.soundcloud.com/users/${userId}/toptracks?client_id=${clientId}&limit=12`,
       ),
     );
     return Array.isArray(result?.collection)
-      ? result.collection
-          .map((item: unknown) => this.transformSCTrack(item))
-          .filter((track: Track | null): track is Track => !!track && !track.playbackUnavailable)
+      ? transformSCTracks(result.collection).filter((track) => !track.playbackUnavailable)
       : [];
   }
 
-  /**
-   * Converts any SoundCloud artwork/avatar URL variant to high definition 500x500
-   */
-  public static toSoundCloudHdCover(url?: string | null): string {
-    return toSoundCloudHdCover(url);
-  }
-
-  /**
-   * Resolves HD artwork for a playlist/album by inspecting direct artwork,
-   * tracks artwork, user avatar, and fallback avatar.
-   */
-  public static extractPlaylistCover(p: any, fallbackUserAvatar?: string): string {
-    return extractPlaylistCover(p, fallbackUserAvatar);
-  }
-
-  /**
-   * Get SoundCloud Artist details, top tracks and playlists/albums
-   */
-  public static async getArtist(
+  private static readonly catalog = {
+    key: () => this.getSoundCloudKey(),
+    fetch: <T>(endpoint: string) => this.fetchProviderJson<T>(endpoint),
+    artist: (id: string | number, name: string) => this.getArtist(id, name),
+  };
+  public static getArtist(
     idOrName: string | number,
     expectedArtistName?: string,
   ): Promise<ArtistDetails | null> {
-    if (!idOrName) return null;
-    const query = String(idOrName).trim();
-    const cleanUserQuery = query
-      .replace(/^sc_art_/i, '')
-      .replace(/^sc_/i, '')
-      .trim();
-    const numericName = /^\d+$/.test(query) && query === expectedArtistName?.trim();
-
-    try {
-      const clientId = await this.getSoundCloudKey();
-      let userData: any = null;
-
-      if (/^\d+$/.test(cleanUserQuery) && !numericName) {
-        userData = await this.fetchWithRelay(
-          `https://api-v2.soundcloud.com/users/${cleanUserQuery}?client_id=${clientId}`,
-        );
-        // If numeric user ID belongs to a third-party uploader/reposter rather than the expected artist,
-        // discard it and search for the real artist by name.
-        if (userData && expectedArtistName) {
-          const fetchedUsername = userData.username || '';
-          const normFetched = normalizeText(fetchedUsername);
-          const normExpected = normalizeText(expectedArtistName);
-          if (
-            normFetched !== normExpected &&
-            !isValidTrackForArtist(
-              { title: '', artist: { name: fetchedUsername } } as Track,
-              expectedArtistName,
-            )
-          ) {
-            console.debug(
-              `[SoundCloudService] Numeric user ${cleanUserQuery} ("${fetchedUsername}") does not match expected artist "${expectedArtistName}". Falling back to search.`,
-            );
-            userData = null;
-          }
-        }
-      }
-
-      if (!userData) {
-        const searchQuery = (expectedArtistName || cleanUserQuery).trim();
-        const searchJson = await this.fetchWithRelay(
-          `https://api-v2.soundcloud.com/search/users?q=${encodeURIComponent(searchQuery)}&client_id=${clientId}&limit=10`,
-        );
-        const users: any[] = (searchJson?.collection || []).filter((user: any) => {
-          const name = fixMojibake(user.username || '');
-          return numericName
-            ? name.trim() === searchQuery
-            : isValidTrackForArtist({ title: '', artist: { name } } as Track, searchQuery);
-        });
-        if (users.length > 0) {
-          const cleanLower = searchQuery.toLowerCase().trim();
-          users.sort((a, b) => {
-            const aExact = a.username?.toLowerCase().trim() === cleanLower ? 1 : 0;
-            const bExact = b.username?.toLowerCase().trim() === cleanLower ? 1 : 0;
-            if (aExact !== bExact) return bExact - aExact;
-            const aScore =
-              (a.followers_count || 0) + ((a.track_count || 0) + (a.playlist_count || 0)) * 50;
-            const bScore =
-              (b.followers_count || 0) + ((b.track_count || 0) + (b.playlist_count || 0)) * 50;
-            return bScore - aScore;
-          });
-          userData = users[0];
-        }
-      }
-
-      if (!userData || !userData.id) return null;
-
-      const rawAvatar = userData.avatar_url || '';
-      const hdAvatar = this.toSoundCloudHdCover(rawAvatar);
-
-      const artist: Artist = {
-        id: `sc_art_${userData.id}`,
-        name: userData.username,
-        picture: hdAvatar || rawAvatar,
-        picture_medium: hdAvatar || rawAvatar,
-        picture_big: hdAvatar || rawAvatar,
-        picture_xl: hdAvatar || rawAvatar,
-        nb_album: userData.playlist_count || 0,
-        nb_fan: userData.followers_count || 0,
-        source: 'soundcloud',
-      };
-
-      // Fetch tracks, toptracks, albums, playlists, and related artists (from GooseOb/music_plr)
-      const [tracksRes, topTracksRes, albumsRes, playlistsRes, playlistsNoAlbumsRes, relatedRes] =
-        await Promise.allSettled([
-          this.fetchWithRelay(
-            `https://api-v2.soundcloud.com/users/${userData.id}/tracks?client_id=${clientId}&limit=50`,
-          ),
-          this.fetchWithRelay(
-            `https://api-v2.soundcloud.com/users/${userData.id}/toptracks?client_id=${clientId}&limit=50`,
-          ),
-          this.fetchCollectionPages(
-            `https://api-v2.soundcloud.com/users/${userData.id}/albums?client_id=${clientId}&limit=50`,
-          ),
-          this.fetchCollectionPages(
-            `https://api-v2.soundcloud.com/users/${userData.id}/playlists?client_id=${clientId}&limit=50`,
-          ),
-          this.fetchCollectionPages(
-            `https://api-v2.soundcloud.com/users/${userData.id}/playlists_without_albums?client_id=${clientId}&limit=50`,
-          ),
-          this.fetchWithRelay(
-            `https://api-v2.soundcloud.com/users/${userData.id}/relatedartists?client_id=${clientId}&limit=10`,
-          ),
-        ]);
-
-      const rawTopTracks =
-        topTracksRes.status === 'fulfilled' ? topTracksRes.value?.collection || [] : [];
-      const rawNormalTracks =
-        tracksRes.status === 'fulfilled' ? tracksRes.value?.collection || [] : [];
-      // Prioritize actual top tracks, falling back to chronological tracks
-      const rawTracks = rawTopTracks.length > 0 ? rawTopTracks : rawNormalTracks;
-      const rawAlbums = albumsRes.status === 'fulfilled' ? albumsRes.value?.collection || [] : [];
-      const rawPlaylists =
-        playlistsRes.status === 'fulfilled' ? playlistsRes.value?.collection || [] : [];
-      const rawPlaylistsNoAlbums =
-        playlistsNoAlbumsRes.status === 'fulfilled'
-          ? playlistsNoAlbumsRes.value?.collection || []
-          : [];
-
-      const allRawCollections = [...rawAlbums, ...rawPlaylists, ...rawPlaylistsNoAlbums];
-      const seenAlbumIds = new Set<string | number>();
-      const albums: Album[] = [];
-      const trackIdToAlbumMap = new Map<
-        string | number,
-        { id: number | string; title: string; cover: string }
-      >();
-
-      for (const p of allRawCollections) {
-        if (!p || !p.id || seenAlbumIds.has(p.id)) continue;
-
-        // Skip reposted playlists of other users
-        const isOwner = !p.user_id || p.user_id === userData.id || p.user?.id === userData.id;
-        if (!isOwner) continue;
-
-        seenAlbumIds.add(p.id);
-
-        const cover = this.extractPlaylistCover(p, hdAvatar || rawAvatar);
-        const albumTitle = fixMojibake(p.title) || 'Album';
-
-        const trkCount = p.track_count || (p.tracks ? p.tracks.length : 0);
-        const rawSetType = (p.set_type || '').toLowerCase();
-        let recordType: 'album' | 'ep' | 'single' | 'compilation' = 'album';
-        if (rawSetType === 'ep' || (trkCount >= 2 && trkCount <= 5)) {
-          recordType = 'ep';
-        } else if (rawSetType === 'single' || trkCount === 1) {
-          recordType = 'single';
-        } else if (rawSetType === 'compilation') {
-          recordType = 'compilation';
-        } else if (rawSetType === 'album' || p.is_album) {
-          recordType = 'album';
-        }
-
-        albums.push({
-          id: p.id,
-          title: albumTitle,
-          cover: cover,
-          cover_medium: cover,
-          cover_big: cover,
-          cover_xl: cover,
-          release_date: p.release_date || p.created_at,
-          record_type: recordType,
-          track_count: trkCount,
-          artist: {
-            id: artist.id,
-            name: artist.name,
-          },
-        });
-
-        // Map tracks inside this album (both number and string keys)
-        for (const trk of p.tracks || []) {
-          if (trk?.id) {
-            trackIdToAlbumMap.set(trk.id, { id: p.id, title: albumTitle, cover });
-            trackIdToAlbumMap.set(String(trk.id), { id: p.id, title: albumTitle, cover });
-          }
-        }
-      }
-
-      // Sort albums newest first
-      albums.sort((a, b) => {
-        const dateA = a.release_date ? new Date(a.release_date).getTime() : 0;
-        const dateB = b.release_date ? new Date(b.release_date).getTime() : 0;
-        return dateB - dateA;
-      });
-
-      const topTracks: Track[] = [];
-      for (const item of rawTracks) {
-        const transformed = this.transformSCTrack(item);
-        if (transformed) {
-          // If track doesn't have an album or has default 'Single', resolve it from the artist's albums!
-          if (!transformed.album?.title || transformed.album.title === 'Single') {
-            const rawId = Number(String(transformed.id).replace(/^sc_/i, ''));
-            const matchedAlb =
-              trackIdToAlbumMap.get(transformed.id) || trackIdToAlbumMap.get(rawId);
-
-            if (matchedAlb) {
-              transformed.album = {
-                id: matchedAlb.id,
-                title: matchedAlb.title,
-                cover: matchedAlb.cover || transformed.album?.cover,
-                cover_medium: matchedAlb.cover || transformed.album?.cover_medium,
-                cover_big: matchedAlb.cover || transformed.album?.cover_big,
-                cover_xl: matchedAlb.cover || transformed.album?.cover_xl,
-              };
-            }
-          }
-          topTracks.push(transformed);
-        }
-      }
-
-      const similarArtists: {
-        id: string | number;
-        name: string;
-        picture?: string;
-        stat?: string;
-      }[] = [];
-      if (relatedRes.status === 'fulfilled' && Array.isArray(relatedRes.value?.collection)) {
-        for (const rel of relatedRes.value.collection) {
-          if (!rel || !rel.username) continue;
-          similarArtists.push({
-            id: `sc_art_${rel.id}`,
-            name: rel.username,
-            picture: toSoundCloudHdCover(rel.avatar_url),
-            stat: rel.followers_count ? `${rel.followers_count} подписчиков` : undefined,
-          });
-        }
-      }
-
-      return {
-        artist,
-        topTracks,
-        albums,
-        similarArtists: similarArtists.slice(0, 10),
-      };
-    } catch (e) {
-      console.error('[SoundCloudService] getArtist error:', e);
-      return null;
-    }
+    return fetchSoundCloudArtist(this.catalog, idOrName, expectedArtistName);
   }
-
-  /**
-   * Get all tracks for an artist on SoundCloud with album resolution
-   */
-  public static async getArtistAllTracks(
+  public static getArtistAllTracks(
     artistId: string | number,
     artistName: string,
   ): Promise<Track[]> {
-    const tracksMap = new Map<string, Track>();
-    const cleanUserId = String(artistId)
-      .replace(/^sc_art_/i, '')
-      .replace(/^sc_/i, '')
-      .trim();
-
-    let numericUserId = /^\d+$/.test(cleanUserId) ? cleanUserId : null;
-    if (!numericUserId) {
-      try {
-        const artistDetails = await this.getArtist(artistId, artistName);
-        if (artistDetails?.artist?.id) {
-          const resolvedId = String(artistDetails.artist.id)
-            .replace(/^sc_art_/i, '')
-            .replace(/^sc_/i, '')
-            .trim();
-          if (/^\d+$/.test(resolvedId)) {
-            numericUserId = resolvedId;
-          }
-        }
-      } catch (err) {
-        console.debug('[SoundCloudService] getArtistAllTracks user resolution error:', err);
-      }
-    }
-
-    try {
-      const clientId = await this.getSoundCloudKey();
-      const promises: Promise<any>[] = [];
-
-      if (numericUserId) {
-        promises.push(
-          this.fetchCollectionPages(
-            `https://api-v2.soundcloud.com/users/${numericUserId}/tracks?client_id=${clientId}&limit=100`,
-          ),
-        );
-        promises.push(
-          this.fetchCollectionPages(
-            `https://api-v2.soundcloud.com/users/${numericUserId}/albums?client_id=${clientId}&limit=50`,
-          ),
-        );
-        promises.push(
-          this.fetchCollectionPages(
-            `https://api-v2.soundcloud.com/users/${numericUserId}/playlists?client_id=${clientId}&limit=50`,
-          ),
-        );
-      }
-      if (artistName) {
-        promises.push(
-          this.fetchWithRelay(
-            `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(artistName)}&client_id=${clientId}&limit=50`,
-          ),
-        );
-      }
-
-      const results = await Promise.allSettled(promises);
-      const trackIdToAlbumMap = new Map<
-        string | number,
-        { id: number | string; title: string; cover: string }
-      >();
-
-      const releaseTracks: any[] = [];
-      // First extract album/playlist track associations
-      for (const res of results) {
-        if (res.status === 'fulfilled' && Array.isArray(res.value?.collection)) {
-          for (const item of res.value.collection) {
-            if (
-              Array.isArray(item.tracks) &&
-              item.tracks.length > 0 &&
-              item.title &&
-              (!item.user?.id || !numericUserId || String(item.user.id) === numericUserId)
-            ) {
-              releaseTracks.push(...item.tracks);
-              const albumTitle = fixMojibake(item.title);
-              const cover = this.extractPlaylistCover(item, item.user?.avatar_url);
-              for (const trk of item.tracks) {
-                if (trk?.id) {
-                  if (!trackIdToAlbumMap.has(trk.id))
-                    trackIdToAlbumMap.set(trk.id, { id: item.id, title: albumTitle, cover });
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // Album pages may contain recordings absent from the public user-track feed.
-      const full = await fetchSoundCloudPlaylistTrackDetails(releaseTracks, (ids) =>
-        this.fetchWithRelay(
-          `https://api-v2.soundcloud.com/tracks?ids=${ids.join(',')}&client_id=${clientId}`,
-        ),
-      );
-      const hydrated = releaseTracks
-        .map((item) => (item?.title ? item : full.get(String(item?.id))))
-        .filter(Boolean);
-      results.push({ status: 'fulfilled', value: { collection: hydrated } });
-
-      // Now process all tracks and assign real albums
-      for (const res of results) {
-        if (res.status === 'fulfilled' && Array.isArray(res.value?.collection)) {
-          for (const item of res.value.collection) {
-            if (item.kind === 'playlist') continue;
-            const transformed = this.transformSCTrack(item);
-            if (
-              transformed &&
-              transformed.id &&
-              !tracksMap.has(String(transformed.id)) &&
-              (!artistName ||
-                isValidTrackForArtist(transformed, artistName) ||
-                (!!numericUserId && String(item.user?.id ?? item.user_id ?? '') === numericUserId))
-            ) {
-              if (!transformed.album?.title || transformed.album.title === 'Single') {
-                const rawId = Number(String(transformed.id).replace(/^sc_/i, ''));
-                const matchedAlb =
-                  trackIdToAlbumMap.get(transformed.id) || trackIdToAlbumMap.get(rawId);
-
-                if (matchedAlb) {
-                  transformed.album = {
-                    id: matchedAlb.id,
-                    title: matchedAlb.title,
-                    cover: matchedAlb.cover || transformed.album?.cover,
-                    cover_medium: matchedAlb.cover || transformed.album?.cover_medium,
-                    cover_big: matchedAlb.cover || transformed.album?.cover_big,
-                    cover_xl: matchedAlb.cover || transformed.album?.cover_xl,
-                  };
-                }
-              }
-              tracksMap.set(String(transformed.id), transformed);
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.error('[SoundCloudService] getArtistAllTracks error:', e);
-    }
-
-    return Array.from(tracksMap.values());
-  }
-
-  /** Follow provider pagination without allowing repeated pages or arbitrary relay destinations. */
-  private static async fetchCollectionPages(endpoint: string): Promise<{ collection: any[] }> {
-    const initial = new URL(endpoint);
-    const pages = new Set<string>();
-    const collection: any[] = [];
-    let next = endpoint;
-    while (next && pages.size < 100) {
-      assertStreamResolveActive();
-      const url = new URL(next, initial);
-      if (url.origin !== initial.origin || url.pathname !== initial.pathname || pages.has(url.href))
-        break;
-      pages.add(url.href);
-      const response = await streamWait(this.fetchWithRelay(url.href));
-      if (!Array.isArray(response?.collection)) break;
-      collection.push(...response.collection);
-      next = typeof response.next_href === 'string' ? response.next_href : '';
-    }
-    return { collection };
+    return fetchSoundCloudDiscography(this.catalog, artistId, artistName);
   }
 
   private static async fetchPlaylistTracksById(
@@ -1478,7 +870,7 @@ export class SoundCloudService {
     artistName?: string,
   ): Promise<Track[] | null> {
     const clientId = await this.getSoundCloudKey();
-    const playlist = await this.fetchWithRelay(
+    const playlist = await this.fetchProviderJson<SoundCloudPlaylist>(
       `https://api-v2.soundcloud.com/playlists/${playlistId}?client_id=${clientId}`,
     );
     if (!Array.isArray(playlist?.tracks)) return null;
@@ -1488,14 +880,14 @@ export class SoundCloudService {
       return null;
 
     const fullTracksMap = await fetchSoundCloudPlaylistTrackDetails(playlist.tracks, (ids) =>
-      this.fetchWithRelay(
+      this.fetchProviderJson<SoundCloudTrack[]>(
         `https://api-v2.soundcloud.com/tracks?ids=${ids.join('%2C')}&client_id=${clientId}`,
       ),
     );
 
     return hydrateSoundCloudPlaylistTracks(playlist.tracks, fullTracksMap, {
       id: playlist.id ?? playlistId,
-      title: fixMojibake(playlist.title) || albumTitle || 'Album',
+      title: fixMojibake(playlist.title || '') || albumTitle || 'Album',
       cover: extractPlaylistCover(playlist, playlist.user?.avatar_url),
     });
   }
@@ -1536,7 +928,7 @@ export class SoundCloudService {
             .trim();
 
           // A playlist's album flag is not evidence that it belongs to the requested artist.
-          const best = playlists.find((pl: any) => {
+          const best = playlists.find((pl) => {
             const plTitle = fixMojibake(pl.title || '')
               .normalize('NFKC')
               .toLowerCase()
@@ -1553,7 +945,7 @@ export class SoundCloudService {
           });
 
           const bestId = cleanSoundCloudPlaylistId(best?.id);
-          if (bestId && bestId !== rawId && /^\d+$/.test(bestId)) {
+          if (best && bestId && bestId !== rawId && /^\d+$/.test(bestId)) {
             const tracks = await this.fetchPlaylistTracksById(bestId, best.title, artistName);
             if (tracks !== null) return tracks;
           }
@@ -1569,11 +961,11 @@ export class SoundCloudService {
   /**
    * Search specifically for playlists and albums on SoundCloud
    */
-  public static async searchPlaylists(query: string, limit = 10): Promise<any[]> {
+  public static async searchPlaylists(query: string, limit = 10): Promise<SoundCloudPlaylist[]> {
     if (!query || !query.trim()) return [];
     try {
       const clientId = await this.getSoundCloudKey();
-      const res = await this.fetchWithRelay(
+      const res = await this.fetchProviderJson<SoundCloudPage<SoundCloudPlaylist>>(
         `https://api-v2.soundcloud.com/search/playlists?q=${encodeURIComponent(query.trim())}&client_id=${clientId}&limit=${limit}`,
       );
       return res?.collection || [];

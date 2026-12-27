@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hookRuntime } from './helpers/hookRuntime.mjs';
+import { createDesktopApi } from '../src/shared/bridge/desktopApi.ts';
 import { ShuffleCycle } from '../src/shared/utils/shuffleCycle.ts';
 import * as queueEntries from '../src/shared/utils/queueEntry.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { matchesDislikedWaveTrack } from '../src/shared/utils/waveQueue.ts';
 import { recordingKey } from '../src/shared/types/musicDomain.ts';
 import { offlineTrackKey } from '../src/shared/services/offlineCacheService.ts';
@@ -138,7 +139,7 @@ test('Undo restores the shuffled order, duplicate occurrences and current cursor
 });
 
 const cacheSource = new URL('../src/shared/hooks/useLibraryCaches.ts', import.meta.url);
-function libraryBindings(bridge, offline = { getAllCachedTracks: async () => [] }) {
+function libraryBindings(bridge, offline = { getCachedTrackKeys: async () => [] }) {
   return {
     '../bridge/platformBridge': { platformBridge: bridge },
     '../services/offlineCacheService': {
@@ -216,35 +217,164 @@ test('Library: an offline snapshot cannot restore a track removed while it was p
   const h = hookRuntime(
     cacheSource,
     libraryBindings(readers(), {
-      getAllCachedTracks: () => (++reads === 1 ? old : current).promise,
+      getCachedTrackKeys: () => (++reads === 1 ? old : current).promise,
     }),
   );
   const api = h.render();
   api.setCachedTrackIds(new Set());
-  old.resolve([{ trackId: 'sc_removed' }]);
+  old.resolve(['sc_removed']);
   await h.flush();
   assert.equal(h.api().cachedTrackIds.has('sc_removed'), false);
-  current.resolve([{ trackId: 'yt_kept' }]);
+  current.resolve(['yt_kept']);
   await h.flush();
   assert.equal(h.api().cachedTrackIds.has('yt_kept'), true);
   h.unmount();
 });
 
-function managerHarness(bridge) {
+function managerHarness(bridge, { offline, getDownloadOnLike = () => false } = {}) {
+  const progress = new Map();
   return hookRuntime(new URL('../src/shared/hooks/useLibraryManager.ts', import.meta.url), {
-    ...libraryBindings(bridge),
+    ...libraryBindings(bridge, offline),
     './useLibraryCaches': { source: cacheSource },
     '../services/youtubeAvailability.ts': { isYouTubeItemDisabled: () => false },
-    '../utils/formatters': { detectTrackSource: () => 'youtube' },
+    '../utils/formatters': { detectTrackSource: () => 'youtube', resolveTrackCover: () => '' },
     '../utils/waveQueue': { matchesDislikedWaveTrack },
     '../types/musicDomain': { recordingKey },
     '../services/offlineDownloadProgress': {
-      getOfflineDownloadProgress: () => null,
-      setOfflineDownloadProgress() {},
+      getOfflineDownloadProgress: (id) => progress.get(id) ?? null,
+      setOfflineDownloadProgress: (id, value) => progress.set(id, value),
     },
+    '../services/offlineDownloadSettings': { getDownloadOnLike },
     '../context/ToastContext': { emitToast() {} },
   });
 }
+
+test('Desktop library commands preserve false and reject missing or malformed flags', async () => {
+  for (const [command, key] of [
+    ['toggleLikeTrack', 'liked'],
+    ['toggleSaveAlbum', 'saved'],
+    ['toggleFollowArtist', 'followed'],
+  ]) {
+    const payload = { id: 'song' };
+    let reply;
+    const api = createDesktopApi({
+      async invoke(channel, value) {
+        assert.equal(channel, 'db:' + command);
+        assert.equal(value, payload);
+        return reply;
+      },
+    });
+    for (const flag of [false, true]) {
+      reply = { [key]: flag };
+      assert.deepEqual(await api[command](payload), reply);
+      reply = flag;
+      assert.deepEqual(await api[command](payload), { [key]: flag });
+    }
+    for (reply of [null, {}, { [key]: 'false' }]) {
+      await assert.rejects(api[command](payload), /Invalid library response/);
+    }
+  }
+});
+
+test('A like updates both memberships only after a single committed write', async () => {
+  const song = track('yt_song');
+  const actions = [];
+  let liked = false;
+  let rejectWrite = true;
+  const h = managerHarness({
+    ...readers(),
+    getLikedTrackIds: async () => (liked ? [song.id] : []),
+    getDislikedTrackIds: async () => (liked ? [] : [song.id]),
+    toggleLikeTrack: async () => {
+      if (rejectWrite) throw Error('Write rejected');
+      liked = true;
+      return { liked: true };
+    },
+    undislikeTrack: async () => actions.push('unexpected second write'),
+  });
+  h.render({
+    onLike: (track) => actions.push(['like', track.id]),
+    onUndislike: (id) => actions.push(['undo', id]),
+  });
+  await h.flush();
+  assert.equal(await h.api().toggleLike(song), false);
+  await h.flush();
+  assert.equal(h.api().likedTrackIds.has(song.id), false);
+  assert.equal(h.api().dislikedTrackIds.has(song.id), true);
+  assert.deepEqual(actions, []);
+  rejectWrite = false;
+  assert.equal(await h.api().toggleLike(song), true);
+  await h.flush();
+  assert.equal(h.api().likedTrackIds.has(song.id), true);
+  assert.equal(h.api().dislikedTrackIds.has(song.id), false);
+  assert.deepEqual(actions, [
+    ['like', song.id],
+    ['undo', song.id],
+  ]);
+  h.unmount();
+});
+
+test('Download on like runs in the background for newly liked tracks with no offline copy', async () => {
+  const song = track('yt_new'),
+    cached = track('yt_cached');
+  const liked = new Set(),
+    requested = [];
+  const download = deferred();
+  let enabled = false;
+  let rejectWrite = false;
+  const h = managerHarness(
+    {
+      ...readers(),
+      getLikedTrackIds: async () => [...liked],
+      toggleLikeTrack: async ({ id }) => {
+        if (rejectWrite) throw Error('Write rejected');
+        if (liked.delete(id)) return { liked: false };
+        liked.add(id);
+        return { liked: true };
+      },
+      getFullStreamUrl: async ({ id }) => {
+        requested.push(id);
+        return 'https://example.test/fixture';
+      },
+    },
+    {
+      getDownloadOnLike: () => enabled,
+      offline: {
+        getCachedTrackKeys: async () => [],
+        getCachedTrackUrl: async (id) =>
+          id === cached.id ? 'media://offline/already-saved' : null,
+        beginDownload: () => ({ signal: new AbortController().signal, finish() {} }),
+        cacheTrack: () => download.promise,
+      },
+    },
+  );
+  h.render();
+  assert.equal(await h.api().toggleLike(song), true);
+  enabled = true;
+  assert.equal(await h.api().toggleLike(song), false);
+  rejectWrite = true;
+  assert.equal(await h.api().toggleLike(song), false);
+  assert.deepEqual(requested, []);
+  rejectWrite = false;
+
+  let result;
+  const like = h
+    .api()
+    .toggleLike(song)
+    .then((value) => {
+      result = value;
+    });
+  await h.flush();
+  assert.equal(result, true);
+  assert.equal(await h.api().toggleLike(song), false);
+  assert.equal(await h.api().toggleLike(song), true);
+  assert.equal(await h.api().toggleLike(cached), true);
+  assert.deepEqual(requested, [song.id]);
+  download.resolve(true);
+  await like;
+  await h.flush();
+  h.unmount();
+});
 
 test('A committed dislike skips a linked upload already playing and undo uses the original ID', async () => {
   const original = track('yt_song');
@@ -259,20 +389,19 @@ test('A committed dislike skips a linked upload already playing and undo uses th
   });
   h.render({
     currentTrackRef,
-    nextTrack: () => actions.push('skip'),
+    nextTrack: (reason) => actions.push(reason),
     onDislike: (track) => actions.push(track.id),
     onUndislike: (id) => actions.push(id),
   });
   await h.flush();
   assert.equal(await h.api().dislikeTrack(original), true);
   assert.equal(await h.api().undislikeTrack(original.id), true);
-  assert.deepEqual(actions, ['yt_song', 'skip', 'yt_song']);
+  assert.deepEqual(actions, ['yt_song', 'dislike', 'yt_song']);
   h.unmount();
 });
 
 test('Disliking a favorite through the real library hook never re-likes it in SQLite', async (t) => {
   const db = new DatabaseManager(':memory:');
-  db.save = () => {};
   await db.init();
   t.after(() => db.db.close());
   db.toggleLikeTrack({ deezer_id: 'yt_song', title: 'Song', artist: 'Artist' });

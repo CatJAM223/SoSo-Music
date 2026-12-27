@@ -22,11 +22,14 @@ use uuid::Uuid;
 pub const WALLPAPER_EXTENSIONS: &[&str] = &[
     "mp4", "webm", "ogv", "m4v", "mov", "gif", "png", "jpg", "jpeg", "webp",
 ];
-const AUDIO_EXTENSIONS: &[&str] = &["mp4", "mp3", "webm", "ogg", "aac"];
+const AUDIO_EXTENSIONS: &[&str] = &["mp4", "mp3", "webm", "ogg", "aac", "flac", "wav", "bin"];
+const COVER_EXTENSIONS: &[&str] = &["png", "jpg", "webp", "gif"];
 
 pub struct LocalFiles {
     grant_record: PathBuf,
     pub offline: PathBuf,
+    pub offline_covers: PathBuf,
+    pub temporary: PathBuf,
     grant: Mutex<Option<WallpaperGrant>>,
 }
 
@@ -55,6 +58,8 @@ impl LocalFiles {
         Self {
             grant_record,
             offline: profile.join("offline-audio"),
+            offline_covers: profile.join("offline-covers"),
+            temporary: profile.join("temporary-audio"),
             grant: Mutex::new(grant),
         }
     }
@@ -123,10 +128,20 @@ impl LocalFiles {
     }
 
     pub fn existing_audio(&self, id: &str) -> Option<PathBuf> {
-        let file = self.audio_path(id)?;
-        let expected = dunce::canonicalize(&self.offline).ok()?.join(id);
-        let resolved = dunce::canonicalize(file).ok()?;
-        (resolved == expected && resolved.is_file()).then_some(resolved)
+        contained_file(&self.offline, self.audio_path(id)?, id)
+    }
+
+    pub fn cover_path(&self, id: &str) -> Option<PathBuf> {
+        valid_file_id(id, COVER_EXTENSIONS).then(|| self.offline_covers.join(id))
+    }
+
+    pub fn existing_cover(&self, id: &str) -> Option<PathBuf> {
+        contained_file(&self.offline_covers, self.cover_path(id)?, id)
+    }
+
+    pub fn existing_temporary(&self, id: &str) -> Option<PathBuf> {
+        (temporary_file_id(id) && !id.ends_with(".part")).then_some(())?;
+        contained_file(&self.temporary, self.temporary.join(id), id)
     }
 
     pub async fn serve(&self, uri: &str, method: &Method, headers: &HeaderMap) -> Response {
@@ -136,6 +151,14 @@ impl LocalFiles {
             .or_else(|| {
                 uri.strip_prefix("/file/offline/")
                     .and_then(|id| self.existing_audio(id))
+            })
+            .or_else(|| {
+                uri.strip_prefix("/file/offline-cover/")
+                    .and_then(|id| self.existing_cover(id))
+            })
+            .or_else(|| {
+                uri.strip_prefix("/file/temporary/")
+                    .and_then(|id| self.existing_temporary(id))
             });
         let Some(file) = file else {
             return StatusCode::NOT_FOUND.into_response();
@@ -144,6 +167,19 @@ impl LocalFiles {
             .await
             .unwrap_or_else(|_| StatusCode::NOT_FOUND.into_response())
     }
+}
+
+pub fn temporary_file_id(id: &str) -> bool {
+    id.split_once('.').is_some_and(|(stem, extension)| {
+        uuid::Uuid::parse_str(stem).is_ok()
+            && (extension == "part" || AUDIO_EXTENSIONS.contains(&extension))
+    })
+}
+
+fn contained_file(directory: &Path, file: PathBuf, id: &str) -> Option<PathBuf> {
+    let expected = dunce::canonicalize(directory).ok()?.join(id);
+    let resolved = dunce::canonicalize(file).ok()?;
+    (resolved == expected && resolved.is_file()).then_some(resolved)
 }
 
 fn valid_token(id: &str) -> bool {
@@ -155,9 +191,12 @@ fn valid_token(id: &str) -> bool {
 }
 
 fn valid_audio_id(id: &str) -> bool {
-    id.split_once('.').is_some_and(|(token, extension)| {
-        valid_token(token) && AUDIO_EXTENSIONS.contains(&extension)
-    })
+    valid_file_id(id, AUDIO_EXTENSIONS)
+}
+
+fn valid_file_id(id: &str, extensions: &[&str]) -> bool {
+    id.split_once('.')
+        .is_some_and(|(token, extension)| valid_token(token) && extensions.contains(&extension))
 }
 
 fn extension_allowed(path: &Path, allowed: &[&str]) -> bool {
@@ -224,6 +263,9 @@ async fn read_file(path: &Path, method: &Method, headers: &HeaderMap) -> io::Res
         "mp3" => "audio/mpeg",
         "aac" => "audio/aac",
         "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "bin" => "application/octet-stream",
         "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
         "ogv" => "video/ogg",
@@ -273,6 +315,42 @@ async fn read_file(path: &Path, method: &Method, headers: &HeaderMap) -> io::Res
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn temporary_audio_serves_exact_ranges_without_exposing_partial_downloads() {
+        let profile = tempfile::tempdir().unwrap();
+        let files = LocalFiles::new(profile.path());
+        fs::create_dir(&files.temporary).unwrap();
+        let id = uuid::Uuid::new_v4();
+        let body = b"ID3abcdef";
+        fs::write(files.temporary.join(format!("{id}.mp3")), body).unwrap();
+        fs::write(files.temporary.join(format!("{id}.part")), body).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::RANGE, "bytes=3-5".parse().unwrap());
+        let uri = format!("/file/temporary/{id}.mp3");
+        let response = files.serve(&uri, &Method::GET, &headers).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 3-5/9");
+        assert_eq!(
+            &axum::body::to_bytes(response.into_body(), 9).await.unwrap()[..],
+            b"abc"
+        );
+        assert_eq!(
+            files.serve(&uri, &Method::HEAD, &headers).await.headers()[header::CONTENT_LENGTH],
+            "9"
+        );
+        assert_eq!(
+            files
+                .serve(
+                    &format!("/file/temporary/{id}.part"),
+                    &Method::GET,
+                    &headers
+                )
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
     #[test]
     fn grants_reject_path_components_and_media_ranges_stay_within_the_file() {
         assert!(valid_audio_id("01234567-abcd-efab-cdef-0123456789ab.mp3"));
@@ -291,5 +369,46 @@ mod tests {
             encode_component("a #под.jpg"),
             "a%20%23%D0%BF%D0%BE%D0%B4.jpg"
         );
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wallpaper_access_survives_restart_but_never_grants_adjacent_files() {
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("Мой фон.jpg");
+        fs::write(&path, b"0123456789").unwrap();
+        let files = LocalFiles::new(profile.path());
+        let selected = files.select_wallpaper(&path).unwrap();
+        let entry = selected["filePath"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("media://local/")
+            .unwrap();
+        let files = LocalFiles::new(profile.path());
+        assert!(files.wallpaper(entry).is_some());
+        assert!(files
+            .wallpaper(&format!("{}/other.jpg", entry.split('/').next().unwrap()))
+            .is_none());
+        for (value, expected) in [
+            ("bytes=-3", (7, 9)),
+            ("bytes=3-", (3, 9)),
+            ("bytes=1-25", (1, 9)),
+        ] {
+            assert_eq!(range(value, 10), Some(expected));
+        }
+        let result = read_file(&path, &Method::HEAD, &HeaderMap::new())
+            .await
+            .unwrap();
+        assert_eq!(result.headers()[header::CONTENT_LENGTH], "10");
+        assert!(axum::body::to_bytes(result.into_body(), 1)
+            .await
+            .unwrap()
+            .is_empty());
+        fs::write(&files.grant_record, b"invalid").unwrap();
+        assert!(LocalFiles::new(profile.path()).wallpaper(entry).is_none());
     }
 }

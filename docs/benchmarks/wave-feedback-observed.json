@@ -1,0 +1,362 @@
+[
+  {
+    "crossfade": 0,
+    "seconds": 0.2,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 0.5,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 1.99,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 2,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": -0.6,
+      "positive": false,
+      "negative": true
+    },
+    "discover": {
+      "artist": -0.3,
+      "positive": false,
+      "negative": true
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 5,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": -0.6,
+      "positive": false,
+      "negative": true
+    },
+    "discover": {
+      "artist": -0.3,
+      "positive": false,
+      "negative": true
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 6,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": -0.35,
+      "positive": false,
+      "negative": true
+    },
+    "discover": {
+      "artist": -0.175,
+      "positive": false,
+      "negative": true
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 17.99,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": -0.35,
+      "positive": false,
+      "negative": true
+    },
+    "discover": {
+      "artist": -0.175,
+      "positive": false,
+      "negative": true
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 18,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 30,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 60,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 95,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0,
+      "positive": false,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 96,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0.2,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.2,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 110,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0.2,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.2,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 114,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 115,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 117,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 118,
+    "events": "ended,skip",
+    "skipped": false,
+    "completed": true,
+    "score": 4,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 0,
+    "seconds": 119,
+    "events": "ended,skip",
+    "skipped": false,
+    "completed": true,
+    "score": 4,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 4,
+    "seconds": 114,
+    "events": "skip",
+    "skipped": true,
+    "completed": false,
+    "score": -1,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  },
+  {
+    "crossfade": 4,
+    "seconds": 115,
+    "events": "ended,skip",
+    "skipped": false,
+    "completed": true,
+    "score": 4,
+    "default": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    },
+    "discover": {
+      "artist": 0.35,
+      "positive": true,
+      "negative": false
+    }
+  }
+]

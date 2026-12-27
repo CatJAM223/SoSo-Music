@@ -1,15 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 import { YouTubeMusicTransport } from '../src/desktop/main/services/youtubeMusicTransport.ts';
-import {
-  setDesktopNetworkRecovery,
-  recoverDesktopNetwork,
-} from '../src/desktop/main/services/desktopFetch.ts';
-import { describeYouTubeMediaRequest } from '../src/desktop/main/services/youtubeNetworkDiagnostics.ts';
-
+import { setDesktopNetworkRecovery } from '../src/desktop/main/services/desktopFetch.ts';
 test('YouTube playback recovery refreshes one rejected track while retaining healthy prefetches and visitor data', async (t) => {
   const events = [];
   const original = {
@@ -81,73 +74,20 @@ test('YouTube playback recovery refreshes one rejected track while retaining hea
     );
     assert.equal(await YouTubeMusicService.resolveDirectAudioStream('proxytrack01'), fresh);
     assert.equal(events.length, 2);
+    setDesktopNetworkRecovery(async () => {
+      throw Error('Client unavailable');
+    });
+    assert.equal(
+      await YouTubeMusicService.resolveDirectAudioStream('proxytrack01', false, true),
+      fresh,
+    );
+    assert.deepEqual(events, ['proxy-reloaded', 'player-resolved', 'player-resolved']);
   } finally {
     Object.assign(YouTubeMusicService, original);
     setDesktopNetworkRecovery(null);
   }
 });
 
-test('Concurrent production proxy refreshes share one operation and never close active media connections', async () => {
-  const source = fs.readFileSync(new URL('../src/desktop/main/index.ts', import.meta.url), 'utf8');
-  const start = source.indexOf('  setDesktopNetworkRecovery(async () => {');
-  const end = source.indexOf('\n  });', start) + '\n  });'.length;
-  assert.ok(start >= 0 && end > start);
-  let refreshes = 0,
-    closes = 0,
-    release;
-  const pending = new Promise((resolve) => (release = resolve));
-  vm.runInNewContext(source.slice(start, end), {
-    setDesktopNetworkRecovery,
-    session: {
-      defaultSession: {
-        forceReloadProxyConfig: async () => {
-          refreshes++;
-          await pending;
-        },
-        closeAllConnections: async () => {
-          closes++;
-        },
-      },
-    },
-    PlaybackLogger: { debug() {} },
-  });
-  try {
-    const first = recoverDesktopNetwork(),
-      second = recoverDesktopNetwork();
-    await Promise.resolve();
-    assert.equal(first, second);
-    assert.equal(refreshes, 1);
-    assert.equal(closes, 0);
-    release();
-    await Promise.all([first, second]);
-    await recoverDesktopNetwork();
-    assert.equal(refreshes, 2);
-    assert.equal(closes, 0);
-  } finally {
-    release();
-    setDesktopNetworkRecovery(null);
-  }
-});
-
-test('CDN diagnostics retain the server and format without signed parameters or credentials', () => {
-  assert.equal(
-    describeYouTubeMediaRequest(
-      'https://user:password@rr3.googlevideo.com/private-path?itag=140&ip=203.0.113.1&sig=secret&visitor=private',
-    ),
-    'https://rr3.googlevideo.com/videoplayback (itag=140)',
-  );
-  assert.equal(
-    describeYouTubeMediaRequest('https://rr3.googlevideo.com/videoplayback?itag=secret'),
-    'https://rr3.googlevideo.com/videoplayback',
-  );
-  for (const url of [
-    'broken',
-    'https://googlevideo.com.attacker.test/x',
-    'https://example.test/?host=googlevideo.com',
-    'file:///googlevideo.com',
-  ])
-    assert.equal(describeYouTubeMediaRequest(url), null);
-});
 test('A second YouTube format recovery renews visitor data while leaving other tracks cached', async (t) => {
   const fields = [
     'streamCache',

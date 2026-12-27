@@ -1,4 +1,4 @@
-import { runQueuePolicy } from '../compute/queuePolicy.ts';
+import { queuePolicy } from '../compute/queuePolicy.ts';
 import type { Track } from '../types/index.ts';
 import {
   applyQueueEntryChanges,
@@ -6,7 +6,6 @@ import {
   newQueueEntryId,
   queueEntryInput,
   readQueueEntryId,
-  type QueueEntryChanges,
 } from './queueEntry.ts';
 
 interface QueueSelection {
@@ -23,12 +22,7 @@ export function selectPlayerQueue(
   newQueue?: Track[],
   restoringPosition = false,
 ): QueueSelection {
-  const { changes, index, resetShuffle } = runQueuePolicy<{
-    changes: QueueEntryChanges;
-    index: number | null;
-    resetShuffle: boolean;
-  }>({
-    op: 'select',
+  const { changes, index, resetShuffle } = queuePolicy.select({
     queue: queue.map(queueEntryInput),
     replacement: newQueue?.map(queueEntryInput),
     track: queueEntryInput(track),

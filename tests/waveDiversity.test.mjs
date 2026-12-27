@@ -1,3 +1,4 @@
+import { WAVE_HISTORY_TTL_MS } from '../src/shared/utils/waveHistoryLimits.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,7 +13,7 @@ import {
   resequenceWaveQueue,
   isWaveTempoEdit,
 } from '../src/shared/utils/waveQueue.ts';
-import { createWaveMemory, WAVE_PLAYED_TTL } from '../src/shared/services/waveMemory.ts';
+import { createWaveMemory } from '../src/shared/services/waveMemory.ts';
 import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
@@ -248,7 +249,7 @@ test('Desktop heard-song cooldown blocks another version and expires after a day
     ).length,
     0,
   );
-  now += WAVE_PLAYED_TTL + 1;
+  now += WAVE_HISTORY_TTL_MS + 1;
   assert.equal(
     (
       await WaveEngine.getWaveBatch('mix', [seed], [], [], [], {

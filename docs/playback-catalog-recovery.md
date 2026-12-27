@@ -7,7 +7,7 @@
 
 The player now recovers only after a definitive unavailable response, within YouTube, using the same title/artist/recording duration. Alternate mixes and different performers are rejected. Saved library IDs are retained. Access challenges, temporary transport failures, paid content and downloads retain their existing behavior.
 
-In a separate profile through the real built main/preload and Electron decoder, Hate. advanced to 0.645 s with duration 141.595 s; No Idea advanced to 0.672 s with duration 153.461 s. Both had a null media error. This confirms decoder startup; full-track listening and all provider recordings were not measured.
+In a separate profile through the real built main/preload and desktop media decoder, Hate. advanced to 0.645 s with duration 141.595 s; No Idea advanced to 0.672 s with duration 153.461 s. Both had a null media error. This confirms decoder startup; full-track listening and all provider recordings were not measured.
 
 ## Catalog changes
 

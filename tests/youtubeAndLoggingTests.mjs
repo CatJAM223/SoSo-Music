@@ -10,13 +10,14 @@ import {
   isYouTubeAudioStreamUrl,
 } from '../src/shared/utils/audioUrlValidator.ts';
 
-test('PlaybackLogger: logs events and retrieves recent history', () => {
+test('PlaybackLogger writes formatted events at the correct severity', (t) => {
+  const logs = [];
+  t.mock.method(PlaybackLogger, 'writeToFiles', (line) => logs.push(line));
   PlaybackLogger.info('Test playback started for Earshot - What Are You Waiting For');
   PlaybackLogger.warn('Test playback stream missing, triggering fallback');
   PlaybackLogger.error('Test playback decode error simulation', { code: 4 });
 
-  const logs = PlaybackLogger.getRecentLogs(10);
-  assert.ok(logs.length >= 3, 'Should retain recent logs in ring buffer');
+  assert.equal(logs.length, 3);
 
   const infoLog = logs.find((l) => l.includes('Test playback started for Earshot'));
   assert.ok(infoLog, 'Should contain formatted INFO log');

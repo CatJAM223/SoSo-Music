@@ -6,7 +6,6 @@ import { normalizeWaveSeed } from '../utils/waveRecommendations.ts';
 import { WAVE_HISTORY_LIMIT, WAVE_HISTORY_TTL_MS } from '../utils/waveHistoryLimits.ts';
 
 export const WAVE_MEMORY_KEY = 'soso:wave-memory:v1';
-export const WAVE_PLAYED_TTL = WAVE_HISTORY_TTL_MS;
 // Remember proposals between daily visits without treating unheard songs as played.
 export const WAVE_OFFERED_TTL = 24 * 60 * 60 * 1000;
 interface Entry {
@@ -65,6 +64,7 @@ export function createWaveMemory(storage?: StorageLike, now: () => number = Date
       return {
         played: read(saved.played, WAVE_HISTORY_LIMIT),
         offered: read(saved.offered, offerLimit),
+        openings: read(saved.openings, 40),
       };
     } catch {
       /* A broken cache must not stop playback. */
@@ -77,6 +77,7 @@ export function createWaveMemory(storage?: StorageLike, now: () => number = Date
     playedLimit: WAVE_HISTORY_LIMIT,
     offeredLimit: offerLimit,
     offerTtl: WAVE_OFFERED_TTL,
+    historyTtl: WAVE_HISTORY_TTL_MS,
   });
   const save = (snapshot: object) => {
     try {
@@ -92,6 +93,21 @@ export function createWaveMemory(storage?: StorageLike, now: () => number = Date
     offeredTracks() {
       return model<Track[]>('offered', { now: now() });
     },
+    openingTracks() {
+      return model<Track[]>('openings', { now: now() });
+    },
+    rotationTracks() {
+      const stamp = now();
+      const offered = model<Track[]>('offered', { now: stamp });
+      const cooled = model<Track[]>('cooled', { now: stamp });
+      // Keep space for previously heard recordings even after several full refills.
+      const byId = new Map<string, Track>();
+      for (const track of [...offered, ...cooled.slice(-40)]) {
+        byId.delete(String(track.id));
+        byId.set(String(track.id), track);
+      }
+      return [...byId.values()].slice(-offerLimit);
+    },
     recordPlayback(value: Track, seconds: number, force = false): boolean {
       const snapshot = model<object | null>('record', {
         entry: prepare(value),
@@ -104,8 +120,8 @@ export function createWaveMemory(storage?: StorageLike, now: () => number = Date
       save(snapshot);
       return true;
     },
-    recordOffered(tracks: readonly Track[]) {
-      save(model<object>('offer', { tracks: tracks.map(prepare), now: now() }));
+    recordOffered(tracks: readonly Track[], opening = false) {
+      save(model<object>('offer', { opening, tracks: tracks.map(prepare), now: now() }));
     },
   };
 }

@@ -7,11 +7,9 @@ import {
 } from '../src/shared/services/wavePreferences.ts';
 import {
   getWavePlaybackFeedback,
-  waveDiscoveryTarget,
   reconcileWavePositiveFeedback,
 } from '../src/shared/utils/waveFeedback.ts';
 import { sequenceWaveTracks, resequenceWaveQueue } from '../src/shared/utils/waveQueue.ts';
-import { createWaveMusicScorer, waveMusicProfile } from '../src/shared/utils/waveMusicProfile.ts';
 import {
   normalizeWaveBatchContext,
   waveQueueContext,
@@ -74,14 +72,6 @@ test('successful discoveries widen the search; skips of familiar artists do not 
   assert.ok(positive.discoveryAdjustment() > 0.1);
   assert.ok(positive.discoveryAdjustment() <= 0.2);
   assert.equal(familiar.discoveryAdjustment(), 0);
-});
-
-test('each station retains its identity even with extreme or invalid adjustments', () => {
-  assert.equal(waveDiscoveryTarget('discover', -10), 0.6);
-  assert.equal(waveDiscoveryTarget('discover', 10), 0.9);
-  assert.equal(waveDiscoveryTarget('favorites', 10), 0.35);
-  assert.equal(waveDiscoveryTarget('default', NaN), 0.25);
-  assert.ok(waveDiscoveryTarget('default', -0.2) < waveDiscoveryTarget('default', 0.2));
 });
 
 test('the actual queue changes unfamiliar-track share in both directions on a balanced candidate pool', () => {
@@ -190,22 +180,6 @@ test('learned taste preserves several artists and survives blocked or corrupt st
   }
 });
 
-test('long-term learning and short-term mood remain separately weighted', () => {
-  const jazz = waveMusicProfile(song('jazz', 'Jazz')),
-    rock = waveMusicProfile(song('rock', 'Rock'));
-  const base = createWaveMusicScorer([], [], [], [song('learned', 'Rock')]);
-  assert.ok(base(rock, 'default') > base(jazz, 'default'));
-  const today = createWaveMusicScorer([], [song('today', 'Jazz')], [], [song('learned', 'Rock')]);
-  assert.ok(today(jazz, 'default') > today(rock, 'default'));
-  const skippedOnce = createWaveMusicScorer([], [], [song('skip', 'Jazz')]);
-  const skippedSeveral = createWaveMusicScorer(
-    [],
-    [],
-    [song('s1', 'Jazz'), song('s2', 'Jazz'), song('s3', 'Jazz')],
-  );
-  assert.ok(skippedOnce(jazz, 'default') > skippedSeveral(jazz, 'default'));
-});
-
 test('IPC carries a bounded learned profile and sanitizes novelty independently of session hints', () => {
   const context = normalizeWaveBatchContext({
     learnedTracks: Array.from({ length: 100 }, (_, i) => song(String(i))),
@@ -238,20 +212,6 @@ test('local discovery metrics do not count a like and completion of one song as 
   assert.equal(p.metrics().successfulListens, 1);
 });
 
-test('several similar skips can redirect an old successful style, while one skip remains counterbalanced', () => {
-  const jazz = waveMusicProfile(song('jazz', 'Jazz')),
-    rock = waveMusicProfile(song('rock', 'Rock'));
-  const positive = [song('old-success', 'Jazz')];
-  const one = createWaveMusicScorer([], positive, [song('skip', 'Jazz')]);
-  const three = createWaveMusicScorer([], positive, [
-    song('s1', 'Jazz'),
-    song('s2', 'Jazz'),
-    song('s3', 'Jazz'),
-  ]);
-  assert.ok(one(jazz, 'default') > one(rock, 'default'));
-  assert.ok(three(jazz, 'default') < three(rock, 'default'));
-});
-
 test('new success reconciles one matching skip and restores that style without erasing unrelated reactions', () => {
   const rejected = [
     song('s1', 'Jazz'),
@@ -264,11 +224,6 @@ test('new success reconciles one matching skip and restores that style without e
   assert.deepEqual(
     recovered.map((track) => track.id),
     ['s2', 's3', 'country'],
-  );
-  const score = createWaveMusicScorer([], [positive], recovered);
-  assert.ok(
-    score(waveMusicProfile(positive), 'default') >
-      score(waveMusicProfile(song('rock', 'Rock')), 'default'),
   );
   assert.equal(rejected.length, 4);
 });

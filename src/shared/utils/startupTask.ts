@@ -1,4 +1,4 @@
-export const PLAYER_STARTUP_TIMEOUT_MS = 15000;
+const PLAYER_STARTUP_TIMEOUT_MS = 15000;
 
 /** Bound fetching AND initialization; a late result cannot commit a timed-out startup. */
 export async function runStartupTask<T>(

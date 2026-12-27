@@ -1,45 +1,33 @@
-const { app, BrowserWindow, session } = require('electron');
+const { fixture, ChromiumPage, network } = require('./browserFixture.cjs');
 const path = require('node:path'),
   assert = require('node:assert/strict');
 const output = path.resolve(process.argv[2]);
-app.setPath('userData', path.join(output, 'profile'));
-app.setPath('sessionData', path.join(output, 'profile'));
-const deadline = setTimeout(() => app.exit(1), 25000);
-app.on('window-all-closed', () => {});
-app.whenReady().then(async () => {
+const deadline = setTimeout(() => fixture.exit(1), 25000);
+fixture.start().then(async () => {
   const external = [];
-  session.defaultSession.webRequest.onBeforeRequest((details, reply) => {
+  network.onBeforeRequest((details, reply) => {
     const allowed = /^(file|data|blob|devtools):/.test(details.url);
     if (!allowed) external.push(details.url);
     reply({ cancel: !allowed });
   });
-  const win = new BrowserWindow({
-    show: false,
+  const win = new ChromiumPage({
     width: 1100,
     height: 900,
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      offscreen: true,
-      backgroundThrottling: false,
-    },
   });
   const errors = [];
-  win.webContents.on('console-message', (_, level, message) => {
+  win.on('console-message', (_, level, message) => {
     if (level === 3) errors.push(message);
   });
   try {
     await win.loadFile(path.join(output, 'index.html'));
-    win.webContents.debugger.attach('1.3');
-    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
+    await win.devtools.sendCommand('Emulation.setFocusEmulationEnabled', {
       enabled: true,
     });
     for (const layout of ['desktop'])
       for (const strict of [false, true]) {
         let rendererDeadline;
         const result = await Promise.race([
-          win.webContents.executeJavaScript(
+          win.evaluate(
             '(' +
               async function (layout, strict) {
                 const tick = () => new Promise((resolve) => setTimeout(resolve, 25));
@@ -108,31 +96,14 @@ app.whenReady().then(async () => {
                 );
                 const expectedMount = f.statsReads;
                 check(
-                  layout === 'desktop'
-                    ? expectedMount >= 1 && expectedMount <= (strict ? 2 : 1)
-                    : expectedMount === 0,
+                  expectedMount >= 1 && expectedMount <= (strict ? 2 : 1),
                   'Mount statistics count: ' + expectedMount,
                 );
-                check(
-                  f.statsListeners.size === (layout === 'desktop' ? 1 : 0),
-                  'Mount stats listener count',
-                );
-                check(
-                  f.accountListeners.size === (layout === 'desktop' ? 1 : 0),
-                  'Account subscriptions duplicated',
-                );
-                check(
-                  f.offlineListeners.size === (layout === 'desktop' ? 1 : 0),
-                  'Offline subscriptions duplicated',
-                );
-                check(
-                  f.lanListeners.size === (layout === 'desktop' ? 1 : 0),
-                  'LAN subscriptions duplicated',
-                );
-                check(
-                  f.intervals.size === (layout === 'desktop' ? 1 : 0),
-                  'LAN polling timer duplicated',
-                );
+                check(f.statsListeners.size === 1, 'Mount stats listener count');
+                check(f.accountListeners.size === 1, 'Account subscriptions duplicated');
+                check(f.offlineListeners.size === 1, 'Offline subscriptions duplicated');
+                check(f.lanListeners.size === 1, 'LAN subscriptions duplicated');
+                check(f.intervals.size === 1, 'LAN polling timer duplicated');
                 const afterMount = {
                   stats: f.statsReads,
                   history: f.historyReads,
@@ -155,6 +126,11 @@ app.whenReady().then(async () => {
                 );
                 tab('Воспроизведение');
                 await tick();
+                check(
+                  !document.querySelector('.settings-wave-balance') &&
+                    !document.body.innerText.includes('Знакомая и новая музыка'),
+                  'Playback settings must not show manual Wave proportions',
+                );
                 check(
                   !document.querySelector('.library-taste'),
                   'Last.fm should be inside statistics',
@@ -206,6 +182,13 @@ app.whenReady().then(async () => {
                 await tick();
                 check(f.statsReads === current + 1, 'One stats update must produce one request');
                 check(renderedPlays() === current + 1, 'Stats update did not render fresh result');
+                const historyReads = f.historyReads;
+                window.dispatchEvent(new CustomEvent('soso:history-updated'));
+                await tick();
+                check(
+                  f.historyReads === historyReads + 1,
+                  'New playback did not refresh the last track',
+                );
                 tab('Внешний вид');
                 await until(() => document.querySelector('.settings-appearance'));
                 await tick();
@@ -244,8 +227,11 @@ app.whenReady().then(async () => {
                 );
                 check(f.statsListeners.size === 0, 'Leaving stats leaked a listener');
                 const idle = f.statsReads;
+                const idleHistory = f.historyReads;
+                window.dispatchEvent(new CustomEvent('soso:history-updated'));
                 window.dispatchEvent(new CustomEvent('soso:stats-updated'));
                 await tick();
+                check(f.historyReads === idleHistory, 'Inactive tab requested listening history');
                 check(f.statsReads === idle, 'Inactive tab requested statistics');
                 tab('Статистика');
                 await tick();
@@ -275,10 +261,30 @@ app.whenReady().then(async () => {
                 check(f.statsListeners.size === 1, 'Reopening duplicated stats listener');
                 window.settingsBridge.startLanSync = async () => ({
                   active: true,
-                  code: '12345678',
-                  addresses: ['http://192.168.1.2:8080'],
+                  code: 'a'.repeat(32),
+                  fingerprint: 'b'.repeat(64),
+                  addresses: ['https://192.168.1.2:8080'],
                 });
                 tab('Данные');
+                const downloadSwitch = () =>
+                  dialog().querySelector('[role="switch"][aria-label="Скачивать треки при лайке"]');
+                await until(downloadSwitch);
+                check(
+                  downloadSwitch().getAttribute('aria-checked') === 'false',
+                  'Auto-download started enabled',
+                );
+                downloadSwitch().click();
+                await until(() => downloadSwitch().getAttribute('aria-checked') === 'true');
+                check(
+                  localStorage.getItem('soso_download_on_like') === 'true',
+                  'Auto-download opt-in was not saved',
+                );
+                downloadSwitch().click();
+                await until(() => downloadSwitch().getAttribute('aria-checked') === 'false');
+                check(
+                  localStorage.getItem('soso_download_on_like') === 'false',
+                  'Auto-download opt-out was not saved',
+                );
                 const action = (label) =>
                   [...dialog().querySelectorAll('button')].find(
                     (button) => button.textContent.trim() === label,
@@ -310,6 +316,46 @@ app.whenReady().then(async () => {
                   document.activeElement.textContent.trim() === 'Хранилище',
                   'Cache clear lost focus when its trigger became unavailable',
                 );
+                check(
+                  !dialog().querySelector('input[type=file]'),
+                  'Backup must use the native picker only',
+                );
+                const calls = [];
+                let updates = 0;
+                const onUpdate = () => updates++;
+                window.addEventListener('soso:playlists-updated', onUpdate);
+                let finish;
+                window.settingsBridge.importDatabase = (...args) => {
+                  calls.push(args);
+                  return new Promise((resolve) => {
+                    finish = resolve;
+                  });
+                };
+                const status = () => dialog().querySelector('.settings-feedback');
+                async function restore(result) {
+                  action('Импорт JSON').click();
+                  await until(() => action('Загружаем…')?.disabled);
+                  check(action('Экспорт JSON').disabled, 'Export raced with import');
+                  finish(result);
+                  await until(() => action('Импорт JSON') && !action('Импорт JSON').disabled);
+                }
+                await restore({ success: false, canceled: true });
+                check(!status(), 'Cancellation should be silent');
+                await restore({ success: false, error: 'INVALID_JSON', message: 'Bad backup' });
+                check(status()?.textContent.includes('Bad backup'), 'Missing backup error');
+                check(updates === 0, 'Failed import notified playlists');
+                await restore({ success: true, stats: { tracks: 7, albums: 3, playlists: 2 } });
+                check(
+                  status()?.textContent.includes('Медиатека успешно восстановлена!') &&
+                    status().textContent.includes('7'),
+                  'Missing import summary',
+                );
+                check(updates === 1, 'Expected one playlist refresh');
+                window.removeEventListener('soso:playlists-updated', onUpdate);
+                check(
+                  calls.length === 3 && calls.every((args) => args.length === 0),
+                  'Each import should request one native file selection with no arguments',
+                );
                 await until(() => action('Открыть сеанс'));
                 action('Открыть сеанс').click();
                 await until(() => dialog().querySelector('.settings-qr'));
@@ -337,6 +383,23 @@ app.whenReady().then(async () => {
                   document.activeElement === qrFocus && f.importResponses[0]?.accepted === false,
                   'Phone consent did not reject the request and restore QR focus',
                 );
+                window.pushSettingsImport({
+                  id: 'phone-export',
+                  direction: 'export',
+                  address: '192.168.1.2',
+                  tracks: 3,
+                  playlists: 1,
+                  albums: 0,
+                  artists: 0,
+                });
+                await until(consent);
+                check(
+                  consent().textContent.includes('Отправить медиатеку?'),
+                  'Export needs distinct consent',
+                );
+                consent().querySelector('.soso-connection-primary').click();
+                await until(() => !consent());
+                check(f.importResponses[1]?.accepted === true, 'Missing export approval');
                 qr().requestClose();
                 await until(() => !qr());
                 check(document.activeElement === qrOpener, 'QR dialog did not restore focus');
@@ -386,14 +449,13 @@ app.whenReady().then(async () => {
     console.log(
       'SETTINGS_LIFECYCLE_ISOLATION_OK ' + JSON.stringify({ externalRequests: 0, errors: 0 }),
     );
-    win.webContents.debugger.detach();
-    win.destroy();
+    await win.close();
     clearTimeout(deadline);
-    app.exit(0);
+    fixture.exit(0);
   } catch (error) {
     console.error(error, errors);
-    win.destroy();
+    await win.close();
     clearTimeout(deadline);
-    app.exit(1);
+    fixture.exit(1);
   }
 });

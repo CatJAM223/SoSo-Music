@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { LyricsService } = await import('../src/desktop/main/services/lyricsService.ts');
+const { LyricsService } = await import('./helpers/lyrics.mjs');
 
 test('Lyrics version filter: live / remix / sped-up candidates get a heavy penalty', () => {
   const heavy = [

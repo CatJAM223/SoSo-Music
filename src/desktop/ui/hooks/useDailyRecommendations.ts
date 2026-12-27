@@ -23,9 +23,9 @@ function loader() {
         setItem: (key, value) => window.localStorage.setItem(key, value),
       },
       (previous, previousTracks, options) => {
-        if (!window.electronAPI?.getRecommendedTracks)
+        if (!window.desktopAPI?.getRecommendedTracks)
           throw new Error('Recommendations API unavailable');
-        return window.electronAPI.getRecommendedTracks(previous, previousTracks, options);
+        return window.desktopAPI.getRecommendedTracks(previous, previousTracks, options);
       },
       () => new Date(),
       () => readTastePolicy().revision,
@@ -138,7 +138,7 @@ export function useDailyRecommendations(
     window.addEventListener('soso:playlists-updated', refreshWhenVisible);
     window.addEventListener('focus', resumed);
     return () => {
-      generation.current++;
+      generation.current += 1;
       clearTimeout(timer);
       window.removeEventListener('soso:taste-policy-changed', refreshWhenVisible);
       window.removeEventListener('soso:playlists-updated', refreshWhenVisible);

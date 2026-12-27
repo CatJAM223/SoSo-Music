@@ -41,8 +41,8 @@ export function setYouTubeAccessHintHidden(reason: YouTubeAudioAccessError, hidd
 export function emitYouTubeAccessIssue(issue: YouTubeAccessIssue): boolean {
   if (
     typeof window === 'undefined' ||
-    !window.electronAPI?.getYouTubeAccountStatus ||
-    !window.electronAPI?.connectYouTubeAccount
+    !window.desktopAPI?.getYouTubeAccountStatus ||
+    !window.desktopAPI?.connectYouTubeAccount
   )
     return false;
   if (isYouTubeAccessHintHidden(issue.reason)) return true;

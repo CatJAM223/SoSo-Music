@@ -40,6 +40,7 @@ export async function runPlaybackQuality() {
     url: string;
     volume: number;
   }[] = [];
+  const appliedGains = new Map<HTMLAudioElement, number>();
   const service = new TrackVolumeNormalization(
     {
       getItem: (key) => values.get(key) ?? null,
@@ -47,10 +48,12 @@ export async function runPlaybackQuality() {
         values.set(key, value);
       },
     },
-    (audio, gain, enabled, transition) =>
-      variants
-        .find((row) => row.audio === audio)
-        ?.eq.setNormalizationGain(audio, gain, enabled, transition) ?? false,
+    (audio, gain, enabled, transition) => {
+      const row = variants.find((variant) => variant.audio === audio);
+      if (!row?.eq.setNormalizationGain(audio, gain, enabled, transition)) return false;
+      appliedGains.set(row.audio, gain);
+      return true;
+    },
   );
   const flat = new AudioEqualizer(),
     colored = new AudioEqualizer();
@@ -120,19 +123,19 @@ export async function runPlaybackQuality() {
     const checks: Record<string, boolean> = {};
     checks.sliderIndependent = Math.abs(profiles.base - profiles['low-slider']) < 0.15;
     checks.equalizerIndependent = Math.abs(profiles.base - profiles.equalized) < 0.25;
-    checks.amplitudeDifference =
-      Math.abs(profiles.base - profiles.loud - 20 * Math.log10(8)) < 0.15;
+    checks.fixedLoudnessRange =
+      Math.abs(profiles.base - profiles.loud - (20 * Math.log10(8) - 2)) < 0.15;
     const position = variants[0].audio.currentTime;
     await sleep(2000);
     const adjusted = await average(),
       firstPlayDifferenceDb = 20 * Math.log10(adjusted[0] / adjusted[1]);
-    checks.firstPlayLevelsMatched =
+    checks.firstPlayWithinRange =
       Math.abs(firstPlayInitialDifferenceDb + 20 * Math.log10(8)) < 0.25 &&
-      Math.abs(firstPlayDifferenceDb) < 0.4;
+      Math.abs(firstPlayDifferenceDb + 2) < 0.4;
     checks.firstPlayAdjustedWithoutPause =
       analysisPauses === 0 &&
       variants[0].audio.currentTime > position + 0.8 &&
-      variants.every((row) => !row.audio.paused && service.getGain(row.audio) !== 1);
+      variants.every((row) => !row.audio.paused && (appliedGains.get(row.audio) ?? 1) !== 1);
     const controllers = Reflect.get(service, 'controllers') as Map<HTMLAudioElement, any>;
     const active = controllers.get(variants[0].audio).capture;
     const originalSamples = active.stats.samples;
@@ -169,13 +172,13 @@ export async function runPlaybackQuality() {
     await sleep(1000);
     const high = await average(),
       highDifferenceDb = 20 * Math.log10(high[0] / high[1]);
-    checks.highSliderMatched = Math.abs(highDifferenceDb) < 0.25;
+    checks.highSliderWithinRange = Math.abs(highDifferenceDb + 2) < 0.25;
     a.volume = 0.03;
     b.volume = 0.03;
     await sleep(250);
     const low = await average(),
       lowDifferenceDb = 20 * Math.log10(low[0] / low[1]);
-    checks.lowSliderMatched = Math.abs(lowDifferenceDb) < 0.25;
+    checks.lowSliderWithinRange = Math.abs(lowDifferenceDb + 2) < 0.25;
     service.setEnabled(false);
     await sleep(250);
     const bypass = await average();
@@ -240,13 +243,19 @@ export async function runPlaybackQuality() {
     b.volume = 1;
     const output = context.createAnalyser();
     output.fftSize = 4096;
-    (Reflect.get(flat, 'limiter') as DynamicsCompressorNode).connect(output);
+    const limiter = Reflect.get(flat, 'limiter') as DynamicsCompressorNode;
+    const peakCeiling = Reflect.get(flat, 'peakCeiling') as WaveShaperNode;
+    peakCeiling.connect(output);
     await b.play();
     await sleep(800);
     const samples = new Float32Array(output.fftSize);
     output.getFloatTimeDomainData(samples);
     const limitedPeak = Math.max(...samples.map(Math.abs));
-    checks.peakGuard = limitedPeak > 0.1 && limitedPeak < 1;
+    checks.peakGuard = limitedPeak > 0.1 && limitedPeak <= 10 ** (-1 / 20) + 1e-6;
+    service.setEnabled(false);
+    checks.peakGuardBypassed = limiter.ratio.value === 1;
+    flat.setNormalizationGain(b, 1, true);
+    checks.peakGuardAtUnity = limiter.ratio.value > 1;
     output.disconnect();
     meters.forEach((node) => node.disconnect());
     return {

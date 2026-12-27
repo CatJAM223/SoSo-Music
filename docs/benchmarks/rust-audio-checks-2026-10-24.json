@@ -233,7 +233,7 @@
     "restored": [0.004358192006316246, 0.004354830075378317],
     "expectedQuietGain": 4.111836127324507,
     "externalRequests": 0,
-    "electron": "45.0.0",
+    "desktopRuntimeVersion": "45.0.0",
     "chromium": "156.0.8078.48"
   },
   "audioTransitions": {
@@ -257,7 +257,7 @@
       }
     ],
     "externalRequests": 0,
-    "electron": "45.0.0",
+    "desktopRuntimeVersion": "45.0.0",
     "chromium": "156.0.8078.48"
   },
   "startup": {
@@ -459,7 +459,7 @@
     "maxGapMs": 5.5,
     "dynamicJavaScriptBlocked": true,
     "externalRequests": 0,
-    "electron": "45.0.0",
+    "desktopRuntimeVersion": "45.0.0",
     "chromium": "156.0.8078.48"
   },
   "sourceSha256": {

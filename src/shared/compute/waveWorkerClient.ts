@@ -16,6 +16,8 @@ function metadata(track: Track): Track {
     recordingId: track.recordingId,
     queueEntryRole: track.queueEntryRole,
     waveMetadataScope: track.waveMetadataScope,
+    waveModeGroup: track.waveModeGroup,
+    waveMeasuredEnergy: track.waveMeasuredEnergy,
     title: track.title,
     artist: { name: track.artist?.name || '' },
     source: track.source,
@@ -42,6 +44,7 @@ export async function resequenceWaveQueueInWorker(...args: WaveResequenceArgs): 
     offered.map(metadata),
     {
       ...options,
+      openingTracks: options.openingTracks?.map(metadata),
       tasteTracks: options.tasteTracks?.map(metadata),
       positiveTracks: options.positiveTracks?.map(metadata),
       skippedTracks: options.skippedTracks?.map(metadata),

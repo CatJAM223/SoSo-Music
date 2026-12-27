@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import {
+  DISLIKED_PLAYLIST_ID,
+  TASTE_EXCLUSIONS_PLAYLIST_ID,
+} from '../src/shared/utils/dislikedPlaylist.ts';
 
 const deferred = () => {
   let resolve, reject;
@@ -21,8 +25,8 @@ const read = (file) =>
   );
 function bridgeHarness(native, mobile = {}) {
   const window = new EventTarget();
-  window.electronAPI = native;
-  const ctx = vm.createContext({ window, CustomEvent, MobileStorage: mobile });
+  window.desktopAPI = native;
+  const ctx = vm.createContext({ window, Event, CustomEvent, MobileStorage: mobile });
   vm.runInContext(
     stripTypeScriptTypes(read('shared/bridge/platformBridge.ts')) +
       '\nthis.bridge = platformBridge;',
@@ -40,6 +44,8 @@ function viewHarness(window, reader) {
     !before || deps.some((value, i) => value !== before.deps[i]);
   const ctx = vm.createContext({
     window,
+    DISLIKED_PLAYLIST_ID,
+    TASTE_EXCLUSIONS_PLAYLIST_ID,
     console: { error() {} },
     platformBridge: { getPlaylistTracks: reader },
     detectTrackSource: (row) => row.source,
@@ -170,6 +176,54 @@ test('Open playlist refreshes after a player mutation without replacing the list
   assert.equal(reads, 2);
   view.unmount();
 });
+
+test('A committed like refreshes the disliked playlist, removing a like does not', async () => {
+  const save = deferred();
+  const { bridge, window } = bridgeHarness({ toggleLikeTrack: () => save.promise });
+  let updates = 0;
+  window.addEventListener('soso:dislikes-updated', () => updates++);
+  const pending = bridge.toggleLikeTrack({ deezer_id: 'marked' });
+  assert.equal(updates, 0);
+  save.resolve({ liked: true });
+  assert.deepEqual(await pending, { liked: true });
+  assert.equal(updates, 1);
+  window.desktopAPI.toggleLikeTrack = async () => ({ liked: false });
+  assert.deepEqual(await bridge.toggleLikeTrack({ deezer_id: 'marked' }), { liked: false });
+  assert.equal(updates, 1);
+});
+
+test('The built-in playlist refreshes only after a committed dislike or undo', async () => {
+  let rows = [];
+  const save = deferred();
+  const { bridge, window } = bridgeHarness({
+    async dislikeTrack() {
+      const committed = await save.promise;
+      if (committed) rows = [row('marked')];
+      return committed;
+    },
+    async undislikeTrack() {
+      rows = [];
+      return true;
+    },
+  });
+  const view = viewHarness(window, async () => rows);
+  view.render(DISLIKED_PLAYLIST_ID);
+  await tick();
+  const marking = bridge.dislikeTrack({ id: 'marked' });
+  assert.equal(view.pending(), 0);
+  save.resolve(true);
+  await marking;
+  assert.equal(view.pending(), 1);
+  view.flush();
+  await tick();
+  assert.equal(view.render(DISLIKED_PLAYLIST_ID).tracks[0].id, 'marked');
+  await bridge.undislikeTrack('marked');
+  view.flush();
+  await tick();
+  assert.equal(view.render(DISLIKED_PLAYLIST_ID).tracks.length, 0);
+  view.unmount();
+});
+
 test('Pre-mutation and previous-playlist responses cannot overwrite a newer playlist', async () => {
   const window = new EventTarget();
   const reads = [];
@@ -202,4 +256,24 @@ test('Pre-mutation and previous-playlist responses cannot overwrite a newer play
   assert.equal(view.pending(), 1);
   view.unmount();
   assert.equal(view.pending(), 0);
+});
+
+test('Taste changes update the exclusions table only while its playlist is open', async () => {
+  const window = new EventTarget();
+  let tracks = [row('sc_456')];
+  const view = viewHarness(window, async () => tracks);
+  view.render(TASTE_EXCLUSIONS_PLAYLIST_ID);
+  await tick();
+  assert.equal(view.render(TASTE_EXCLUSIONS_PLAYLIST_ID).tracks[0].id, 'sc_456');
+  tracks = [];
+  window.dispatchEvent(new Event('soso:taste-policy-changed'));
+  assert.equal(view.pending(), 1);
+  view.flush();
+  await tick();
+  assert.equal(view.render(TASTE_EXCLUSIONS_PLAYLIST_ID).tracks.length, 0);
+  view.render('regular');
+  await tick();
+  window.dispatchEvent(new Event('soso:taste-policy-changed'));
+  assert.equal(view.pending(), 0);
+  view.unmount();
 });

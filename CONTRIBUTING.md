@@ -1,6 +1,6 @@
 # Contributing
 
-Start with setup and checks in [README.md](README.md). Describe the user-visible problem, resulting behavior and checks you ran.
+Start with the [build and test guide](docs/development.md) and [module map](docs/README.md). Describe the user-visible problem, resulting behavior and checks you ran.
 
 For ideas, bug reports or help contributing, contact [@Jopanikita838 on Telegram](https://t.me/Jopanikita838).
 
@@ -16,9 +16,15 @@ Changes to main go through a pull request with at least one approving review fro
 
 To show changes in the player, add a `## Главное` (or `## Highlights`) section to `docs/releases/vX.Y.Z.md`. Start it with one short plain-text line, followed by up to three bullet points that describe user-visible changes. The release workflow publishes this file to GitHub. The player reads the section from the release description.
 
+## Documentation changes
+
+Keep [English](README.md) and [Russian](README.ru.md) setup steps, platform support and feature names in sync. Link new guides from the [documentation index](docs/README.md). Keep measurements with the version and environment that produced them.
+
+Preview both READMEs on GitHub, follow relative links and check commands against [package.json](package.json). Documentation-only changes usually skip CI. The release metadata check verifies required files and versions, but does not check links or render Markdown.
+
 ## Structure
 
-Electron main owns native services. Preload exposes typed contracts; the renderer uses the shared bridge. Shared modules cannot depend on desktop implementations. npm run architecture:check verifies these boundaries.
+Tauri owns native services and exposes desktop commands through the shared bridge. The Node sidecar hosts providers that still require JavaScript. Shared modules cannot depend on desktop implementations. npm run architecture:check verifies these boundaries.
 
 ## Moving computations to Rust
 
@@ -34,4 +40,4 @@ Include the app version, operating system version, exact steps and relevant log 
 
 ## TypeScript compiler and tooling API
 
-The `tsc` command uses TypeScript 7 through `@typescript/native`. The `typescript` dependency aliases the official `@typescript/typescript6` compatibility package because architecture checks and regression fixtures use the compiler API that TypeScript 7 no longer exposes. Keep both dependencies when upgrading; `npm run lint` checks the application with the native compiler.
+The `tsc` command uses TypeScript 7 through `@typescript/native`. The `typescript` dependency aliases the official `@typescript/typescript6` compatibility package because architecture checks and regression fixtures use the compiler API that TypeScript 7 no longer exposes. Keep both dependencies when upgrading. Run `npm run lint` for the native type checker and Oxlint, including the React hook and JSX key rules.

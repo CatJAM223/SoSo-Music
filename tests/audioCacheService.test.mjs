@@ -2,6 +2,67 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AudioCacheService } from '../src/shared/services/audioCacheService.ts';
 
+test('Tauri keeps audio in the native cache and retires files after playback or cancellation', async () => {
+  const cache = new AudioCacheService({ maxItems: 2, maxBytes: 120000 });
+  const previousWindow = globalThis.window;
+  const previousFetch = globalThis.fetch;
+  const removed = [];
+  const cancelled = [];
+  const requests = [];
+  let finish;
+  const remote = 'https://test.invalid/audio.mp3';
+  const local = (id) => `http://127.0.0.1:39100/file/temporary/${id}.mp3`;
+  globalThis.fetch = () => assert.fail('Renderer must not download native cached audio');
+  globalThis.window = {
+    desktopAPI: {
+      temporaryAudio: {
+        download(_url, id, budget) {
+          requests.push({ id, budget });
+          return new Promise(
+            (resolve) => (finish = (name) => resolve({ id: name, url: local(name), size: 40000 })),
+          );
+        },
+        async cancel(id) {
+          cancelled.push(id);
+        },
+        async remove(id) {
+          removed.push(id);
+        },
+      },
+    },
+  };
+  try {
+    const first = cache.getOrFetchBlobUrl('first', remote);
+    finish('first');
+    assert.equal(await first, local('first'));
+    cache.setPinnedUrl(local('first'));
+    const second = cache.getOrFetchBlobUrl('second', remote);
+    assert.equal(requests[1].budget, 80000);
+    finish('second');
+    assert.equal(await second, local('second'));
+    const releaseOutgoing = cache.retainUrl(local('first'));
+    cache.setPinnedUrl(local('second'));
+    cache.releaseUnused();
+    assert.deepEqual(removed, []);
+    releaseOutgoing();
+    cache.releaseUnused();
+    assert.deepEqual(removed, ['first']);
+    const late = cache.getOrFetchBlobUrl('late', remote);
+    cache.setPlaybackBuffering(true);
+    assert.deepEqual(cancelled, [requests[2].id]);
+    finish('late');
+    assert.equal(await late, remote);
+    assert.equal(cache.isCached('late'), false);
+    assert.deepEqual(removed, ['first', 'late']);
+    cache.discardByUrl(local('second'));
+    assert.deepEqual(removed, ['first', 'late', 'second']);
+  } finally {
+    cache.clear();
+    globalThis.fetch = previousFetch;
+    globalThis.window = previousWindow;
+  }
+});
+
 test('AudioCacheService: mobile byte budget evicts multiple old items and preserves playing audio', () => {
   const cache = new AudioCacheService({ maxItems: 4, maxBytes: 24 * 1024 * 1024 });
   const mb = 1024 * 1024;
@@ -30,9 +91,11 @@ test('AudioCacheService: Cache initialization, LRU memory limit, and pinned play
   for (let i = 1; i <= 12; i++) {
     cache.setCache(`track_${i}`, `blob:http://localhost/blob_${i}`, 100000);
   }
-  assert.equal(cache.getCacheSize(), 12);
-  assert.equal(cache.isCached('track_1'), true);
-  assert.equal(cache.isCached('track_12'), true);
+  const cachedTracks = () =>
+    Array.from({ length: 13 }, (_, index) => index + 1).filter((id) =>
+      cache.isCached('track_' + id),
+    );
+  assert.deepEqual(cachedTracks(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
   // Pin track_1 (currently playing in audio element - must NEVER be evicted)
   cache.setPinnedUrl('blob:http://localhost/blob_1');
@@ -43,7 +106,7 @@ test('AudioCacheService: Cache initialization, LRU memory limit, and pinned play
 
   // Add 13th item -> triggers LRU eviction. Track 1 is pinned, Track 2 is freshly accessed -> Track 3 (oldest unpinned) is evicted
   cache.setCache('track_13', 'blob:http://localhost/blob_13', 100000);
-  assert.equal(cache.getCacheSize(), 12);
+  assert.deepEqual(cachedTracks(), [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   assert.equal(cache.isCached('track_1'), true, 'Pinned playing track must survive LRU eviction');
   assert.equal(cache.isCached('track_2'), true, 'Freshly accessed track must survive LRU eviction');
   assert.equal(cache.isCached('track_13'), true, 'New track must be cached');
@@ -52,11 +115,12 @@ test('AudioCacheService: Cache initialization, LRU memory limit, and pinned play
   // Discard dead URL
   cache.discardByUrl('blob:http://localhost/blob_2');
   assert.equal(cache.isCached('track_2'), false, 'Discarded URL must be purged from cache Map');
-  assert.equal(cache.getCacheSize(), 11);
+  assert.deepEqual(cachedTracks(), [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
   // Clear cache
   cache.clear();
-  assert.equal(cache.getCacheSize(), 0);
+  assert.deepEqual(cachedTracks(), []);
+  assert.equal(cache.getCacheBytes(), 0);
 });
 
 test('AudioCacheService: HLS vs Progressive stream classification', () => {
@@ -112,7 +176,8 @@ test('Clearing during an in-flight download cannot repopulate the cache or delet
     assert.equal(signal.aborted, true);
     finish(new Response(new Uint8Array(32000), { headers: { 'content-type': 'audio/mpeg' } }));
     await pending;
-    assert.equal(cache.getCacheSize(), 0);
+    assert.equal(cache.isCached('late'), false);
+    assert.equal(cache.getCacheBytes(), 0);
   } finally {
     globalThis.fetch = originalFetch;
     cache.clear();
@@ -185,7 +250,8 @@ test('A prefetch resolver finishing after a track switch cannot start an obsolet
     finish('https://test.invalid/obsolete.mp3');
     await pending;
     assert.equal(requests, 0);
-    assert.equal(cache.getCacheSize(), 0);
+    assert.equal(cache.isCached('sc_123'), false);
+    assert.equal(cache.getCacheBytes(), 0);
   } finally {
     globalThis.fetch = originalFetch;
     cache.clear();

@@ -18,77 +18,32 @@
 }
 .room-hero {
   text-align: center;
-  padding: 36px 20px 30px;
+  padding: clamp(12px, 6vh - 26px, 40px) 20px 24px;
+}
+.room-headphones {
+  margin: 0 auto 12px;
+  color: var(--theme-label-accent);
 }
 .room-hero h2 {
-  font-size: 32px;
-  font-weight: 750;
-  letter-spacing: -1px;
-  margin: 18px 0 9px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin-bottom: 8px;
 }
 .room-hero > p {
   max-width: 470px;
   margin: auto;
   color: var(--room-muted);
   font-size: 14px;
-  line-height: 1.7;
-}
-.room-orbit {
-  width: 200px;
-  height: 140px;
-  display: grid;
-  place-items: center;
-  margin: auto;
-  position: relative;
-}
-.room-orbit > span {
-  position: absolute;
-  border: 1px solid var(--room-line);
-  border-radius: 50%;
-  width: 126px;
-  height: 126px;
-}
-.room-orbit > span:nth-child(2) {
-  width: 190px;
-  height: 190px;
-  border-style: dashed;
-  opacity: 0.7;
-}
-.room-orbit > div {
-  position: relative;
-  width: 88px;
-  height: 88px;
-  display: grid;
-  place-items: center;
-  border-radius: 28px;
-  color: var(--color-soso-brand);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-soso-brand) 18%, transparent),
-    var(--room-surface)
-  );
-  border: 1px solid color-mix(in srgb, var(--color-soso-brand) 25%, transparent);
-  box-shadow: 0 0 65px color-mix(in srgb, var(--color-soso-brand) 10%, transparent);
-  transform: rotate(-7deg);
-}
-.room-orbit-friend {
-  position: absolute;
-  right: 15px;
-  bottom: 10px;
-  box-sizing: content-box;
-  padding: 10px;
-  border-radius: 14px;
-  background: var(--room-surface);
-  border: 1px solid var(--room-line);
-  color: var(--color-soso-brand);
-  backdrop-filter: blur(15px);
+  line-height: 1.5;
 }
 .room-choice-grid {
   max-width: 750px;
   margin: 0 auto;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 18px;
+  gap: 16px;
 }
 .room-choice {
   position: relative;
@@ -96,19 +51,17 @@
   flex-direction: column;
   align-items: flex-start;
   text-align: left;
-  padding: 26px;
+  padding: 20px;
   border: 1px solid var(--room-line);
   border-radius: 20px;
   background: var(--room-surface);
-  backdrop-filter: blur(16px);
   cursor: pointer;
   transition:
     border-color 0.15s,
-    transform 0.15s,
-    background 0.15s;
+    background-color 0.15s;
 }
 .room-choice:hover {
-  transform: translateY(-3px);
+  background-color: var(--bg-card);
   border-color: color-mix(in srgb, var(--color-soso-brand, #e9b900) 45%, transparent);
 }
 .room-choice-icon {
@@ -116,11 +69,11 @@
   border-radius: 13px;
   padding: 12px;
   background: color-mix(in srgb, var(--color-soso-brand, #e9b900) 10%, transparent);
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 .room-choice strong {
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .room-choice > span:not(.room-choice-icon) {
   margin-top: 8px;
@@ -131,8 +84,8 @@
 }
 .room-choice-arrow {
   position: absolute;
-  right: 26px;
-  top: 39px;
+  right: 20px;
+  top: 34px;
   color: var(--room-muted);
 }
 .room-landing-note {
@@ -398,6 +351,7 @@
   gap: 6px;
 }
 .room-playback-footer {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -541,6 +495,10 @@
 }
 .room-spinner {
   animation: room-spin 1s linear infinite;
+}
+html[data-anim-paused] .room-cover.is-playing svg,
+html[data-anim-paused] .room-spinner {
+  animation-play-state: paused;
 }
 @keyframes room-spin {
   to {

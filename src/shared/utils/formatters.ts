@@ -1,5 +1,5 @@
 import { DEFAULT_COVER_SVG_DATA_URI } from './placeholder.ts';
-import { trackArtworkCandidates } from './trackArtwork.ts';
+import { trackArtworkCandidates, type ArtworkSource } from './trackArtwork.ts';
 
 /**
  * Formats seconds into MM:SS or H:MM:SS format (e.g. 185 -> '3:05', 3665 -> '1:01:05')
@@ -47,7 +47,7 @@ export function getCoverUrl(cover?: string, fallback = DEFAULT_COVER_SVG_DATA_UR
  * Normalizes SoundCloud -large. to -t500x500. and rejects Unsplash placeholders.
  */
 export function resolveTrackCover(
-  track?: any,
+  track?: unknown,
   fallback: string = DEFAULT_COVER_SVG_DATA_URI,
   size: 'default' | 'thumbnail' = 'default',
 ): string {
@@ -58,7 +58,18 @@ export function resolveTrackCover(
  * Accurately detects whether a track is from YouTube Music or SoundCloud based on multiple attributes:
  * explicit source, yt_/sc_ ID prefix, preview/stream URL, or artwork domain.
  */
-export function detectTrackSource(trackOrItem: any): 'youtube' | 'soundcloud' | 'deezer' {
+export function detectTrackSource(
+  trackOrItem:
+    | (ArtworkSource & {
+        source?: unknown;
+        preview_url?: unknown;
+        preview?: unknown;
+        stream_url?: unknown;
+        resolvedStreamUrl?: unknown;
+      })
+    | null
+    | undefined,
+): 'youtube' | 'soundcloud' | 'deezer' {
   if (!trackOrItem) return 'soundcloud';
 
   // Database rows can have their own numeric row ID as well as the provider's track ID.
@@ -91,13 +102,14 @@ export function detectTrackSource(trackOrItem: any): 'youtube' | 'soundcloud' | 
   if (preview.includes('dzcdn.net') || preview.includes('deezer.com')) return 'deezer';
 
   // 4. Cover URL domain
+  const album = typeof trackOrItem.album === 'object' ? trackOrItem.album : undefined;
   const cover = String(
     trackOrItem.cover_url ||
       trackOrItem.cover ||
-      trackOrItem.album?.cover ||
-      trackOrItem.album?.cover_medium ||
-      trackOrItem.album?.cover_big ||
-      trackOrItem.album?.cover_xl ||
+      album?.cover ||
+      album?.cover_medium ||
+      album?.cover_big ||
+      album?.cover_xl ||
       (typeof trackOrItem.artist === 'object'
         ? trackOrItem.artist?.picture || trackOrItem.artist?.picture_medium
         : '') ||
@@ -217,7 +229,7 @@ export function toMediaFileUrl(p: string): string {
 
 export function toDesktopMediaUrl(url: string): string {
   const origin = typeof window === 'undefined' ? undefined : window.__SOSO_MEDIA_ORIGIN__;
-  return origin && /^media:\/\/(local|offline)\//.test(url)
+  return origin && /^media:\/\/(local|offline|offline-cover|temporary)\//.test(url)
     ? origin + '/file/' + url.slice('media://'.length)
     : url;
 }

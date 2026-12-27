@@ -1,10 +1,8 @@
 import type { MusicSource, WaveMood } from '../types/index.ts';
-import { readWaveNovelty, type WaveMethodScores, type WaveNovelty } from '../types/wavePolicy.ts';
+import type { WaveMethodScores } from '../types/wavePolicy.ts';
 import type { WaveQualityEvent } from './waveQuality.ts';
 import { openWaveModel } from '../compute/jsonCompute.ts';
 
-export const WAVE_POLICY_KEY = 'soso:wave-policy';
-export const WAVE_NOVELTY_KEY = 'soso:wave-novelty:v1';
 export const WAVE_LEARNING_KEY = 'soso:wave-learning:v1';
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 
@@ -13,30 +11,6 @@ function localStorageOrUndefined(): Storage | undefined {
     return globalThis.localStorage;
   } catch {
     return undefined;
-  }
-}
-
-export function wavePolicyEnabled(): boolean {
-  try {
-    return localStorageOrUndefined()?.getItem(WAVE_POLICY_KEY) !== 'legacy';
-  } catch {
-    return true;
-  }
-}
-
-export function loadWaveNovelty(): WaveNovelty {
-  try {
-    return readWaveNovelty(localStorageOrUndefined()?.getItem(WAVE_NOVELTY_KEY)) || 'balanced';
-  } catch {
-    return 'balanced';
-  }
-}
-
-export function saveWaveNovelty(value: WaveNovelty): void {
-  try {
-    localStorageOrUndefined()?.setItem(WAVE_NOVELTY_KEY, value);
-  } catch {
-    /* The current session still retains the setting. */
   }
 }
 

@@ -1,10 +1,7 @@
-import { getStreamResolveFailure } from '../src/shared/utils/streamResolveError.ts';
+import { fixture, track } from './helpers/playbackFixture.mjs';
 import { StreamResolveTimeoutError } from '../src/shared/utils/streamResolveDeadline.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
-import { stripTypeScriptTypes } from 'node:module';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 import { YouTubeMusicTransport } from '../src/desktop/main/services/youtubeMusicTransport.ts';
 import * as access from '../src/shared/utils/youtubeAudioAccessError.ts';
@@ -220,83 +217,52 @@ test('YouTube audio: a successful shared resolution keeps the original video and
   assert.equal(calls, 1);
 });
 
-function runResolutionFailure(error) {
-  const source = fs.readFileSync(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    'utf8',
-  );
-  const begin = source.indexOf(
-    '.catch((err) => {',
-    source.indexOf('[Track:Stream] No playable stream URL'),
-  );
-  assert.ok(begin >= 0);
-  const end = source.indexOf('\n      });', begin);
-  const body = source.slice(begin + '.catch((err) => {'.length, end).trim();
-  const events = [];
-  const audio = {
-    pause: () => events.push('pause'),
-    removeAttribute: (name) => events.push('remove:' + name),
-    load: () => events.push('load'),
-    src: 'old-stream',
+async function runResolutionFailure(t, error) {
+  const first = track('fixture'),
+    second = track('next');
+  const f = fixture({
+    queue: [first, second],
+    resolve: async (item) => {
+      if (item.id === first.id) throw error;
+      return 'https://rr1.googlevideo.com/videoplayback?itag=140';
+    },
+  });
+  t.after(() => f.h.unmount());
+  const hints = [];
+  f.bindings['../utils/youtubeAccessHint'].emitYouTubeAccessIssue = (issue) => {
+    hints.push(issue);
+    return false;
   };
-  const sandbox = {
-    engine: { transition() {} },
-    err: error,
-    console: { error() {} },
-    currentRequestId: 1,
-    diagnosticsRef: { current: null },
-    effectiveSource: 'youtube',
-    clickStartTime: Date.now(),
-    handleUnavailableStreamRef: {
-      current: (track, requestId) => events.push('unavailable:' + track.id + ':' + requestId),
-    },
-    streamRequestIdRef: { current: 1 },
-    startPosition: 0,
-    navigator: { onLine: true },
-    getStreamResolveFailure,
-    holdTemporaryFailure: (kind) => {
-      events.push('temporary:' + kind);
-    },
-    StreamResolveTimeoutError,
-    PlaybackLogger: { warn() {} },
-    isTransitioningTrackRef: { current: true },
-    setIsLoadingTrack: (value) => events.push('loading:' + value),
-    setIsPlaying: (value) => events.push('playing:' + value),
-    ...access,
-    isYouTube: true,
-    audioRef: { current: audio },
-    track: { id: 'yt_fixture', title: 'Test' },
-    isPlayableStreamForTrack: () => false,
-    isWaveActiveRef: { current: true },
-    queueRef: { current: [{}, {}] },
-    emitYouTubeAccessIssue: (issue) => {
-      events.push('hint:' + issue.reason + ':' + issue.source + ':' + issue.trackId);
-      return false;
-    },
-    emitToast: (message) => events.push(message),
-    schedulePlaybackRecovery: () => events.push('auto-next-scheduled'),
-    nextTrackRef: { current: () => events.push('next') },
-  };
-  vm.runInNewContext(stripTypeScriptTypes('(function(){' + body + '})();'), sandbox);
-  return events;
+  await f.h.api().playTrack(first);
+  await f.h.flush();
+  assert.equal(f.h.api().isLoadingTrack, false);
+  assert.equal(f.props.queueIndexRef.current, 0);
+  f.h.fireTimers(300);
+  await f.h.flush();
+  return { ...f, hints };
 }
 
-test('YouTube playback UI: a human-verification challenge explains the problem and avoids a queue-wide skip loop', () => {
-  const events = runResolutionFailure(new Error(access.YOUTUBE_AUDIO_BOT_CHECK));
-  assert.ok(events.includes('playing:false'));
-  assert.ok(events.includes('hint:verification-required:track:yt_fixture'));
-  assert.ok(events.includes('remove:src'));
-  assert.ok(events.some((event) => event.includes('подтвердить, что вы не бот')));
-  assert.ok(!events.includes('auto-next-scheduled'));
+test('YouTube playback UI: a human-verification challenge explains the problem and avoids a queue-wide skip loop', async (t) => {
+  const f = await runResolutionFailure(t, new Error(access.YOUTUBE_AUDIO_BOT_CHECK));
+  assert.equal(f.h.api().isPlaying, false);
+  assert.equal(f.audio.src, '');
+  assert.equal(f.audio.paused, true);
+  assert.equal(f.hints[0].reason, 'verification-required');
+  assert.equal(f.hints[0].source, 'track');
+  assert.equal(f.hints[0].trackId, 'yt_fixture');
+  assert.ok(f.toasts.some((message) => message.includes('подтвердить, что вы не бот')));
+  assert.deepEqual(f.bridgeCalls, ['yt_fixture']);
 });
 
-test('Unavailable resolution delegates to the shared bounded queue-recovery path', () => {
-  const events = runResolutionFailure(new Error('recording unavailable'));
-  assert.ok(events.includes('unavailable:yt_fixture:1'));
+test('Unavailable resolution delegates to the shared bounded queue-recovery path', async (t) => {
+  const f = await runResolutionFailure(t, new Error('recording unavailable'));
+  assert.deepEqual(f.bridgeCalls, ['yt_fixture', 'yt_next']);
+  assert.equal(f.props.queueIndexRef.current, 1);
 });
-test('A whole stream timeout clears the spinner, explains the network delay and does not skip the queue', () => {
-  const events = runResolutionFailure(new StreamResolveTimeoutError());
-  assert.ok(events.includes('loading:false'));
-  assert.ok(events.includes('temporary:timeout'));
-  assert.ok(!events.includes('auto-next-scheduled')); // Full hold/pause/position behavior is tested through the complete hook.
+
+test('A whole stream timeout clears the spinner, explains the network delay and does not skip the queue', async (t) => {
+  const f = await runResolutionFailure(t, new StreamResolveTimeoutError());
+  assert.equal(f.h.api().playbackIssue.kind, 'timeout');
+  assert.equal(f.h.api().playbackPhase, 'waiting-network');
+  assert.deepEqual(f.bridgeCalls, ['yt_fixture']);
 });

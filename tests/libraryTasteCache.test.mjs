@@ -1,13 +1,12 @@
+import { reopenFixture } from './fixtures/library/nativeLibrary.ts';
+import { tasteWrites } from './fixtures/library/tasteWrites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSqliteRuntime } from '../src/desktop/main/db/sqliteRuntime.ts';
-import { initializeLibrarySchema } from '../src/desktop/main/db/schema.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { LibraryTasteService } from '../src/desktop/main/services/libraryTaste.ts';
 import { LibraryTasteStore } from '../src/desktop/main/services/libraryTasteStore.ts';
 import { libraryTasteKey } from '../src/shared/utils/libraryTaste.ts';
 
-const SQL = await loadSqliteRuntime(process.cwd());
 const song = (id) => ({ deezer_id: id, title: 'Song ' + id, artist: 'Artist ' + id });
 const turn = () => new Promise((resolve) => setTimeout(resolve, 1));
 async function settled(service) {
@@ -17,11 +16,13 @@ async function settled(service) {
 }
 function fixture(t, tags = async () => ['rock']) {
   const manager = new DatabaseManager(':memory:');
-  manager.db = new SQL.Database();
-  initializeLibrarySchema(manager.db);
+  manager.init();
   const service = new LibraryTasteService(
     () => manager.getDb(),
-    () => manager.save(),
+    tasteWrites(
+      () => manager.getDb(),
+      () => manager.libraryChangedExternally(true),
+    ),
     tags,
     0,
     () => true,
@@ -29,7 +30,10 @@ function fixture(t, tags = async () => ['rock']) {
   );
   const store = new LibraryTasteStore(
     () => manager.getDb(),
-    () => manager.save(),
+    tasteWrites(
+      () => manager.getDb(),
+      () => manager.libraryChangedExternally(true),
+    ),
     () => manager.getChangeRevision(),
   );
   t.after(() => {
@@ -55,6 +59,13 @@ function countReads(db) {
     queries.push(args[0]);
     return exec(...args);
   };
+  for (const key of ['libraryTasteSummary', 'libraryTasteCandidates']) {
+    const read = db[key].bind(db);
+    db[key] = () => {
+      queries.push(key);
+      return read();
+    };
+  }
   return queries;
 }
 
@@ -79,7 +90,7 @@ test('Unchanged 2,000-track taste reports, Wave enrichment and automatic checks 
     ]);
   }
   f.manager.db.run('COMMIT');
-  f.manager.save();
+  f.manager.libraryChangedExternally(true);
   f.store.setAutoAnalyze(true);
   assert.equal(f.service.report().matchedTracks, 2000);
   f.service.libraryChanged();
@@ -151,17 +162,17 @@ test('Import, direct saved edits and SQLite exports never leave an old cached ta
   assert.equal(f.service.report().totalTracks, 1);
   f.put(song('imported'), ['rock']);
   assert.equal(f.service.report().matchedTracks, 1);
-  f.manager.db.export();
+  f.manager.exportData();
   assert.equal(f.service.report().matchedTracks, 1);
   f.manager.db.run('DELETE FROM liked_tracks');
-  f.manager.saveSync();
+  f.manager.libraryChangedExternally(true);
   assert.equal(f.service.report().totalTracks, 0);
   f.manager.db.run('INSERT INTO liked_tracks(deezer_id,title,artist) VALUES(?,?,?)', [
     'direct',
     'Direct',
     'Direct artist',
   ]);
-  await f.manager.saveAsync();
+  f.manager.libraryChangedExternally(true);
   assert.equal(f.service.report().totalTracks, 1);
 });
 
@@ -171,7 +182,7 @@ test('Replacing or disconnecting the database invalidates snapshots even at the 
   assert.equal(f.service.report().totalTracks, 1);
   const old = f.manager.db,
     revision = f.manager.getChangeRevision();
-  const replacement = new SQL.Database(old.export());
+  const replacement = reopenFixture(old);
   replacement.run('DELETE FROM liked_tracks');
   f.manager.db = replacement;
   assert.equal(f.manager.getChangeRevision(), revision);
@@ -275,9 +286,12 @@ test('A failing save still invalidates tag snapshots; callers without revision t
   f.manager.toggleLikeTrack(song('a'));
   const store = new LibraryTasteStore(
     () => f.manager.db,
-    () => {
-      throw Error('Fixture disk full');
-    },
+    tasteWrites(
+      () => f.manager.db,
+      () => {
+        throw Error('Fixture disk full');
+      },
+    ),
     () => 0,
   );
   assert.equal(store.snapshot().entries.size, 0);
@@ -285,7 +299,10 @@ test('A failing save still invalidates tag snapshots; callers without revision t
   assert.equal(store.snapshot().entries.size, 1);
   const live = new LibraryTasteService(
     () => f.manager.db,
-    () => {},
+    tasteWrites(
+      () => f.manager.db,
+      () => {},
+    ),
   );
   assert.equal(live.report().totalTracks, 1);
   f.manager.db.run('DELETE FROM liked_tracks');

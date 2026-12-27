@@ -1,3 +1,7 @@
+import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
+import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
+import { LastFmService } from '../src/desktop/main/services/lastfm.ts';
+import { waveModePlan } from '../src/desktop/main/services/waveModePlan.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sequenceWaveTracks, resequenceWaveQueue } from '../src/shared/utils/waveQueue.ts';
@@ -238,4 +242,220 @@ test('discover keeps new artists in the opening despite stronger affinity for fa
     sequenceWaveTracks([...known, ...fresh], 'default', familiar, 12, options)[0].genre,
     'Jazz',
   );
+});
+
+test('Flow, Discover and Mix adapt to novelty through provider selection and worker reordering', async (t) => {
+  const personal = Array.from({ length: 20 }, (_, i) => ({
+    ...song('mine' + i, 'phonk'),
+    waveSeedWeight: 2,
+  }));
+  const known = personal.map((t) => t.artist.name);
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async () => []);
+  t.mock.method(LastFmService, 'getSimilarArtists', async () => []);
+  t.mock.method(LastFmService, 'getGenreTracks', async () => []);
+  t.mock.method(SoundCloudService, 'search', async (query, limit) => {
+    if (!waveMusicProfile({ genre: query }).styles.size) return { data: [] };
+    return {
+      data: Array.from({ length: limit }, (_, i) =>
+        song(query + '-' + i, query, 'New artist ' + query + ' ' + i),
+      ),
+    };
+  });
+  const shares = (rows) =>
+    ['library', 'same', 'nearby'].map(
+      (group) => rows.slice(0, 20).filter((t) => t.waveModeGroup === group).length,
+    );
+  for (const mood of ['default', 'discover', 'mix']) {
+    const counts = [];
+    for (const novelty of ['familiar', 'balanced', 'fresh']) {
+      const result = await WaveEngine.getWaveBatch(
+        mood,
+        personal,
+        [],
+        [],
+        [],
+        { source: 'soundcloud', novelty },
+        false,
+      );
+      assert.ok(result.length >= 20);
+      counts.push(shares(result)[0]);
+      const actual = resequenceWaveQueue(result, -1, mood, known, new Map(), [], [], {
+        tasteTracks: personal,
+        novelty,
+        openingTracks: [],
+      });
+      assert.deepEqual(shares(actual), shares(result), mood + ' renderer');
+      assert.ok(
+        actual.every(
+          (track) =>
+            track.waveModeGroup !== 'same' ||
+            (track.genre === 'phonk' && !known.includes(track.artist.name)),
+        ),
+      );
+    }
+    assert.ok(
+      counts[0] >= counts[1] && counts[1] >= counts[2] && counts[0] > counts[2],
+      mood + ' ' + counts,
+    );
+  }
+});
+
+test('Chill and Energy retrieve the corresponding library genres and mix saved songs with new ones', async (t) => {
+  const personal = ['ambient', 'metal', 'phonk', 'pop'].flatMap((genre) =>
+    Array.from({ length: 10 }, (_, i) => ({ ...song(genre + i, genre), waveSeedWeight: 2 })),
+  );
+  const queried = [];
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async () => []);
+  t.mock.method(LastFmService, 'getSimilarArtists', async () => []);
+  t.mock.method(LastFmService, 'getGenreTracks', async (genre) => {
+    queried.push(genre);
+    return [];
+  });
+  t.mock.method(SoundCloudService, 'search', async (query, limit) => {
+    if (!['ambient', 'metal', 'phonk'].includes(query)) return { data: [song('wrong', 'pop')] };
+    return { data: Array.from({ length: limit }, (_, i) => song('new-' + query + '-' + i, query)) };
+  });
+  for (const [mood, styles] of [
+    ['chill', ['ambient']],
+    ['energy', ['metal', 'phonk']],
+  ]) {
+    queried.length = 0;
+    const batch = await WaveEngine.getWaveBatch(
+      mood,
+      personal,
+      [],
+      [],
+      [],
+      { source: 'soundcloud', novelty: 'balanced' },
+      false,
+    );
+    assert.deepEqual(queried.sort(), styles);
+    assert.ok(batch.length >= 20);
+    assert.ok(batch.slice(0, 20).every((track) => styles.includes(track.genre)));
+    assert.equal(batch.slice(0, 20).filter((t) => t.waveModeGroup === 'library').length, 6);
+  }
+});
+test('Energy searches within the library style before unrelated high-energy genres', async (t) => {
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async () => []);
+  t.mock.method(LastFmService, 'getSimilarArtists', async () => []);
+  t.mock.method(LastFmService, 'getGenreTracks', async () => []);
+  const queries = [];
+  t.mock.method(SoundCloudService, 'search', async (query) => {
+    queries.push(query);
+    if (query.startsWith('Musician')) return { data: [] };
+    return { data: Array.from({ length: 6 }, (_, i) => song(query + i, query)) };
+  });
+  for (const genre of ['metal', 'phonk', 'hardstyle']) {
+    const target = genre;
+    queries.length = 0;
+    const batch = await WaveEngine.getWaveBatch(
+      'energy',
+      [{ ...song('mine', genre), waveSeedWeight: 2 }],
+      [],
+      [],
+      [],
+      { source: 'soundcloud', novelty: 'balanced' },
+      false,
+    );
+    assert.ok(queries.includes(target), genre);
+    assert.ok(queries.filter((q) => !q.startsWith('Musician')).every((q) => q === genre));
+    assert.deepEqual(
+      batch.slice(0, 5).map((track) => track.genre),
+      Array(5).fill(target),
+    );
+  }
+  queries.length = 0;
+  const cold = await WaveEngine.getWaveBatch(
+    'energy',
+    [],
+    [],
+    [],
+    [],
+    { source: 'soundcloud', novelty: 'balanced' },
+    false,
+  );
+  assert.equal(new Set(queries).size, 5);
+  assert.ok(cold.length >= 5);
+  assert.ok(queries.every((genre) => waveMusicProfile({ genre }).energy > 0));
+});
+
+test('Chill confirms track mood and never pads a short batch with uncertain tracks', async (t) => {
+  const saved = [{ ...song('sc_231', 'jazz'), waveSeedWeight: 2 }];
+  const results = [
+    song('calm', 'lo fi'),
+    song('neutral', 'jazz'),
+    song('unknown'),
+    song('loud', 'metal'),
+    { ...song('artist', 'ambient'), waveMetadataScope: 'artist' },
+  ];
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async () => results);
+  t.mock.method(LastFmService, 'getSimilarArtists', async () => []);
+  t.mock.method(LastFmService, 'getGenreTracks', async () => []);
+  t.mock.method(SoundCloudService, 'search', async () => ({ data: results }));
+  const batch = () =>
+    WaveEngine.getWaveBatch(
+      'chill',
+      saved,
+      [],
+      [],
+      [],
+      { source: 'soundcloud', novelty: 'balanced' },
+      false,
+    );
+  assert.deepEqual(
+    (await batch()).map((track) => track.id),
+    ['calm'],
+  );
+  const checked = [];
+  WaveEngine.setTasteProvider({
+    report: () => ({ genres: [] }),
+    enrichCached: (tracks) => tracks,
+    enrichCandidates: async (tracks) => tracks,
+    checkEnergyTracks: async (tracks) => {
+      checked.push(...tracks.map((track) => track.id));
+      return tracks.map((track) => ({
+        ...track,
+        genre: track.id === 'artist' ? 'downtempo' : 'pop',
+        waveMetadataScope: 'track',
+      }));
+    },
+  });
+  t.after(() => WaveEngine.setTasteProvider(undefined));
+  assert.deepEqual((await batch()).map((track) => track.id).sort(), ['artist', 'calm']);
+  assert.deepEqual(checked, ['artist', 'unknown']);
+});
+
+test('Unclassified or unrelated recordings cannot count as matching new artists', () => {
+  const plan = waveModePlan('default', ['metal'], [], ['Familiar']);
+  assert.equal(plan.group(song('u', undefined)), 'unknown');
+  assert.equal(plan.group(song('p', 'pop')), 'outside');
+  assert.equal(plan.group(song('a', 'metal', 'Familiar')), 'familiar');
+  assert.equal(plan.group(song('b', 'metalcore')), 'nearby');
+  assert.equal(plan.group(song('c', 'metal')), 'same');
+});
+
+test('Energy refuses neutral radio, calm edits, and artist-only guesses when a short confirmed set exists', async (t) => {
+  const saved = [{ ...song('mine', 'phonk'), waveSeedWeight: 2 }];
+  const results = [
+    song('active', 'metalcore'),
+    song('neutral', 'pop'),
+    song('soft', 'ambient'),
+    song('unknown'),
+    { ...song('b', 'metal'), tags: ['power ballad'] },
+    { ...song('a', 'metal'), waveMetadataScope: 'artist' },
+  ];
+  t.mock.method(SoundCloudService, 'getRelatedTracks', async () => results);
+  t.mock.method(LastFmService, 'getSimilarArtists', async () => []);
+  t.mock.method(LastFmService, 'getGenreTracks', async () => []);
+  t.mock.method(SoundCloudService, 'search', async () => ({ data: results }));
+  const batch = await WaveEngine.getWaveBatch(
+    'energy',
+    saved,
+    [],
+    [],
+    [],
+    { source: 'soundcloud', novelty: 'balanced' },
+    false,
+  );
+  assert.deepEqual(batch.map((t) => t.id).sort(), ['active', 'mine']);
 });

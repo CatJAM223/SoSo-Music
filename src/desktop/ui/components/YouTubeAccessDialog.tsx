@@ -28,17 +28,17 @@ export function YouTubeAccessDialog({ currentTrackId, isPlaying, onOpenAccountSe
   const sequence = useRef(0);
   const [connected, setConnected] = useState<boolean | null>(null);
   useEffect(() => {
-    sequence.current++;
+    sequence.current += 1;
     setIssue((value) => (value && value.trackId !== currentTrackId ? null : value));
   }, [currentTrackId]);
   useLayoutEffect(() => {
     if (isPlaying) {
-      sequence.current++;
+      sequence.current += 1;
       setIssue(null);
     }
   }, [isPlaying]);
   useEffect(() => {
-    const api = window.electronAPI;
+    const api = window.desktopAPI;
     if (!api?.getYouTubeAccountStatus || !api.connectYouTubeAccount) return;
     let active = true;
     const handleIssue = async (event: Event) => {
@@ -77,19 +77,19 @@ export function YouTubeAccessDialog({ currentTrackId, isPlaying, onOpenAccountSe
     };
     const off = api.onYouTubeAccountChanged?.((status) => {
       if (status.connected && !status.error) {
-        sequence.current++;
+        sequence.current += 1;
         setIssue(null);
       }
     });
     const offConnected = api.onYouTubeAccountConnected?.(() => {
       setYouTubePlaybackDisabled(false);
-      sequence.current++;
+      sequence.current += 1;
       setIssue(null);
     });
     window.addEventListener(YOUTUBE_ACCESS_ISSUE_EVENT, handleIssue);
     return () => {
       active = false;
-      sequence.current++;
+      sequence.current += 1;
       off?.();
       offConnected?.();
       window.removeEventListener(YOUTUBE_ACCESS_ISSUE_EVENT, handleIssue);
@@ -97,7 +97,7 @@ export function YouTubeAccessDialog({ currentTrackId, isPlaying, onOpenAccountSe
   }, []);
   if (!issue || issue.trackId !== currentTrackId || isPlaying) return null;
   const dismiss = () => {
-    sequence.current++;
+    sequence.current += 1;
     setIssue(null);
   };
   return (

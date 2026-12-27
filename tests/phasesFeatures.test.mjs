@@ -2,13 +2,9 @@ import { filterLibraryTracks } from '../src/shared/utils/librarySearch.ts';
 import { stripModuleImports } from './helpers/sourceInspection.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
-import {
-  toMetaRecord,
-  offlineTrackKey,
-  parseHlsSegments,
-} from '../src/shared/services/offlineCacheService.ts';
-import { LyricsService } from '../src/desktop/main/services/lyricsService.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
+import { toMetaRecord, offlineTrackKey } from '../src/shared/services/offlineCacheService.ts';
+import { LyricsService } from './helpers/lyrics.mjs';
 
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -289,29 +285,6 @@ test('Phases: Offline Cache Key Normalization & Prefix Resolution', () => {
   assert.equal(offlineTrackKey(123456, 'deezer'), 'dz_123456');
   assert.equal(offlineTrackKey(123456, 'youtube'), 'yt_123456');
   assert.equal(offlineTrackKey('yt_123456'), 'yt_123456');
-});
-
-test('Phases: HLS Manifest Segment URL Parsing and Base URL Resolution', () => {
-  const sampleManifest = `
-#EXTM3U
-#EXT-X-VERSION:3
-#EXT-X-TARGETDURATION:10
-#EXTINF:10.0,
-001.ts
-#EXTINF:10.0,
-002.ts
-#EXTINF:9.5,
-https://cdn.example.com/audio/003.ts
-#EXT-X-ENDLIST
-  `.trim();
-
-  const streamUrl = 'https://cf-media.sndcdn.com/stream/playlist.m3u8?token=xyz';
-  const segmentUrls = parseHlsSegments(sampleManifest, streamUrl);
-
-  assert.equal(segmentUrls.length, 3);
-  assert.equal(segmentUrls[0], 'https://cf-media.sndcdn.com/stream/001.ts');
-  assert.equal(segmentUrls[1], 'https://cf-media.sndcdn.com/stream/002.ts');
-  assert.equal(segmentUrls[2], 'https://cdn.example.com/audio/003.ts');
 });
 
 test('Sleep timer mode changes take effect immediately and track-end consumption is idempotent', () => {

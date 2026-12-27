@@ -280,7 +280,6 @@ test('SoundCloud rate limits neither reset connections nor fall through to a rel
     await assert.rejects(
       SoundCloudTransport.fetchJson(
         'https://api-v2.soundcloud.com/media/1',
-        'https://relay.invalid/?url=',
         async () => {
           keyRefresh++;
           return 'key';

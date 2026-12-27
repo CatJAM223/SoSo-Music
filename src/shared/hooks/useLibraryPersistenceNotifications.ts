@@ -33,28 +33,19 @@ export function useLibraryPersistenceNotifications({ setToasts, showToast }: Pro
           8000,
         );
     };
-    const unsubscribe = window.electronAPI?.onLibraryPersistenceStatus?.((status) => {
+    const unsubscribe = window.desktopAPI?.onLibraryPersistenceStatus?.((status) => {
       receivedEvent = true;
       receive(status);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getLibraryPersistenceStatus?.()
       .then((status) => {
         if (!receivedEvent) receive(status);
       })
       .catch(() => {});
-    const mobileError = (event: Event) => {
-      receivedEvent = true;
-      receive({
-        state: 'error',
-        message: (event as CustomEvent<{ message?: string }>).detail?.message,
-      });
-    };
-    window.addEventListener('soso:storage-error', mobileError);
     return () => {
       active = false;
       unsubscribe?.();
-      window.removeEventListener('soso:storage-error', mobileError);
     };
   }, [setToasts, showToast]);
 }

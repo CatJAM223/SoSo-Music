@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 
 async function database(t) {
   const manager = new DatabaseManager(':memory:');
@@ -10,10 +10,13 @@ async function database(t) {
 }
 
 function seedPlays(db, id, count) {
-  db.db.run(
-    'INSERT INTO track_scrobbles (track_id, title, artist, play_count, repeat_count) VALUES (?, ?, ?, ?, ?)',
-    [id, 'ГРИБЫ – КОПЫ (БИСТМАСТЕР REMIX)', 'papasha', count, 1],
-  );
+  for (let i = 0; i < count; i++)
+    db.recordPlaybackSession({
+      sessionId: id + '-' + i,
+      track: { id, title: 'ГРИБЫ – КОПЫ (БИСТМАСТЕР REMIX)', artist: 'papasha', duration: 180 },
+      playedSeconds: 60,
+      repeated: i === 1,
+    });
 }
 
 test('Statistics use saved SoundCloud artwork instead of alphabetically highest history URL', async (t) => {
@@ -68,5 +71,5 @@ test('Statistics fall back to latest usable artwork for the same track ID withou
   assert.equal(stats.topTracks[0].cover_url, latest);
   assert.equal(stats.mostReplayedTrack.cover_url, latest);
   assert.equal(stats.weekly.topTracks.find((track) => track.id === id).play_count, 6);
-  assert.equal(stats.weekly.plays, 7);
+  assert.equal(stats.weekly.plays, 6, 'unplayed history entries do not count');
 });

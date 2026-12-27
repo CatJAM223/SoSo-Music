@@ -4,14 +4,18 @@ import { trackVolumeNormalization } from './trackVolumeNormalization';
 
 export function createPlayerAudio(): HTMLAudioElement {
   const audio = new Audio();
-  if (typeof window !== 'undefined' && window.electronAPI) audio.crossOrigin = 'anonymous';
+  if (typeof window !== 'undefined' && window.desktopAPI) audio.crossOrigin = 'anonymous';
   trackVolumeNormalization().attach(audio);
   audioEqualizer().attach(audio);
   return audio;
 }
 
-export function preparePlayerAudio(audio: HTMLAudioElement, track: Track): void {
-  trackVolumeNormalization().prepare(audio, track);
+export function preparePlayerAudio(
+  audio: HTMLAudioElement,
+  track: Track,
+  mode: 'track' | 'snippet' = 'track',
+): void {
+  trackVolumeNormalization().prepare(audio, track, mode);
 }
 
 export function releasePlayerAudio(audio: HTMLAudioElement): void {

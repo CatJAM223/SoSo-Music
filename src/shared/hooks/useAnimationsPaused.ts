@@ -14,12 +14,12 @@ function startListening() {
     document.documentElement.toggleAttribute('data-anim-paused', paused);
     for (const listener of listeners) listener(paused);
   };
-  const unsubscribe = window.electronAPI?.onAnimationsPaused?.((value) => {
+  const unsubscribe = window.desktopAPI?.onAnimationsPaused?.((value) => {
     receivedNativeEvent = true;
     nativePaused = value;
     sync();
   });
-  void window.electronAPI
+  void window.desktopAPI
     ?.getAnimationsPaused?.()
     .then((value) => {
       if (!active || receivedNativeEvent) return;

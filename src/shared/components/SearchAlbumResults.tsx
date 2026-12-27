@@ -21,11 +21,11 @@ export const SearchAlbumResults: React.FC<SearchAlbumResultsProps> = ({ albums, 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Disc3 className="w-4 h-4 text-soso-brand" />
-          <h2 className="text-base md:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
             {t('Альбомы')}
           </h2>
         </div>
-        <span className="text-xs text-slate-500 dark:text-zinc-400 font-mono font-medium">
+        <span className="text-xs text-[color:var(--text-secondary)] font-mono font-medium">
           {albums.length} {t(' найдено')}
         </span>
       </div>
@@ -38,7 +38,7 @@ export const SearchAlbumResults: React.FC<SearchAlbumResultsProps> = ({ albums, 
               {...youtubeDisabledProps(album, youtubeDisabled)}
               key={`${album.source || 'album'}:${album.id}`}
               onClick={() => onOpenAlbum?.(album)}
-              className="soso-music-card group min-w-0 rounded-2xl p-2.5 text-left bg-white/70 dark:bg-zinc-900/70 hover:bg-slate-100 dark:hover:bg-zinc-800/90 border border-slate-200/80 dark:border-zinc-800/80 hover:border-soso-brand/40 shadow-xs hover:shadow-md"
+              className="soso-music-card group min-w-0 rounded-2xl p-2.5 text-left bg-white/70 dark:bg-zinc-900/70 hover:bg-slate-100 dark:hover:bg-zinc-800/90 border border-slate-200/80 dark:border-zinc-800/80 hover:border-soso-brand/40 shadow-xs"
             >
               <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-slate-200 dark:bg-zinc-800">
                 {cover ? (
@@ -46,7 +46,7 @@ export const SearchAlbumResults: React.FC<SearchAlbumResultsProps> = ({ albums, 
                     src={cover}
                     alt=""
                     loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    className="w-full h-full object-cover"
                     onError={(event) => {
                       event.currentTarget.style.display = 'none';
                     }}
@@ -56,7 +56,7 @@ export const SearchAlbumResults: React.FC<SearchAlbumResultsProps> = ({ albums, 
               <span className="block text-sm font-bold text-slate-900 dark:text-white truncate group-hover:text-soso-brand">
                 {album.title}
               </span>
-              <span className="block text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+              <span className="block text-xs text-[color:var(--text-secondary)] truncate mt-0.5">
                 {album.artist?.name || (album as any).artist_name || t('Альбом')}
               </span>
             </button>

@@ -7,13 +7,23 @@ import { useYouTubeAvailability } from '../../../shared/hooks/useYouTubeAvailabi
 import { youtubeDisabledProps } from '../../../shared/services/youtubeAvailability';
 import React from 'react';
 import { TasteContextMenu } from '../../../shared/components/TasteContextMenu';
-import { Play, Pause, ListMusic, Check, Download, CheckCircle2, Loader2 } from 'lucide-react';
+import {
+  AudioLines,
+  Disc3,
+  Play,
+  Pause,
+  ListMusic,
+  Check,
+  Download,
+  CheckCircle2,
+  Loader2,
+} from 'lucide-react';
 import { Track } from '../../../shared/types';
 import type { PlaybackOrigin } from '../../../shared/types/tastePolicy';
 import {
   useAudioState,
   useAudioControls,
-  useAudioProgress,
+  useSnippetProgress,
 } from '../../../shared/context/AudioContext';
 import { advanceTrackArtwork } from '../../../shared/utils/trackArtwork';
 import { formatTime, detectTrackSource, resolveTrackCover } from '../../../shared/utils/formatters';
@@ -34,6 +44,8 @@ interface TrackRowProps {
   playlistContext?: Track[];
   playbackOrigin?: PlaybackOrigin;
   onPlayTrack?: (track: Track) => void;
+  onRemoveTrack?: (track: Track) => void;
+  selectedIds?: ReadonlySet<string>;
   isPreparingPlayback?: boolean;
   onNavigateToArtist?: NavigateToArtist;
   onNavigateToAlbum?: (album: any) => void;
@@ -46,7 +58,7 @@ export { shouldRenderTrackRow };
 // Subscribe only the active snippet's fill to the frequently changing playback clock.
 const SnippetProgress = () => {
   useLocale();
-  const { snippetProgress } = useAudioProgress();
+  const snippetProgress = useSnippetProgress();
   return (
     <div
       className="absolute left-0 top-0 bottom-0 bg-white/25 pointer-events-none smooth-progress"
@@ -61,9 +73,13 @@ const SnippetButton: React.FC<{
   onSnippetClick: (e: React.MouseEvent) => void;
 }> = React.memo(({ isSnippetActive, isSnippetPlaying, onSnippetClick }) => {
   useLocale();
+  const previewLabel =
+    isSnippetActive && isSnippetPlaying
+      ? t('Остановить сниппет')
+      : t('Слушать 10-секундный сниппет');
   return (
     <div
-      className={`hidden sm:flex w-20 shrink-0 justify-center transition-opacity duration-150 ${
+      className={`track-preview hidden sm:flex w-20 shrink-0 justify-center transition-opacity duration-150 ${
         isSnippetActive
           ? 'opacity-100'
           : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
@@ -72,17 +88,15 @@ const SnippetButton: React.FC<{
       <button
         onClick={onSnippetClick}
         type="button"
-        aria-label={
-          isSnippetActive && isSnippetPlaying
-            ? t('Остановить сниппет')
-            : t('Слушать 10-секундный сниппет')
-        }
+        title={previewLabel}
+        aria-label={previewLabel}
         aria-pressed={isSnippetActive}
         className="snippet-button relative overflow-hidden flex items-center px-2.5 py-1 md:px-3 md:py-1.5 rounded-full text-[11px] md:text-xs font-semibold transition-colors duration-200"
       >
         {isSnippetActive && <SnippetProgress />}
 
-        <span className="relative z-10">{t('Сниппет')}</span>
+        <AudioLines className="snippet-icon relative z-10" size={16} aria-hidden="true" />
+        <span className="snippet-label relative z-10">{t('Сниппет')}</span>
       </button>
     </div>
   );
@@ -96,6 +110,8 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
     playlistContext,
     playbackOrigin,
     onPlayTrack,
+    onRemoveTrack,
+    selectedIds,
     isPreparingPlayback,
     onNavigateToArtist,
     onNavigateToAlbum,
@@ -216,6 +232,7 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
         }}
         onClick={handleFullPlay}
         data-track-id={String(track.id)}
+        data-selected={selectedIds?.has(String(track.id)) || undefined}
         data-room-state={roomConnection ? roomTrackState : undefined}
         data-playback-state={
           isCurrentlyLoadingFull
@@ -231,12 +248,12 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
           isCurrentlyPlayingFull || isCurrentlyLoadingFull
             ? 'bg-soso-brand/10 dark:bg-soso-brand/[0.08] text-soso-brand font-medium'
             : isSnippetActive
-              ? 'bg-purple-500/15 text-purple-400'
+              ? 'bg-soso-brand/10 text-soso-brand'
               : 'hover:bg-slate-200/60 dark:hover:bg-white/[0.04] text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white'
         }`}
       >
         {/* Index Number or Soundwave Equalizer when playing */}
-        <div className="w-5 md:w-7 text-center text-[10px] md:text-xs font-medium text-slate-500 dark:text-zinc-400 shrink-0 flex items-center justify-center tabular-nums">
+        <div className="w-5 md:w-7 text-center text-[10px] md:text-xs font-medium text-[color:var(--text-secondary)] shrink-0 flex items-center justify-center tabular-nums">
           {isCurrentlyLoadingFull ? (
             <Loader2
               className="w-3.5 h-3.5 animate-spin text-soso-brand"
@@ -307,12 +324,11 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
         {/* Track Title & Artist */}
         <div className="flex-1 min-w-0 pr-2">
           <div
+            title={track.title}
             className={`text-sm font-semibold truncate cursor-pointer hover:underline ${
-              isCurrentlyPlayingFull || isCurrentlyLoadingFull
-                ? 'text-soso-brand font-bold'
-                : isSnippetActive
-                  ? 'text-purple-400 font-bold'
-                  : 'text-slate-900 dark:text-white'
+              isCurrentlyPlayingFull || isCurrentlyLoadingFull || isSnippetActive
+                ? 'text-soso-brand'
+                : 'text-slate-900 dark:text-white'
             }`}
             onClick={(event) => {
               event.stopPropagation();
@@ -321,7 +337,7 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
           >
             {track.title}
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5 font-medium">
+          <div className="flex items-center gap-1.5 text-xs text-[color:var(--text-secondary)] truncate mt-0.5 font-medium">
             <SourceBadge source={detectTrackSource(track)} size="sm" />
             <TrackArtistButton
               track={track}
@@ -337,8 +353,12 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
 
         {/* Album / Genre Name (Clickable, hidden when viewing album) */}
         {!hideAlbumColumn && (
-          <div className="hidden md:block min-w-0 text-xs text-slate-500 dark:text-zinc-400 truncate pr-2">
-            <span
+          <div className="track-album hidden md:block min-w-0 text-xs text-[color:var(--text-secondary)]">
+            <button
+              type="button"
+              title={albumTitle}
+              aria-label={t('Альбом') + ' · ' + albumTitle}
+              disabled={!onNavigateToAlbum || albumTitle === 'Single'}
               onClick={(e) => {
                 if (onNavigateToAlbum && albumTitle !== 'Single') {
                   e.stopPropagation();
@@ -360,14 +380,18 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
                   : ''
               }
             >
-              {albumTitle}
-            </span>
+              <Disc3 className="album-icon" size={16} aria-hidden="true" />
+              <span>{albumTitle}</span>
+            </button>
           </div>
         )}
 
         {/* Keep one shared action column so duration stays aligned with the header. */}
         {roomConnection ? (
-          <div className="w-8 sm:w-20 shrink-0 flex justify-center" aria-live="polite">
+          <div
+            className="track-preview w-8 sm:w-20 shrink-0 flex justify-center"
+            aria-live="polite"
+          >
             {addingToRoom && (
               <Loader2
                 size={17}
@@ -388,9 +412,11 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
           <AnimatedLikeButton
             isLiked={isLiked}
             onToggle={handleLikeClick}
-            className={`hover:scale-125 ${
-              isLiked ? 'opacity-100' : 'opacity-60 md:opacity-0 group-hover:opacity-100'
-            }`}
+            className={
+              isLiked
+                ? 'opacity-100'
+                : 'opacity-60 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+            }
           />
         </div>
 
@@ -422,10 +448,10 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
                   ? t('Удалить офлайн копию')
                   : t('Скачать для офлайна')
             }
-            className={`p-1 md:p-1.5 rounded-full transition-all active:scale-125 ${
+            className={`p-1 md:p-1.5 rounded-full transition-ui active:scale-95 ${
               isDownloading || cachedOffline
                 ? 'text-soso-brand opacity-100'
-                : 'text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700/60 opacity-60 md:opacity-0 group-hover:opacity-100'
+                : 'text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-700/60 opacity-60 md:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
             }`}
           >
             {isDownloading ? (
@@ -457,12 +483,13 @@ export const TrackRow: React.FC<TrackRowProps> = React.memo(
             id={track.id}
             label={track.title + ' — ' + track.artist?.name}
             onAdd={() => onOpenAddToPlaylist(track)}
+            onRemove={onRemoveTrack ? () => onRemoveTrack(track) : undefined}
           />
         </div>
 
         {/* Duration */}
-        <div className="w-9 md:w-12 text-right text-[11px] md:text-xs text-slate-500 dark:text-zinc-400 font-sans tabular-nums font-medium shrink-0">
-          {formatTime(track.duration)}
+        <div className="w-9 md:w-12 text-right text-[11px] md:text-xs text-[color:var(--text-secondary)] font-sans tabular-nums font-medium shrink-0">
+          {track.duration > 0 ? formatTime(track.duration) : '—'}
         </div>
       </div>
     );

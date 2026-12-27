@@ -1,5 +1,3 @@
-import { numericNames, encodeNumbers } from '../compute/songPacket.ts';
-import { runRustCompute } from '../compute/rustCore.ts';
 import { requireRustCompute, waveMoodId } from '../compute/rustCore.ts';
 import type { Track, WaveMood } from '../types/index.ts';
 
@@ -44,36 +42,58 @@ const STYLE_ALIASES: [string, RegExp][] = [
   ['phonk', /(?:^| )(?:phonk|фонк)(?: |$)/u],
   ['electronic', /(?:^| )(?:electronic|electronica|edm|электроника)(?: |$)/u],
   ['house', /(?:^| )(?:house|хаус)(?: |$)/u],
+  ['electro house', /(?:^| )(?:electro house|электро хаус)(?: |$)/u],
+  ['uplifting trance', /(?:^| )(?:uplifting trance|аплифтинг транс)(?: |$)/u],
   ['techno', /(?:^| )(?:techno|техно)(?: |$)/u],
   ['drum and bass', /(?:^| )(?:drum and bass|drum bass|dnb|d n b|драм н бейс)(?: |$)/u],
   ['dubstep', /(?:^| )(?:dubstep|дабстеп)(?: |$)/u],
+  ['downtempo', /(?:^| )(?:downtempo|даунтемпо)(?: |$)/u],
+  ['chillout', /(?:^| )(?:chillout|chill out|чиллаут)(?: |$)/u],
+  ['dream pop', /(?:^| )(?:dream pop|дрим поп)(?: |$)/u],
+  ['hardstyle', /(?:^| )(?:hardstyle|хардстайл)(?: |$)/u],
+  ['hardcore', /(?:^| )(?:hardcore|хардкор)(?: |$)/u],
   ['ambient', /(?:^| )(?:ambient|эмбиент|эмбиэнт)(?: |$)/u],
   ['lo fi', /(?:^| )(?:lo fi|lofi|лоуфай)(?: |$)/u],
   ['jazz', /(?:^| )(?:jazz|джаз)(?: |$)/u],
+  ['jazz funk', /(?:^| )(?:jazz funk|джаз фанк)(?: |$)/u],
   ['classical', /(?:^| )(?:classical|классика|классическая)(?: |$)/u],
   ['folk', /(?:^| )(?:folk|фолк)(?: |$)/u],
   ['acoustic', /(?:^| )(?:acoustic|акустика|акустический)(?: |$)/u],
   ['pop', /(?:^| )(?:pop|поп)(?: |$)/u],
+  ['dance pop', /(?:^| )(?:dance pop|данс поп)(?: |$)/u],
+  ['synthpop', /(?:^| )(?:synth ?pop|синти ?поп)(?: |$)/u],
+  ['electropop', /(?:^| )(?:electro ?pop|электропоп)(?: |$)/u],
+  ['acid jazz', /(?:^| )(?:acid jazz|эйсид джаз)(?: |$)/u],
+  ['swing', /(?:^| )(?:swing|свинг)(?: |$)/u],
+  ['progressive house', /(?:^| )(?:progressive house|прогрессив хаус)(?: |$)/u],
+  ['progressive trance', /(?:^| )(?:progressive trance|прогрессив транс)(?: |$)/u],
+  ['hard rock', /(?:^| )(?:hard rock|хард рок)(?: |$)/u],
+  ['punk rock', /(?:^| )(?:punk rock|панк рок)(?: |$)/u],
+  ['trap', /(?:^| )(?:trap|трэп)(?: |$)/u],
   ['rnb', /(?:^| )(?:rnb|r b|r and b)(?: |$)/u],
   ['soul', /(?:^| )(?:soul|соул)(?: |$)/u],
   ['reggae', /(?:^| )(?:reggae|регги)(?: |$)/u],
   ['country', /(?:^| )(?:country|кантри)(?: |$)/u],
 ];
+export const WAVE_STYLES = STYLE_ALIASES.map(([name]) => name);
+
 const CALM =
   /(?:^| )(?:chill|chillout|calm|relax|relaxed|relaxing|sleep|sleepy|meditation|спокойная|спокойное|расслабляющая)(?: |$)/u;
-const CALM_STYLE = /(?:^| )(?:ambient|lo fi|lofi|downtempo|эмбиент|эмбиэнт)(?: |$)/u;
+const CALM_STYLE =
+  /(?:^| )(?:ambient|lo fi|lofi|лоуфай|downtempo|даунтемпо|чиллаут|эмбиент|эмбиэнт)(?: |$)/u;
 const ACTIVE =
   /(?:^| )(?:energetic|energy|upbeat|aggressive|workout|dance|бодрая|бодрое|энергичная|энергичное|танцевальная)(?: |$)/u;
 const ACTIVE_STYLE =
-  /(?:^| )(?:hardstyle|hardcore|metal|punk|phonk|dnb|drum and bass|drum bass|фонк|метал|панк)(?: |$)/u;
+  /(?:^| )(?:hardstyle|hardcore|хардкор|хардстайл|metal|metalcore|numetal|металкор|металл|punk|phonk|dnb|drum and bass|drum bass|фонк|метал|панк|electro house|электро хаус|uplifting trance|аплифтинг транс|jazz funk|джаз фанк|данс поп)(?: |$)/u;
 
 export interface WaveMusicProfile {
   styles: ReadonlySet<string>;
   energy: number;
+  conflicting?: boolean;
 }
 
 export function waveMusicProfile(
-  track: Pick<Track, 'genre' | 'tags' | 'waveMetadataScope'>,
+  track: Pick<Track, 'genre' | 'tags' | 'waveMetadataScope' | 'waveMeasuredEnergy'>,
 ): WaveMusicProfile {
   const metadata = waveMusicMetadata(track);
   const labels = [metadata.genre || '', ...(metadata.tags || [])]
@@ -82,6 +102,7 @@ export function waveMusicProfile(
         .normalize('NFKC')
         .toLowerCase()
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .replace(/\bdaft punk\b/g, '')
         .trim(),
     )
     .filter(Boolean);
@@ -91,44 +112,25 @@ export function waveMusicProfile(
   const calm = labels.some((label) => CALM.test(label));
   const active = labels.some((label) => ACTIVE.test(label));
   // Explicit mood labels take precedence over broad genre tendencies.
+  const measured = track.waveMeasuredEnergy;
+  if (typeof measured === 'number' && measured >= 0 && measured <= 1) {
+    if (measured >= 0.72) return { styles, energy: 1 };
+    if (measured <= 0.44) return { styles, energy: -1 };
+  }
+  const energizing =
+    labels.some((label) => ACTIVE_STYLE.test(label)) ||
+    ['hard rock', 'electropop', 'progressive house', 'progressive trance'].some((s) =>
+      styles.has(s),
+    );
+  const calming = labels.some((label) => CALM_STYLE.test(label));
+  if ((calm && active) || (!calm && !active && energizing && calming))
+    return { styles, energy: 0, conflicting: true };
   const energy =
-    calm || active
-      ? Number(active) - Number(calm)
-      : Number(labels.some((label) => ACTIVE_STYLE.test(label))) -
-        Number(labels.some((label) => CALM_STYLE.test(label)));
+    calm || active ? Number(active) - Number(calm) : Number(energizing) - Number(calming);
   return { styles, energy: metadata.waveMetadataScope === 'artist' ? energy * 0.25 : energy };
 }
 
 /** Numeric mood scoring is shared with the Rust queue implementation. */
 export function waveMoodScore(profile: WaveMusicProfile, mood: WaveMood): number {
   return requireRustCompute().wave_mood_score(profile.energy, waveMoodId(mood));
-}
-
-/** Compatibility API: prepare profile data once; the scorer itself exists only in Rust. */
-export function createWaveMusicScorer(
-  taste: readonly Track[] = [],
-  positive: readonly Track[] = [],
-  skipped: readonly Track[] = [],
-  learned: readonly Track[] = [],
-) {
-  const pools = [taste, positive, skipped, learned].map((pool) =>
-    pool.map((track) => ({ id: String(track.id), profile: waveMusicProfile(track) })),
-  );
-  return (profile: WaveMusicProfile, mood: WaveMood): number => {
-    const styles = numericNames(),
-      ids = numericNames();
-    const pack = (p: WaveMusicProfile) => [
-      p.energy,
-      p.styles.size,
-      ...[...p.styles].map(styles.id),
-    ];
-    const words = [waveMoodId(mood), ...pack(profile)];
-    for (const pool of pools) {
-      words.push(pool.length);
-      for (const item of pool) words.push(ids.id(item.id), ...pack(item.profile));
-    }
-    const result = runRustCompute('music_affinity', encodeNumbers(words));
-    if (result.length !== 8) throw Error('Invalid Rust music score');
-    return new DataView(result.buffer, result.byteOffset, 8).getFloat64(0, true);
-  };
 }

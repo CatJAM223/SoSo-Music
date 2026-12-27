@@ -1,6 +1,6 @@
 import type { MusicSource, Track } from '../types/index.ts';
 import { detectTrackSource } from '../utils/formatters.ts';
-export const WAVE_SOURCE_KEY = 'soso:wave-source:v1';
+const WAVE_SOURCE_KEY = 'soso:wave-source:v1';
 export function normalizeWaveSource(value: unknown): MusicSource {
   return value === 'youtube' || value === 'soundcloud' ? value : 'all';
 }

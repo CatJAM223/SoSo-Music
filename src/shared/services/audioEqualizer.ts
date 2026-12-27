@@ -13,6 +13,16 @@ import {
 } from '../utils/equalizer.ts';
 import { logger } from '../utils/logger.ts';
 
+const OUTPUT_PEAK_CEILING = 10 ** (-1 / 20);
+const OUTPUT_PEAK_CURVE = Float32Array.from({ length: 2049 }, (_, i) => {
+  const sample = i / 1024 - 1;
+  const kneeStart = 2 * OUTPUT_PEAK_CEILING - 1;
+  const excess = Math.abs(sample) - kneeStart;
+  // Match the untouched signal at the start of the knee and flatten at the ceiling.
+  if (excess <= 0) return sample;
+  return sample - (Math.sign(sample) * excess ** 2) / (2 * (1 - kneeStart));
+});
+
 type Binding = {
   source: MediaElementAudioSourceNode;
   filters: BiquadFilterNode[];
@@ -31,6 +41,7 @@ export class AudioEqualizer {
   private settings: EqualizerSettings;
   private context: AudioContext | null = null;
   private limiter: DynamicsCompressorNode | null = null;
+  private peakCeiling: WaveShaperNode | null = null;
   private targets = new Map<HTMLAudioElement, Target>();
   // A media element can have only one source node, including after release/reattach.
   private bindings = new WeakMap<HTMLAudioElement, Binding>();
@@ -100,27 +111,29 @@ export class AudioEqualizer {
     // Live measurements only adjust an existing graph, so they cannot reroute the decoder.
     if (transition !== undefined && !target.binding?.connected) return false;
     gain = Math.max(0, Math.min(10 ** (18 / 20), gain));
+    const unchangedGain = target.normalizationGain === gain;
     target.normalizationEnabled = enabled;
-    if (target.normalizationGain === gain && target.binding?.connected) return true;
     target.normalizationGain = gain;
     this.updateOutputGuard();
+    if (unchangedGain && target.binding?.connected) return true;
     if (!target.binding && gain === 1 && !enabled) return true;
     this.connect(audio);
     if (!target.binding?.connected) {
       target.normalizationGain = 1;
-      this.updateOutputGuard();
       return false;
     }
     this.applyNormalization(target.binding, gain, audio.paused, transition);
     return true;
   }
   private updateOutputGuard(): void {
-    if (this.limiter)
-      this.limiter.ratio.value = [...this.targets.values()].some(
-        (target) => target.normalizationGain !== 1,
-      )
-        ? 20
-        : 1;
+    if (!this.limiter || !this.peakCeiling || !this.context) return;
+    const enabled = [...this.targets.values()].some((target) => target.normalizationEnabled);
+    const ratio = enabled ? 20 : 1;
+    if (this.limiter.ratio.value === ratio) return;
+    const output = this.context.destination;
+    this.limiter.disconnect(enabled ? output : this.peakCeiling);
+    this.limiter.connect(enabled ? this.peakCeiling : output);
+    this.limiter.ratio.value = ratio;
   }
   private applyNormalization(
     binding: Binding,
@@ -229,15 +242,18 @@ export class AudioEqualizer {
       if (!this.context) {
         this.context = new AudioContext({ latencyHint: 'playback' });
         this.response = equalizerResponse(this.settings.gains, this.context.sampleRate);
-        // One output guard also covers overlapping sources. Ordinary recording
-        // levels remain below threshold; extreme boosted peaks are compressed.
+        // Guard the mixed output, including overlapping tracks. The compressor
+        // reduces peaks before the final sample ceiling catches remaining overshoot.
         this.limiter = this.context.createDynamicsCompressor();
+        this.peakCeiling = new WaveShaperNode(this.context, { curve: OUTPUT_PEAK_CURVE });
         this.limiter.threshold.value = -2;
         this.limiter.knee.value = 0;
-        this.updateOutputGuard();
+        this.limiter.ratio.value = 1;
         this.limiter.attack.value = 0;
         this.limiter.release.value = 0.15;
         this.limiter.connect(this.context.destination);
+        this.peakCeiling.connect(this.context.destination);
+        this.updateOutputGuard();
       }
       const context = this.context;
       if (!binding) {

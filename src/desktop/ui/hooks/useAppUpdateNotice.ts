@@ -13,11 +13,11 @@ export function useAppUpdateNotice() {
       } catch {}
       setUpdate(status);
     };
-    const off = window.electronAPI?.onAppUpdateAvailable?.((status) => {
+    const off = window.desktopAPI?.onAppUpdateAvailable?.((status) => {
       eventReceived = true;
       receive(status);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getAvailableAppUpdate?.()
       .then((status) => {
         if (!eventReceived) receive(status);

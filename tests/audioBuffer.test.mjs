@@ -1,10 +1,9 @@
-import { extractStatementsBetween, extractStatement } from './helpers/sourceInspection.mjs';
+import Hls from 'hls.js';
+import { attachHlsAudio } from '../src/shared/services/hlsAudio.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
-import vm from 'node:vm';
 import {
+  watchAudioBuffer,
   hasAudioBufferHeadroom,
   readAudioBufferedRanges,
   sameBufferedRanges,
@@ -113,55 +112,26 @@ test('Unchanged snapshots bail out; eviction or partial replacement updates the 
 });
 
 function subscriptionHarness(audio) {
-  const source = readFileSync(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    'utf8',
-  );
-  const subscriber = extractStatementsBetween(source, 'handleBufferUpdate', 'handleTimeUpdate');
-  const cleanup = [
-    extractStatement(
-      source,
-      (text) => text.startsWith('bufferEvents.forEach(') && text.includes('removeEventListener'),
-    ),
-    extractStatement(
-      source,
-      (text) =>
-        text.startsWith("audio.removeEventListener('loadstart'") &&
-        text.includes('handleBufferReset'),
-    ),
-    extractStatement(
-      source,
-      (text) =>
-        text.startsWith("audio.removeEventListener('emptied'") &&
-        text.includes('handleBufferReset'),
-    ),
-  ].join('\n');
   let state = [],
     updates = 0;
   const audioRef = { current: audio },
     bufferedSourceRef = { current: sourceFor(audio) };
-  const ctx = vm.createContext({
-    audio,
-    audioRef,
-    bufferedSourceRef,
-    readAudioBufferedRanges,
-    sameBufferedRanges,
-    setBufferedRanges(update) {
+  const buffer = watchAudioBuffer(audio, {
+    active: () => audioRef.current === audio,
+    visible: () => true,
+    source: () => bufferedSourceRef.current,
+    update(update) {
       const next = update(state);
       if (next !== state) updates++;
       state = next;
     },
   });
-  vm.runInContext(
-    stripTypeScriptTypes(subscriber + '\nthis.cleanup = () => {\n' + cleanup + '\n};'),
-    ctx,
-  );
   return {
     audioRef,
     bufferedSourceRef,
     ranges: () => JSON.parse(JSON.stringify(state)),
     updates: () => updates,
-    cleanup: ctx.cleanup,
+    cleanup: buffer.dispose,
   };
 }
 
@@ -233,14 +203,6 @@ test('Old crossfade element events are ignored; hook cleanup removes all native 
 });
 
 test('HLS attachment marks the blob source and ignores stale loads and snippets', () => {
-  const source = readFileSync(
-    new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-    'utf8',
-  );
-  const start = source.indexOf('      hls.on(Hls.Events.MEDIA_ATTACHED');
-  const end =
-    source.indexOf('      hls.attachMedia(audio);', start) + '      hls.attachMedia(audio);'.length;
-  const registration = source.slice(start, end);
   for (const [isSnippet, stale] of [
     [false, false],
     [false, true],
@@ -251,22 +213,29 @@ test('HLS attachment marks the blob source and ignores stale loads and snippets'
     let attached;
     const hls = {
       on(event, callback) {
-        assert.equal(event, 'mediaAttached');
-        attached = callback;
+        if (event === Hls.Events.MEDIA_ATTACHED) attached = callback;
       },
       attachMedia(media) {
         media.src = 'blob:https://media.test/hls';
       },
+      loadSource() {},
     };
-    const ctx = vm.createContext({
+    attachHlsAudio({
       audio,
       hls,
-      Hls: { Events: { MEDIA_ATTACHED: 'mediaAttached' } },
-      isSnippet,
-      isStaleLoad: () => stale,
-      bufferedSourceRef,
+      slot: { current: null },
+      url: 'https://media.test/song.m3u8',
+      prepareOnly: true,
+      stale: () => stale,
+      onAttached: isSnippet
+        ? undefined
+        : (source) => {
+            bufferedSourceRef.current = source;
+          },
+      onManifest: assert.fail,
+      onFailure: assert.fail,
+      resumePosition: () => 0,
     });
-    vm.runInContext(registration, ctx);
     attached();
     if (isSnippet || stale) assert.equal(bufferedSourceRef.current, null);
     else {

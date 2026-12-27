@@ -10,6 +10,7 @@ export interface SearchPageState {
   artists: Artist[];
   completed: boolean;
   snapshot?: SearchSnapshot;
+  showOtherSources?: boolean;
 }
 export interface MyMusicPageState {
   tab: MyMusicTab;

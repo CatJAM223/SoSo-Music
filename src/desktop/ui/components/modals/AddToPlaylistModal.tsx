@@ -1,3 +1,5 @@
+import { rememberPlaylistTrack } from '../../../../shared/hooks/useTastePolicy';
+import { emitToast } from '../../../../shared/context/ToastContext';
 import { useLocale } from '../../../../shared/i18n/useLocale';
 import { t } from '../../../../shared/i18n/locale';
 import React, { useEffect, useState } from 'react';
@@ -32,9 +34,28 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  const trackId = track?.id;
   useEffect(() => {
-    if (isOpen && track) {
-      loadPlaylists();
+    if (isOpen && trackId != null) {
+      const request = ++loadRequest.current;
+      const loadPlaylists = async () => {
+        setLoading(true);
+        try {
+          const [list, membership] = await Promise.all([
+            platformBridge.getPlaylists(),
+            platformBridge.getTrackPlaylistIds(trackId),
+          ]);
+          if (request !== loadRequest.current) return;
+          setPlaylists(list || []);
+          setAddedPlaylists(new Set(membership));
+        } catch (error) {
+          console.error('Error loading playlists:', error);
+        } finally {
+          if (request === loadRequest.current) setLoading(false);
+        }
+      };
+
+      void loadPlaylists();
 
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
@@ -44,29 +65,11 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
       };
       window.addEventListener('keydown', handleKeyDown);
       return () => {
-        loadRequest.current++;
+        loadRequest.current = request + 1;
         window.removeEventListener('keydown', handleKeyDown);
       };
     }
-  }, [isOpen, track?.id]);
-
-  const loadPlaylists = async () => {
-    const request = ++loadRequest.current;
-    setLoading(true);
-    try {
-      const [list, membership] = await Promise.all([
-        platformBridge.getPlaylists(),
-        platformBridge.getTrackPlaylistIds(track!.id),
-      ]);
-      if (request !== loadRequest.current) return;
-      setPlaylists(list || []);
-      setAddedPlaylists(new Set(membership));
-    } catch (error) {
-      console.error('Error loading playlists:', error);
-    } finally {
-      if (request === loadRequest.current) setLoading(false);
-    }
-  };
+  }, [isOpen, trackId]);
 
   if (!isOpen || !track) return null;
 
@@ -78,7 +81,35 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
 
     try {
       if (isAlreadyIn) {
+        const before = await platformBridge.getPlaylistTracks(playlist.id);
+        const original = before.find((row) => String(row.track_deezer_id) === String(track.id));
         if (!(await platformBridge.removeTrackFromPlaylist(playlist.id, track.id))) return;
+        if (original)
+          emitToast(t('Убрано из плейлиста · {0}', 1), 'info', 7000, {
+            label: t('Отменить'),
+            run: async () => {
+              try {
+                const remaining = await platformBridge.getPlaylistTracks(playlist.id);
+                if (remaining.some((row) => String(row.track_deezer_id) === String(track.id)))
+                  return;
+                if (
+                  !(await platformBridge.addTrackToPlaylist(playlist.id, {
+                    ...original,
+                    deezer_id: track.id,
+                  }))
+                )
+                  throw Error();
+                if (request === loadRequest.current)
+                  setAddedPlaylists((prev) => new Set([...prev, playlist.id]));
+                if (remaining.length + 1 === before.length)
+                  await platformBridge.updatePlaylist(playlist.id, {
+                    trackOrder: before.map((r) => String(r.track_deezer_id)),
+                  });
+              } catch {
+                emitToast(t('Не удалось отменить действие'), 'error');
+              }
+            },
+          });
         if (request !== loadRequest.current) return;
         setAddedPlaylists((prev) => {
           const next = new Set(prev);
@@ -104,9 +135,10 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
               : '') ||
             '',
           preview_url: track.preview || '',
-          duration: track.duration || 180,
+          duration: track.duration || 0,
           source: detectTrackSource(track),
-        } as any);
+        });
+        if (success) rememberPlaylistTrack(track);
         if (!success || request !== loadRequest.current) return;
         setAddedPlaylists((prev) => {
           const next = new Set(prev);
@@ -162,7 +194,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                 <div
                   key={pl.id}
                   onClick={() => handleToggleTrackInPlaylist(pl)}
-                  className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all ${
+                  className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-ui ${
                     isAdded
                       ? 'bg-soso-brand/15 border border-soso-brand/30 text-slate-900 dark:text-white'
                       : 'hover:bg-slate-100 dark:hover:bg-zinc-800/80 text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white'
@@ -183,7 +215,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                   </div>
 
                   <div
-                    className={`w-6 h-6 rounded-full border flex items-center justify-center transition-all ${
+                    className={`w-6 h-6 rounded-full border flex items-center justify-center transition-ui ${
                       isAdded
                         ? 'bg-soso-brand border-soso-brand text-black'
                         : 'border-slate-300 dark:border-zinc-600 text-transparent'

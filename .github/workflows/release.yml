@@ -15,7 +15,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,8 +36,8 @@ jobs:
           rustup toolchain install stable-msvc --profile minimal
           rustup target add wasm32-unknown-unknown --toolchain stable-msvc
       - run: npm ci
+      # test:all includes the Tauri, Rust and native SQLite tests.
       - run: npm run test:all
-      - run: npm run tauri:test
       - run: npm run tauri:build -- --bundles nsis
       - name: Verify and stage Windows installer
         shell: pwsh

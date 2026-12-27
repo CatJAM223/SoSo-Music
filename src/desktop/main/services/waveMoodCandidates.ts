@@ -1,3 +1,5 @@
+import { selectStyles } from './waveStyleSelection.ts';
+import { type WaveModePlan } from './waveModePlan.ts';
 import type { Track, WaveMood } from '../../../shared/types/index.ts';
 import type { WaveMethod, WaveMethodScores } from '../../../shared/types/wavePolicy.ts';
 import { allocateWaveArtistSearch } from './waveSearchPolicy.ts';
@@ -10,10 +12,6 @@ import {
 } from '../../../shared/utils/waveIdentity.ts';
 import { selectWaveMoodSeeds } from '../../../shared/utils/waveRecommendations.ts';
 import { waveMoodScore, waveMusicProfile } from '../../../shared/utils/waveMusicProfile.ts';
-import {
-  CURATED_WAVE_FALLBACK_QUERIES,
-  getCuratedWaveArtist,
-} from '../../../shared/utils/waveQueue.ts';
 import { mapConcurrentSettled, shuffled } from '../../../shared/utils/concurrentTasks.ts';
 import type { WaveCatalog } from './waveCatalog.ts';
 import type { WaveCandidatePool } from './waveCandidatePool.ts';
@@ -21,37 +19,22 @@ import type { WaveCandidatePool } from './waveCandidatePool.ts';
 const SEARCH_CONCURRENCY = 3;
 const MOOD_ARTIST_LIMIT = 5;
 const EMPTY_MOOD_QUERY_LIMIT = 3;
-const ENERGY_QUERIES = [
-  'zxcursed phonk',
-  'Interworld METAMORPHOSIS',
-  'DVRST Close Eyes',
-  'Kordhell Murder In My Mind',
-  'Nirvana',
-  'Гражданская Оборона',
-  'cupsize кислота',
-  'shadowraze',
-];
-const CHILL_QUERIES = [
-  'Øneheart snowfall',
-  'leadwave memories',
-  'antent your eyes',
-  'reidenshi lost memory',
-  'my head is empty',
-  'Валентин Стрыкало акустика',
-  'Where Is My Mind acoustic',
-  'ambient driftwave',
-];
-const MIX_QUERIES = ['rock classics', 'indie alternative', 'drift phonk', 'russian post punk'];
-const DISCOVERY_QUERIES = [
-  'russian post punk indie',
-  'dark indie rock alt',
-  'underground wave phonk',
-  'ambient lofi gems',
-  'emo rock alt indie',
-];
+function exploration(options: WaveMoodCandidates) {
+  return (
+    options.plan?.additional ??
+    selectStyles(
+      options.mood,
+      options.libraryGenres ?? [],
+      options.seeds,
+      [],
+      options.exposedTracks,
+    ).ordered
+  );
+}
 
 export interface WaveMoodCandidates {
   mood: WaveMood;
+  plan?: WaveModePlan;
   seeds: Track[];
   artists: string[];
   hasTaste: boolean;
@@ -157,6 +140,7 @@ async function searchCombinedArtists(
       reply.status === 'fulfilled'
         ? (reply.value.data || []).filter((track) => score(track) >= 0)
         : [];
+    if (qualify) options.plan?.target(eligible.filter((track) => matchesWaveArtist(track, artist)));
     if (!options.pool.addRanked(eligible, 3, artist, 'artist', score)) missing.push(artist);
   });
   return missing;
@@ -209,10 +193,18 @@ async function fillMix(options: WaveMoodCandidates): Promise<void> {
     return searchArtists(options, [...new Set([...varied, ...artists])].slice(0, 7), 10, 3);
   }
   const replies = await Promise.allSettled(
-    MIX_QUERIES.map((query) => searchCatalog(options, 'fallback', query, 10)),
+    exploration(options)
+      .slice(0, 4)
+      .map((query) => searchCatalog(options, 'fallback', query, 10)),
   );
   for (const reply of replies)
     if (reply.status === 'fulfilled') options.pool.addAll(reply.value.data || []);
+}
+
+export async function searchMoodArtists(options: WaveMoodCandidates) {
+  // With no classified library, include a familiar artist alongside general genre searches.
+  if (!options.plan?.unclassified || !options.artists.length) return;
+  await searchCombinedArtists(options, options.rotate(options.artists).slice(0, 1), true);
 }
 
 async function fillEnergyOrChill(options: WaveMoodCandidates): Promise<void> {
@@ -222,17 +214,21 @@ async function fillEnergyOrChill(options: WaveMoodCandidates): Promise<void> {
     .slice(0, MOOD_ARTIST_LIMIT);
   const score = (track: Track) => waveMoodScore(waveMusicProfile(track), options.mood);
   const enoughForOpening = () =>
-    options.pool.count((track) => track.waveMetadataScope !== 'artist' && score(track) > 0) >= 5;
+    options.pool.count((track) =>
+      options.plan?.directed
+        ? options.plan.moodConfidence(options.plan.withMeasurement(track)) === 2
+        : track.waveMetadataScope !== 'artist' && score(track) > 0,
+    ) >= 5;
   const missing = await searchCombinedArtists(options, artists, true);
   let reserve = MOOD_ARTIST_LIMIT;
   if (!options.searchAttempt && !enoughForOpening()) {
     const genres = [...new Set(options.libraryGenres || [])]
       .filter((genre) => waveMoodScore(waveMusicProfile({ genre }), options.mood) > 0)
       .slice(0, EMPTY_MOOD_QUERY_LIMIT);
-    const coldQueries = options.mood === 'energy' ? ENERGY_QUERIES : CHILL_QUERIES;
-    const queries = options.hasTaste
-      ? genres
-      : shuffled(coldQueries).slice(0, EMPTY_MOOD_QUERY_LIMIT);
+    const queries = (options.hasTaste ? genres : exploration(options)).slice(
+      0,
+      EMPTY_MOOD_QUERY_LIMIT,
+    );
     const remaining = EMPTY_MOOD_QUERY_LIMIT - queries.length;
     const known = new Set(options.artists.map(normalizeWaveArtist));
     const nearby =
@@ -249,6 +245,7 @@ async function fillEnergyOrChill(options: WaveMoodCandidates): Promise<void> {
     replies.forEach((reply) => {
       if (reply.status === 'fulfilled') {
         const eligible = (reply.value.data || []).filter((track) => score(track) >= 0);
+        options.plan?.target(eligible);
         options.pool.addRanked(eligible, 3, undefined, undefined, score);
       }
     });
@@ -305,7 +302,9 @@ export async function fillDiscoverFallback(options: WaveMoodCandidates): Promise
       ...options.seeds.flatMap((track) => [...waveMusicProfile(track).styles]),
     ]),
   ];
-  const queries = [...genres, ...shuffled(DISCOVERY_QUERIES)].slice(0, 3);
+  const queries = options.plan?.queries.length
+    ? options.plan.queries
+    : [...genres, ...exploration(options)].slice(0, 3);
   const fallback = await mapConcurrentSettled(
     queries,
     (query) => searchCatalog(options, 'fallback', query, 10),
@@ -357,14 +356,17 @@ async function fillFlow(options: WaveMoodCandidates): Promise<void> {
   await fillArtistRadio(options);
 }
 
-export async function fillEmptyWaveCandidates(options: WaveMoodCandidates): Promise<void> {
-  const queries = shuffled(CURATED_WAVE_FALLBACK_QUERIES).slice(0, 6);
+export async function fillEmptyWaveCandidates(
+  options: WaveMoodCandidates,
+  count = 6,
+): Promise<void> {
+  const queries = exploration(options).slice(0, count);
   const replies = await Promise.allSettled(
     queries.map((query) => searchCatalog(options, 'fallback', query, 8)),
   );
-  replies.forEach((reply, index) => {
+  replies.forEach((reply) => {
     if (reply.status === 'fulfilled')
-      options.pool.addRanked(reply.value.data || [], 3, getCuratedWaveArtist(queries[index]));
+      options.pool.addRanked(reply.value.data || [], 3, undefined, 'genre');
   });
 }
 

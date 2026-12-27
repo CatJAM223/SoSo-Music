@@ -60,26 +60,39 @@ export async function waveComputeFixture(mutation = '') {
           });
           if (['ignore-history', 'ignore-offered', 'ignore-duplicates'].includes(mutation))
             builder.onLoad({ filter: /waveSequence\.ts$/ }, ({ path }) => {
-              let contents = fs.readFileSync(path, 'utf8');
+              const original = fs.readFileSync(path, 'utf8');
+              let contents = original;
               if (mutation === 'ignore-history')
                 contents = contents.replace(/options\.recentTracks\s*\|\|\s*\[\]/, '[]');
               if (mutation === 'ignore-offered')
                 contents = contents.replace(/options\.offeredTracks\s*\|\|\s*\[\]/, '[]');
               if (mutation === 'ignore-duplicates') {
+                // Change only the titles entering the identity batch, preserving ranking metadata.
                 const file = ts.createSourceFile(path, contents, ts.ScriptTarget.Latest, true);
-                let expression;
+                let input;
                 function visit(node) {
-                  if (ts.isCallExpression(node) && node.expression.getText(file) === 'encodeSongs')
-                    expression = node.arguments[0];
+                  if (
+                    ts.isCallExpression(node) &&
+                    node.expression.getText(file) === 'encodeSongs'
+                  ) {
+                    const batch = node.arguments[0];
+                    if (
+                      ts.isCallExpression(batch) &&
+                      ts.isPropertyAccessExpression(batch.expression) &&
+                      batch.expression.name.text === 'batch'
+                    )
+                      input = batch.arguments[0];
+                  }
                   ts.forEachChild(node, visit);
                 }
                 visit(file);
-                if (!expression) throw Error('Song packet mutation anchor missing');
+                if (!input) throw Error('Song identity batch mutation anchor missing');
                 contents =
-                  contents.slice(0, expression.getStart(file)) +
-                  `all.map((t,i)=>buildWaveSongIdentity({...t,title:'MutantUniqueTitle '+i+' xxxxx'},known))` +
-                  contents.slice(expression.end);
+                  contents.slice(0, input.getStart()) +
+                  `(${input.getText()}).map((t, i) => ({...t, title: 'MutantUniqueTitle ' + i + ' xxxxx'}))` +
+                  contents.slice(input.end);
               }
+              if (contents === original) throw Error('Wave mutation anchor missing: ' + mutation);
               applied++;
               return { contents, loader: 'ts' };
             });

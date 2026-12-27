@@ -13,8 +13,8 @@ import { ToastContainer } from '../shared/components/ToastContainer';
 import { AnimationPauseController } from '../shared/components/AnimationPauseController';
 
 // Expose the desktop bridge to renderer preview environments
-if (typeof window !== 'undefined' && !(window as any).electronAPI) {
-  (window as any).electronAPI = platformBridge;
+if (typeof window !== 'undefined' && !(window as any).desktopAPI) {
+  (window as any).desktopAPI = platformBridge;
 }
 
 import { ErrorBoundary } from '../shared/components/ErrorBoundary';

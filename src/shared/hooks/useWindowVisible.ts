@@ -4,7 +4,7 @@ const listeners = new Set<() => void>();
 let nativeVisible: boolean | undefined;
 let stopListening: (() => void) | undefined;
 const snapshot = () =>
-  (nativeVisible ?? (typeof window === 'undefined' || !window.electronAPI?.getWindowVisible)) &&
+  (nativeVisible ?? (typeof window === 'undefined' || !window.desktopAPI?.getWindowVisible)) &&
   (typeof document === 'undefined' || !document.hidden);
 
 function subscribe(listener: () => void) {
@@ -13,12 +13,12 @@ function subscribe(listener: () => void) {
     let active = true;
     let receivedEvent = false;
     const notify = () => listeners.forEach((callback) => callback());
-    const off = window.electronAPI?.onWindowVisible?.((visible) => {
+    const off = window.desktopAPI?.onWindowVisible?.((visible) => {
       receivedEvent = true;
       nativeVisible = visible;
       notify();
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getWindowVisible?.()
       .then((visible) => {
         if (!active || receivedEvent) return;

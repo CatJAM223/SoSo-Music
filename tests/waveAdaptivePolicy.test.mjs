@@ -88,7 +88,10 @@ test('Novelty changes the number of new artists near the start and respects Favo
   assert.ok(freshStarts('chill', 'fresh') > freshStarts('chill', 'familiar'));
   assert.ok(freshStarts('discover', 'familiar') > freshStarts('default', 'familiar'));
   const ids = (items) => items.map((track) => track.id);
-  assert.deepEqual(ids(run('favorites', 'fresh')), ids(run('favorites')));
+  const favorites = run('favorites', 'fresh');
+  assert.deepEqual(ids(favorites), ids(run('favorites', 'familiar')));
+  assert.deepEqual(ids(favorites), ids(run('favorites', 'balanced', { sequenceOffset: 1 })));
+  assert.ok(favorites.every((item) => item.waveFamiliarity === 'heard'));
 });
 
 test('Candidate duplicates preserve the same capped attribution regardless of arrival order', () => {
@@ -125,7 +128,7 @@ test('Candidate duplicates preserve the same capped attribution regardless of ar
     [],
     () => {},
     undefined,
-    { source: 'all', revision: 0, enabled: true },
+    { source: 'all', revision: 0 },
   );
   assert.deepEqual(
     readWaveRecommendation(JSON.parse(JSON.stringify(track.waveRecommendation))),
@@ -150,7 +153,7 @@ test('Source learning deduplicates episodes, upgrades late likes, and clears sta
       [],
       emit,
       undefined,
-      { source: 'soundcloud', revision: 3, enabled: true },
+      { source: 'soundcloud', revision: 3 },
     );
     const item = new WaveQualityEpisode(attributed, 'ep-' + i, emit);
     if (initiallyStarted) item.started();

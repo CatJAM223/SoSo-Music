@@ -60,7 +60,7 @@ function fixture(initial = Promise.resolve(false)) {
     new URL('../src/shared/hooks/useDesktopWidgetSync.ts', import.meta.url),
     {},
     {
-      window: { electronAPI: api },
+      window: { desktopAPI: api },
       setInterval(fn, ms) {
         const id = ++next;
         intervals.set(id, { fn, ms });

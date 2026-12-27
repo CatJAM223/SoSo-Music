@@ -42,7 +42,7 @@ export function useArtistViewModel({
   const [allTracksViewMode, setAllTracksViewMode] = useState<'list' | 'albums'>('albums');
 
   const setSelectedAlbum = useCallback((album: Album | null) => {
-    albumRequestRef.current++;
+    albumRequestRef.current += 1;
     setSelectedAlbumState(album);
     setAlbumTracks([]);
     setLoadingAlbumTracks(false);
@@ -114,7 +114,7 @@ export function useArtistViewModel({
 
     return () => {
       isMounted = false;
-      albumRequestRef.current++;
+      albumRequestRef.current += 1;
     };
   }, [artistQuery, artistName, artistSource, setSelectedAlbum]);
 

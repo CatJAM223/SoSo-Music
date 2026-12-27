@@ -387,8 +387,7 @@ input.settings-switch:checked::before {
   font-size: 14px;
   font-weight: 600;
 }
-.settings-action:hover,
-.settings-action:focus-visible {
+.settings-action:not(.settings-action-primary):is(:hover, :focus-visible) {
   background: var(--settings-hover);
 }
 .settings-action:disabled {
@@ -396,13 +395,16 @@ input.settings-switch:checked::before {
   cursor: not-allowed;
 }
 .settings-action-primary {
-  color: #0b1110;
+  color: var(--on-accent);
   border-color: var(--settings-accent);
   background: var(--settings-accent);
 }
-.settings-action-primary:hover {
-  filter: brightness(1.08);
-  background: var(--settings-accent);
+.settings-action-primary:focus-visible {
+  outline: 2px solid var(--settings-text);
+  outline-offset: 3px;
+}
+.settings-action-primary:enabled:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .settings-text-action {
   color: var(--settings-muted);
@@ -827,11 +829,14 @@ input.settings-switch:checked::before {
 }
 
 /* Service and storage details. */
+.settings-info-block,
+.settings-about .settings-row-copy > span {
+  color: var(--settings-muted);
+  font-size: 13px;
+}
 .settings-info-block {
   padding: 15px 0;
-  color: var(--settings-muted);
   border-bottom: 1px solid var(--settings-line);
-  font-size: 13px;
 }
 .settings-info-block p + p {
   margin-top: 7px;
@@ -856,17 +861,6 @@ input.settings-switch:checked::before {
 .settings-qr img {
   width: 100%;
   height: 100%;
-}
-.settings-file-action {
-  position: relative;
-  overflow: hidden;
-}
-.settings-file-action input {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
 }
 
 @media (max-width: 800px) {
@@ -987,6 +981,7 @@ input.settings-switch:checked::before {
 }
 .settings-redesign .settings-modal-header h2 {
   font-size: 28px;
+  font-weight: 600;
 }
 .settings-redesign .settings-tabs {
   flex-direction: column;
@@ -1007,6 +1002,16 @@ input.settings-switch:checked::before {
   white-space: normal;
   font-size: 14px;
   color: var(--settings-text);
+}
+@media (min-width: 641px) and (max-height: 720px) {
+  .settings-redesign .settings-tabs {
+    gap: 3px;
+    padding-block: 10px;
+  }
+  .settings-redesign .settings-tabs button {
+    min-height: 40px;
+    padding-block: 8px;
+  }
 }
 .settings-redesign .settings-tabs button svg {
   flex-shrink: 0;

@@ -9,7 +9,6 @@ import {
   completeStartupBudget,
 } from '../src/shared/utils/playbackStartupBudget.ts';
 import { extractYouTubeAccountStream } from '../src/desktop/main/services/youtubeAccountStream.ts';
-import { downloadAudioBytes } from '../src/desktop/main/services/audioDownload.ts';
 
 test('cache rejects partial, error-document and truncated responses', async () => {
   const signal = new AbortController().signal;
@@ -59,39 +58,6 @@ test('failed HLS and broken direct format fall through to another audio renditio
   });
   assert.equal(result.url, good);
   assert.equal(result.audioItag, 251);
-});
-
-test('whole-file downloads serialize allocations and a queued cancellation never fetches', async () => {
-  let release;
-  let entered;
-  const started = new Promise((resolve) => {
-    entered = resolve;
-  });
-  const blocker = new Promise((resolve) => {
-    release = resolve;
-  });
-  const first = downloadAudioBytes('https://rr1.googlevideo.com/audio', {
-    fetcher: async () => {
-      entered();
-      await blocker;
-      return new Response(new Uint8Array(20000));
-    },
-  });
-  await started;
-  const controller = new AbortController();
-  let called = false;
-  const queued = downloadAudioBytes('https://rr1.googlevideo.com/audio', {
-    signal: controller.signal,
-    fetcher: async () => {
-      called = true;
-      return new Response('bad');
-    },
-  });
-  controller.abort();
-  await assert.rejects(queued, { name: 'AbortError' });
-  assert.equal(called, false);
-  release();
-  assert.equal((await first).length, 20000);
 });
 
 test('request for an alternate format bypasses a repeatedly failing HLS rendition', async () => {

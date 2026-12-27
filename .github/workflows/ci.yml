@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/**'
       - 'native/**'
+      - 'src-tauri/**'
       - 'public/**'
       - 'icon/**'
       - 'scripts/**'
@@ -23,6 +24,7 @@ on:
     paths:
       - 'src/**'
       - 'native/**'
+      - 'src-tauri/**'
       - 'public/**'
       - 'icon/**'
       - 'scripts/**'
@@ -47,7 +49,7 @@ concurrency:
 jobs:
   checks:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,7 +62,6 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
       - run: npm ci
       - run: npm run test:all
-      - run: npm run build:renderer
       - run: npm run test:production
       - name: Save failure diagnostics
         if: failure()

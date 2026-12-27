@@ -24,16 +24,15 @@ export class SoundCloudTransport {
     return desktopFetch(url, init);
   }
 
-  static async fetchJson(
+  static async fetchJson<T>(
     endpoint: string,
-    proxyUrl: string,
     refreshKey: () => Promise<string>,
     isRetry = false,
     retryTransient = false,
     strictPlayback = retryTransient,
     signal?: AbortSignal,
     onStatus?: (status: number) => void,
-  ): Promise<any> {
+  ): Promise<T | null> {
     assertStreamResolveActive();
     signal ??= currentStreamResolveSignal();
     signal?.throwIfAborted();
@@ -65,9 +64,8 @@ export class SoundCloudTransport {
         const key = await streamShared(() => refreshKey());
         signal?.throwIfAborted();
         if (key)
-          return this.fetchJson(
+          return this.fetchJson<T>(
             withSoundCloudClientId(endpoint, key),
-            proxyUrl,
             refreshKey,
             true,
             retryTransient,
@@ -95,9 +93,8 @@ export class SoundCloudTransport {
         assertStreamResolveActive();
         /* Retry the request even if proxy reload failed. */
       }
-      return this.fetchJson(
+      return this.fetchJson<T>(
         endpoint,
-        proxyUrl,
         refreshKey,
         isRetry,
         false,
@@ -105,34 +102,6 @@ export class SoundCloudTransport {
         signal,
         onStatus,
       );
-    }
-    if (!proxyUrl) {
-      if (strictPlayback && failure) throw createStreamResolveError(failure);
-      return null;
-    }
-    try {
-      const proxyEndpoint =
-        proxyUrl.includes('?url=') || proxyUrl.endsWith('=')
-          ? `${proxyUrl}${encodeURIComponent(endpoint)}`
-          : proxyUrl.includes('?')
-            ? `${proxyUrl}&url=${encodeURIComponent(endpoint)}`
-            : `${proxyUrl.endsWith('/') ? proxyUrl : `${proxyUrl}/`}${encodeURIComponent(endpoint)}`;
-      const response = await streamWait(
-        this.fetch(proxyEndpoint, {
-          headers: { 'User-Agent': USER_AGENT },
-          signal: requestSignal(signal, 8000),
-        }),
-      );
-      onStatus?.(response.status);
-      if (response.ok) return await streamWait(response.json());
-      await streamWait(response.body?.cancel().catch(() => {}));
-      PlaybackLogger.warn('[SoundCloud:HTTP] kind=relay status=' + response.status);
-      failure = streamHttpFailure(response.status) || failure;
-    } catch (error) {
-      assertStreamResolveActive();
-      signal?.throwIfAborted();
-      failure = getStreamResolveFailure(error) || streamTransportFailure(error);
-      console.debug('[SoundCloudTransport] Proxy request failed:', error);
     }
     if (strictPlayback && failure) throw createStreamResolveError(failure);
     return null;

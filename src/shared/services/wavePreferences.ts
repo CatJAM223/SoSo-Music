@@ -3,7 +3,7 @@ import { normalizePlaybackOrigin, tasteEvidenceKey } from '../utils/tastePolicy.
 import { waveMusicProfile } from '../utils/waveMusicProfile.ts';
 import type { Track, WaveMood } from '../types/index.ts';
 import { waveMemoryTrack } from './waveMemory.ts';
-import { getWaveArtistKeys } from '../utils/waveIdentity.ts';
+import { readWaveArtistKeys } from '../utils/waveIdentity.ts';
 import { openWaveModel } from '../compute/jsonCompute.ts';
 
 export const WAVE_PREFERENCES_KEY = 'soso:wave-preferences:v1';
@@ -83,10 +83,11 @@ export function createWavePreferences(storage?: StorageLike, now: () => number =
     learnedTracks(eligible: (track: Track) => boolean = () => true): Track[] {
       const stamp = now();
       const candidates = model<Track[]>('candidates', { now: stamp });
-      const metadata = candidates.map((track) =>
+      const artists = readWaveArtistKeys(candidates);
+      const metadata = candidates.map((track, i) =>
         eligible(track)
           ? {
-              artist: getWaveArtistKeys(track)[0] || '',
+              artist: artists[i][0] || '',
               styles: [...waveMusicProfile(track).styles],
             }
           : null,

@@ -79,3 +79,44 @@ export function bufferedPercentRanges(
     return Number.isFinite(start) && Number.isFinite(end) && end > start ? [{ start, end }] : [];
   });
 }
+
+export function watchAudioBuffer(
+  audio: HTMLAudioElement,
+  owner: {
+    active: () => boolean;
+    visible: () => boolean;
+    source: () => BufferedAudioSource | null;
+    update: (change: (previous: BufferedAudioRange[]) => BufferedAudioRange[]) => void;
+  },
+) {
+  const handleBufferUpdate = () => {
+    if (!owner.visible() || !owner.active()) return;
+    const ranges = readAudioBufferedRanges(audio, owner.source());
+    owner.update((prev) => (sameBufferedRanges(prev, ranges) ? prev : ranges));
+  };
+  const handleBufferReset = () => {
+    if (owner.active()) owner.update((prev) => (prev.length ? [] : prev));
+  };
+  const bufferEvents = [
+    'progress',
+    'loadeddata',
+    'loadedmetadata',
+    'durationchange',
+    'canplay',
+    'seeked',
+    'timeupdate',
+  ];
+  bufferEvents.forEach((event) => audio.addEventListener(event, handleBufferUpdate));
+  audio.addEventListener('loadstart', handleBufferReset);
+  audio.addEventListener('emptied', handleBufferReset);
+
+  handleBufferUpdate();
+  return {
+    refresh: handleBufferUpdate,
+    dispose() {
+      bufferEvents.forEach((event) => audio.removeEventListener(event, handleBufferUpdate));
+      audio.removeEventListener('loadstart', handleBufferReset);
+      audio.removeEventListener('emptied', handleBufferReset);
+    },
+  };
+}

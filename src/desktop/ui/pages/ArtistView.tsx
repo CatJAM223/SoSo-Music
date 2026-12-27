@@ -133,7 +133,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
             </div>
 
             <div className="flex items-center justify-center sm:justify-start gap-3">
-              <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight">
+              <h1 className="text-3xl sm:text-4xl font-semibold text-slate-900 dark:text-white tracking-tight">
                 {artist.name}
               </h1>
               <SourceBadge source={detectTrackSource(artist)} size="md" showText={true} />
@@ -173,7 +173,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                 {...youtubeDisabledProps(artist, youtubeDisabled)}
                 onClick={handlePlayTopTracks}
                 disabled={topTracks.length === 0}
-                className="flex items-center gap-2 px-6 py-3 rounded-full bg-soso-brand text-black font-bold text-sm hover:scale-105 active:scale-95 transition-all shadow-lg shadow-soso-brand/25 disabled:opacity-40"
+                className="flex items-center gap-2 px-6 py-3 rounded-full bg-soso-brand text-black font-bold text-sm active:scale-95 transition-ui shadow-lg disabled:opacity-40"
               >
                 {isPlayingArtist ? (
                   <>
@@ -197,7 +197,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                     picture_url: artist.picture_big || artist.picture_medium || artist.picture,
                   })
                 }
-                className={`flex items-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-all border shadow-xs hover:scale-105 active:scale-95 ${
+                className={`flex items-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-ui border shadow-xs active:scale-95 ${
                   isArtistFollowed(artist.id)
                     ? 'bg-soso-brand/15 text-soso-brand border-soso-brand/40'
                     : 'bg-slate-200/90 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 border-slate-300 dark:border-zinc-700'
@@ -275,7 +275,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
       {activeTab === 'top' && (
         <div className="space-y-6">
           <div className="space-y-4">
-            <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+            <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
               {t('Популярные композиции')}
             </h2>
             {topTracks.length > 0 ? (
@@ -295,10 +295,10 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
           {/* Artist Biography from Last.fm */}
           {artistDetails.bio && (
             <div className="p-5 sm:p-6 rounded-2xl bg-white/60 dark:bg-zinc-900/60 border border-slate-200/80 dark:border-zinc-800/80 backdrop-blur-xs space-y-2.5">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+              <h3 className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
                 {t('Об исполнителе')}
               </h3>
-              <p className="text-sm text-slate-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line line-clamp-6 hover:line-clamp-none transition-all">
+              <p className="text-sm text-slate-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line line-clamp-6 hover:line-clamp-none transition-ui">
                 {artistDetails.bio}
               </p>
             </div>
@@ -309,7 +309,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
             <div className="space-y-3 pt-2">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-soso-brand" />
-                <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                <h3 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-white tracking-tight">
                   {t('Похожие исполнители')}
                 </h3>
               </div>
@@ -318,7 +318,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   <button
                     key={sa.id || sa.name}
                     onClick={() => onNavigateToArtist({ id: sa.id, name: sa.name })}
-                    className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-zinc-800/90 hover:bg-slate-200 dark:hover:bg-zinc-700 text-xs font-bold text-slate-800 dark:text-zinc-200 border border-slate-200/60 dark:border-zinc-700/60 transition-all hover:scale-105 active:scale-95 shadow-xs"
+                    className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-zinc-800/90 hover:bg-slate-200 dark:hover:bg-zinc-700 text-xs font-bold text-slate-800 dark:text-zinc-200 border border-slate-200/60 dark:border-zinc-700/60 transition-ui active:scale-95 shadow-xs"
                   >
                     <span>{sa.name}</span>
                     <ChevronRight className="w-3 h-3 text-slate-400 dark:text-zinc-500" />
@@ -335,7 +335,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
         <div className="space-y-4 animate-fade-in">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+              <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
                 {t('Все треки исполнителя')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
@@ -411,12 +411,12 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                         <img
                           src={group.albumInfo.cover || getCoverUrl(group.tracks[0]?.album?.cover)}
                           alt={group.albumInfo.title}
-                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover shadow-md group-hover/alb:scale-105 transition-transform"
+                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover shadow-md transition-transform"
                         />
                         <div>
                           <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover/alb:text-soso-brand transition-colors flex items-center gap-1.5">
                             {group.albumInfo.title}
-                            <ChevronRight className="w-4 h-4 opacity-50 group-hover/alb:opacity-100 group-hover/alb:translate-x-0.5 transition-all" />
+                            <ChevronRight className="w-4 h-4 opacity-50 group-hover/alb:opacity-100 group-hover/alb:translate-x-0.5 transition-ui" />
                           </h3>
                           <span className="text-xs text-slate-500 dark:text-zinc-400">
                             {group.tracks.length}{' '}
@@ -505,7 +505,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
       {/* 3. Albums & Discography Tab Content */}
       {activeTab === 'albums' && (
         <div className="space-y-4">
-          <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
             {t('Дискография и альбомы')}
           </h2>
           {albums.length > 0 ? (
@@ -515,7 +515,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   {...youtubeDisabledProps(album, youtubeDisabled)}
                   key={album.id}
                   onClick={() => handleAlbumClick(album)}
-                  className="group relative bg-white dark:bg-zinc-900/60 hover:bg-slate-100 dark:hover:bg-zinc-800/80 p-3.5 rounded-2xl border border-slate-200/80 dark:border-zinc-800/80 transition-all duration-200 hover:shadow-xl hover:scale-[1.02] cursor-pointer flex flex-col justify-between"
+                  className="group relative bg-white dark:bg-zinc-900/60 hover:bg-slate-100 dark:hover:bg-zinc-800/80 p-3.5 rounded-2xl border border-slate-200/80 dark:border-zinc-800/80 transition-ui duration-200 cursor-pointer flex flex-col justify-between"
                 >
                   <div>
                     {/* Album Artwork with Quick Add and Play button on hover */}
@@ -531,7 +531,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                           DEFAULT_COVER_SVG_DATA_URI
                         }
                         alt={album.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-cover transition-transform duration-300"
                         loading="lazy"
                         onError={(e) => {
                           e.currentTarget.onerror = null;
@@ -563,10 +563,10 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                             ? t('Удалить из медиатеки')
                             : t('Добавить альбом в Мою музыку')
                         }
-                        className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md transition-all shadow-md ${
+                        className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md transition-ui shadow-md ${
                           isAlbumSaved(album.id)
                             ? 'bg-soso-brand text-black opacity-100 scale-100 hover:bg-rose-500 hover:text-white'
-                            : 'bg-black/60 text-white opacity-90 md:opacity-0 md:group-hover:opacity-100 hover:scale-110 hover:bg-soso-brand hover:text-black'
+                            : 'bg-black/60 text-white opacity-90 md:opacity-0 md:group-hover:opacity-100 hover:bg-soso-brand hover:text-black'
                         }`}
                       >
                         {isAlbumSaved(album.id) ? (
@@ -578,7 +578,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
 
                       {/* Floating Play Button */}
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <div className="w-12 h-12 rounded-full bg-soso-brand flex items-center justify-center text-black shadow-xl transform translate-y-2 group-hover:translate-y-0 transition-transform">
+                        <div className="w-12 h-12 rounded-full bg-soso-brand flex items-center justify-center text-black shadow-xl">
                           <Play className="w-6 h-6 fill-current ml-0.5" />
                         </div>
                       </div>
@@ -642,7 +642,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
 
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-soso-brand">
+                  <span className="text-[11px] font-bold text-soso-brand">
                     {formatRecordType(selectedAlbum.record_type)}
                   </span>
                   <button
@@ -653,7 +653,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   </button>
                 </div>
 
-                <h2 className="text-xl font-black text-slate-900 dark:text-white truncate">
+                <h2 className="text-xl font-semibold text-slate-900 dark:text-white truncate">
                   {selectedAlbum.title}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
@@ -667,7 +667,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   <button
                     onClick={handlePlayAlbum}
                     disabled={albumTracks.length === 0}
-                    className="flex items-center gap-2 px-5 py-2 rounded-full bg-soso-brand text-black font-bold text-xs hover:scale-105 transition-transform disabled:opacity-50"
+                    className="flex items-center gap-2 px-5 py-2 rounded-full bg-soso-brand text-black font-bold text-xs transition-transform disabled:opacity-50"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>{t('Слушать альбом')}</span>
@@ -689,7 +689,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                         track_count: selectedAlbum.track_count,
                       })
                     }
-                    className={`flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs transition-all border ${
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs transition-ui border ${
                       isAlbumSaved(selectedAlbum.id)
                         ? 'bg-soso-brand/15 text-soso-brand border-soso-brand/40'
                         : 'bg-slate-200 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-300 dark:border-zinc-700'

@@ -19,8 +19,6 @@ The application version remains 3.3.0. Stable dependency releases were checked a
 | `@types/react-dom` | `^18.3.1` | `^19.3.0` |
 | `@typescript/native` | `new` | `npm:typescript@^7.0.2` |
 | `@vitejs/plugin-react` | `^4.3.3` | `^6.1.2` |
-| `electron` | `^44.9.0` | `^45.0.0` |
-| `electron-builder` | `^25.1.8` | `^26.15.3` |
 | `esbuild` | `0.21.5` | `0.28.2` |
 | `postcss` | `^8.4.49` | `^8.5.31` |
 | `resedit` | `^1.7.2` | `^3.1.0` |
@@ -28,10 +26,8 @@ The application version remains 3.3.0. Stable dependency releases were checked a
 | `tsx` | `^4.19.2` | `^4.23.15` |
 | `typescript` | `^5.6.3` | `npm:@typescript/typescript6@^6.0.2` |
 | `vite` | `^5.4.11` | `^8.3.5` |
-| `vite-plugin-electron` | `^0.29.0` | `^1.1.2` |
-| `vite-plugin-electron-renderer` | `^0.14.6` | `^1.0.0` |
 
-Autoprefixer was removed: Tailwind 4's PostCSS integration handles vendor prefixes. Node types stay on major 24 to match the development runtime and Electron's embedded Node.
+Autoprefixer was removed: Tailwind 4's PostCSS integration handles vendor prefixes. Node types stay on major 24 to match the development runtime.
 
 ## Migration details
 
@@ -57,5 +53,5 @@ The preview uses an isolated local profile. Existing user application profiles a
 - Actual audio graph: normalization at 3%/80%, crossfade power, buffering, mute/unmute and peak guard passed.
 - Equalizer: 40 response comparisons at four sample rates, live preset retargeting, pointer/keyboard input, removed captions and reduced motion passed.
 - Final production main/preload, YouTube adapter and crash/restart checks passed.
-- Full Windows build succeeded on Electron 45.0.0, executable and application version 3.3.0.
+- The Windows build succeeded. The executable and application version was 3.3.0.
 - Final npm audit reported zero known vulnerabilities. Node 24 types are intentionally retained to match the runtime.

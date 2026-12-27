@@ -39,6 +39,8 @@ impl Entry {
 struct Memory {
     played: Vec<Entry>,
     offered: Vec<Entry>,
+    openings: Vec<Entry>,
+    history_ttl: f64,
     played_limit: usize,
     offered_limit: usize,
     offer_ttl: f64,
@@ -50,7 +52,8 @@ impl Memory {
         let played_limit = usize::try_from(request["playedLimit"].as_u64()?).ok()?;
         let offered_limit = usize::try_from(request["offeredLimit"].as_u64()?).ok()?;
         let offer_ttl = request["offerTtl"].as_f64()?;
-        let restore = |name, limit, played| {
+        let history_ttl = request["historyTtl"].as_f64().unwrap_or(offer_ttl);
+        let restore = |name, limit, ttl| {
             let rows = request[name]
                 .as_array()
                 .map(Vec::as_slice)
@@ -60,18 +63,15 @@ impl Memory {
                 .filter_map(|row| {
                     let at = row["at"].as_f64()?;
                     let entry = Entry::new(row, at, row["seconds"].as_f64())?;
-                    let ttl = if played {
-                        entry.played_ttl()
-                    } else {
-                        offer_ttl
-                    };
                     (at <= now + 60_000.0 && ttl > 0.0 && now - at <= ttl).then_some(entry)
                 })
                 .collect()
         };
         Some(Self {
-            played: restore("played", played_limit, true),
-            offered: restore("offered", offered_limit, false),
+            played: restore("played", played_limit, history_ttl),
+            offered: restore("offered", offered_limit, offer_ttl),
+            openings: restore("openings", 40, history_ttl),
+            history_ttl,
             played_limit,
             offered_limit,
             offer_ttl,
@@ -80,8 +80,13 @@ impl Memory {
     }
 
     fn prune(&mut self, now: f64) {
+        // Keep expired listens as soft rotation evidence, never as a week-long ban.
         self.played
-            .retain(|entry| now - entry.at <= entry.played_ttl());
+            .retain(|entry| now - entry.at <= self.history_ttl);
+        self.openings
+            .retain(|entry| now - entry.at <= self.history_ttl);
+        self.openings
+            .drain(..self.openings.len().saturating_sub(40));
         self.offered
             .retain(|entry| now - entry.at <= self.offer_ttl);
         self.played
@@ -94,7 +99,8 @@ impl Memory {
         self.prune(now);
         let played: Vec<_> = self.played.iter().map(Entry::stored).collect();
         let offered: Vec<_> = self.offered.iter().map(Entry::stored).collect();
-        json!({ "version": 1, "played": played, "offered": offered })
+        let openings: Vec<_> = self.openings.iter().map(Entry::stored).collect();
+        json!({ "version": 1, "played": played, "offered": offered, "openings": openings })
     }
 
     fn remember_playback(&mut self, request: &Value, now: f64) -> Option<Value> {
@@ -131,7 +137,16 @@ impl Memory {
         Some(self.snapshot(now))
     }
 
-    fn remember_offers(&mut self, tracks: &[Value], now: f64) -> Value {
+    fn remember_offers(&mut self, tracks: &[Value], now: f64, opening: bool) -> Value {
+        if opening {
+            // Newest last. Keep the lead song last even in a tiny exhausted catalogue.
+            for track in tracks.iter().take(5).rev() {
+                if let Some(entry) = Entry::new(track, now, None) {
+                    self.openings.retain(|old| old.id != entry.id);
+                    self.openings.push(entry);
+                }
+            }
+        }
         self.prune(now);
         for track in tracks.iter().take(25) {
             let Some(entry) = Entry::new(track, now, None) else {
@@ -165,15 +180,20 @@ fn command(bytes: &[u8]) -> Option<Vec<u8>> {
         }
         let memory = models.get_mut(&request)?;
         match op {
-            "played" | "offered" => {
+            "played" | "offered" | "openings" | "cooled" => {
                 memory.prune(now);
-                let rows = if op == "played" {
-                    &memory.played
-                } else {
-                    &memory.offered
+                let rows = match op {
+                    "offered" => &memory.offered,
+                    "openings" => &memory.openings,
+                    _ => &memory.played,
                 };
                 Some(json!(rows
                     .iter()
+                    .filter(|entry| match op {
+                        "played" => now - entry.at <= entry.played_ttl(),
+                        "cooled" => now - entry.at > entry.played_ttl(),
+                        _ => true,
+                    })
                     .map(|entry| &entry.track)
                     .collect::<Vec<_>>()))
             }
@@ -182,7 +202,11 @@ fn command(bytes: &[u8]) -> Option<Vec<u8>> {
                     .remember_playback(&request, now)
                     .unwrap_or(Value::Null),
             ),
-            "offer" => Some(memory.remember_offers(request["tracks"].as_array()?, now)),
+            "offer" => Some(memory.remember_offers(
+                request["tracks"].as_array()?,
+                now,
+                request["opening"] == true,
+            )),
             _ => None,
         }
     })?;

@@ -11,6 +11,8 @@ test('Architecture parses actual imports, re-exports and dynamic imports across 
   try {
     const sources = {
       'src/desktop/main/service.ts': 'export const service=1;',
+      'src/desktop/main/sql.ts': "const db = import('sql.js/dist/sql-wasm.js');",
+      'src/desktop/main/window.ts': "const shell = require('electron');",
       'src/mobile/service.ts': 'export const service=1;',
       'src/desktop/main/bad.ts': "import '../../mobile/service';",
       'src/shared/utils/bad.ts': "export * from '../../desktop/main/service';",
@@ -26,9 +28,11 @@ test('Architecture parses actual imports, re-exports and dynamic imports across 
       await fs.writeFile(target, contents);
     }
     const report = check(root);
-    assert.equal(report.issues.length, 6);
+    assert.equal(report.issues.length, 8);
     assert.deepEqual(report.issues.map((issue) => issue.from).sort(), [
       'src/desktop/main/bad.ts',
+      'src/desktop/main/sql.ts',
+      'src/desktop/main/window.ts',
       'src/shared/bridge/platformBridge.ts',
       'src/shared/utils/alias.ts',
       'src/shared/utils/bad.ts',

@@ -23,10 +23,6 @@ export function extractAllArtists(trackOrArtist: any, titleStr?: string): string
   return readSongMetadata(songMetadataMode.artistNames, [{ artist, title }])[0].names;
 }
 
-export function parseArtists(rawName: string | any, titleStr?: string): { name: string }[] {
-  return extractAllArtists(rawName, titleStr).map((name) => ({ name }));
-}
-
 export function normalizeText(s: string): string {
   return (s || '')
     .toLowerCase()

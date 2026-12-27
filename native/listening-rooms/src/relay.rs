@@ -138,6 +138,8 @@ fn serve(stream: std::net::TcpStream, rooms: Rooms, stop: Arc<AtomicBool>) {
                     seek_revision: 0,
                     heartbeat: Instant::now(),
                     waiting_for: Default::default(),
+                    skip_votes: Default::default(),
+                    member_latency: Default::default(),
                 },
             );
         } else if hello["op"] == "join" {
@@ -164,6 +166,8 @@ fn serve(stream: std::net::TcpStream, rooms: Rooms, stop: Arc<AtomicBool>) {
         .set_read_timeout(Some(Duration::from_millis(100)));
     let mut sent = Instant::now() - Duration::from_secs(1);
     let mut activity = Instant::now();
+    let mut probe: Option<(Instant, u64)> = None;
+    let mut probe_id = 0u64;
     let mut seen_revision = u64::MAX;
     while !stop.load(Ordering::Relaxed) && activity.elapsed() < Duration::from_secs(90) {
         let snapshot = {
@@ -175,6 +179,7 @@ fn serve(stream: std::net::TcpStream, rooms: Rooms, stop: Arc<AtomicBool>) {
                     json!({
                         "type":"snapshot", "code":code, "name":room.name,
                         "selfId":id, "role":if is_host { "host" } else { "guest" },
+                        "skipVotes":room.skip_votes, "memberLatency":room.member_latency,
                         "members":room.members, "revision":room.revision,
                         "seekRevision":room.seek_revision,
                         "playback":playback,
@@ -193,7 +198,28 @@ fn serve(stream: std::net::TcpStream, rooms: Rooms, stop: Arc<AtomicBool>) {
             sent = Instant::now();
             seen_revision = revision;
         }
+        if probe.is_none_or(|(time, _)| time.elapsed() >= Duration::from_secs(3)) {
+            probe_id += 1;
+            if ws
+                .send(Message::Ping(probe_id.to_be_bytes().to_vec().into()))
+                .is_err()
+            {
+                break;
+            }
+            probe = Some((Instant::now(), probe_id));
+        }
         match ws.read() {
+            Ok(Message::Pong(data)) => {
+                if let Some((time, token)) = probe {
+                    if token != 0 && data[..] == token.to_be_bytes() {
+                        if let Some(room) = rooms.lock().unwrap().get_mut(&code) {
+                            room.member_latency
+                                .insert(id.clone(), time.elapsed().as_millis() as u64);
+                        }
+                        probe = Some((time, 0));
+                    }
+                }
+            }
             Ok(Message::Text(text)) => {
                 activity = Instant::now();
                 let Ok(message) = serde_json::from_str::<Value>(&text) else {
@@ -251,6 +277,8 @@ fn serve(stream: std::net::TcpStream, rooms: Rooms, stop: Arc<AtomicBool>) {
         } else if let Some(room) = guard.get_mut(&code) {
             room.members.retain(|member| member.id != id);
             room.waiting_for.remove(&id);
+            room.skip_votes.remove(&id);
+            room.member_latency.remove(&id);
         }
     }
     let _ = ws.close(None);

@@ -1,7 +1,6 @@
 import { useLocale } from '../../i18n/useLocale';
 import { t, getIntlLocale } from '../../i18n/locale';
 import { useLibraryTaste } from '../../hooks/useLibraryTaste';
-import { TasteExclusionsSettings } from '../TasteExclusionsSettings';
 import { LibraryGenreChart } from './LibraryGenreChart';
 import './SettingsLibraryTaste.css';
 
@@ -14,13 +13,12 @@ const dateFormat = new Intl.DateTimeFormat(getIntlLocale(), {
 export function SettingsLibraryTaste({ active }: Props) {
   useLocale();
   const { report, error, busy, run, retry } = useLibraryTaste(active);
-  if (!window.electronAPI?.getLibraryTaste) return null;
+  if (!window.desktopAPI?.getLibraryTaste) return null;
   return (
     <section
       className="settings-page settings-section library-taste"
       aria-label={t('Музыкальный вкус Last.fm')}
     >
-      <TasteExclusionsSettings />
       <div className="settings-heading-line">
         <h4>Last.fm</h4>
       </div>

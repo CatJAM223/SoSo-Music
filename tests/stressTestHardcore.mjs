@@ -1,14 +1,9 @@
+import { transformSCTrack } from '../src/shared/services/parsers/soundCloudParser.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
-import {
-  LyricsService,
-  cleanLyricText,
-  buildKaraokeLinesWithBreaks,
-} from '../src/desktop/main/services/lyricsService.ts';
+import { LyricsService, cleanLyricText, buildKaraokeLinesWithBreaks } from './helpers/lyrics.mjs';
 import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
 
-const transformSCTrack = SoundCloudService.transformSCTrack.bind(SoundCloudService);
 const parseLrc = LyricsService.parseLrc.bind(LyricsService);
 
 // --- 1. SOUNDCLOUD HARDCORE EDGE CASES ---

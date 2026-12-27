@@ -33,6 +33,15 @@ pub extern "C" fn playback_near_end_fade(
 }
 
 #[no_mangle]
+pub extern "C" fn playback_threshold(duration: f64) -> f64 {
+    if duration.is_finite() && duration > 0.0 {
+        (duration / 2.0).min(30.0)
+    } else {
+        30.0
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn playback_listened(
     previous: f64,
     position: f64,

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
+    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -135,10 +136,16 @@ impl Controls {
 
     fn persist(&self, preferences: &Preferences) -> Result<(), String> {
         let data = serde_json::to_vec(preferences).map_err(|error| error.to_string())?;
-        let temporary = self.file.with_extension("tmp");
-        fs::write(&temporary, data)
-            .and_then(|_| fs::rename(&temporary, &self.file))
-            .map_err(|error| error.to_string())
+        let directory = self.file.parent().ok_or("Missing preferences directory")?;
+        let mut temporary =
+            tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+        temporary
+            .write_all(&data)
+            .map_err(|error| error.to_string())?;
+        temporary
+            .persist(&self.file)
+            .map_err(|error| error.error.to_string())?;
+        Ok(())
     }
 
     pub fn register(&self, app: &AppHandle) {
@@ -457,5 +464,69 @@ fn register_keys(app: &AppHandle, state: &mut State) {
         if result.is_err() {
             state.unavailable.push(action);
         }
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_shortcuts_and_overlay_settings_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let controls = Controls::load(dir.path());
+        let mut prefs = Preferences::default();
+        assert!(valid_shortcuts(&prefs.shortcuts));
+        for key in ["F8", "Control+num1", "Shift+numadd", ""] {
+            prefs.shortcuts.insert("next".into(), key.into());
+            assert!(valid_shortcuts(&prefs.shortcuts), "{key}");
+        }
+        prefs.overlay_enabled = false;
+        prefs.overlay_opacity = 73;
+        prefs.layout =
+            Layout::from_value(json!({"track":{"x":-1,"y":0.5},"controls":{"x":2,"y":0}})).unwrap();
+        controls.persist(&prefs).unwrap();
+        let loaded = Controls::load(dir.path());
+        let state = loaded.state.lock().unwrap();
+        assert!(!state.requested);
+        assert!(!state.preferences.overlay_enabled);
+        assert_eq!(state.preferences.overlay_opacity, 73);
+        assert_eq!(state.preferences.layout.track.x, 0.0);
+        assert_eq!(state.preferences.layout.controls.x, 1.0);
+        assert_eq!(state.preferences.shortcuts["next"], "");
+    }
+    #[test]
+    fn invalid_preferences_do_not_discard_independent_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctrl = Controls::load(dir.path());
+        let mut keys = Preferences::default().shortcuts;
+        keys.insert("next".into(), keys["prev"].clone());
+        assert!(!valid_shortcuts(&keys));
+        assert!(parse_shortcut(&"x".repeat(101)).is_err());
+        for value in [json!(101), json!(19), json!("40"), Value::Null] {
+            assert!(opacity(&value).is_err());
+        }
+        fs::write(
+            ctrl.file,
+            json!({"shortcuts":keys,"overlayEnabled":false,"layout":false,"overlayOpacity":52})
+                .to_string(),
+        )
+        .unwrap();
+        let loaded = Controls::load(dir.path());
+        let state = loaded.state.lock().unwrap();
+        assert!(!state.preferences.overlay_enabled);
+        assert_eq!(state.preferences.overlay_opacity, 52);
+        assert_eq!(
+            state.preferences.shortcuts,
+            Preferences::default().shortcuts
+        );
+    }
+    #[test]
+    fn failed_save_does_not_leave_temporary_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctrl = Controls::load(dir.path());
+        fs::create_dir(&ctrl.file).unwrap();
+        assert!(ctrl.persist(&Preferences::default()).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

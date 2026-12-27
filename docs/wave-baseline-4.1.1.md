@@ -17,7 +17,7 @@ This checkpoint captures the whole current application, including the existing p
 
 - 104 playback, cache, Wave and reliability tests passed.
 - 7 Rust tests passed.
-- 4 Electron audio-transition scenarios passed.
+- 4 desktop audio-transition scenarios passed.
 - Full 4.1.1 production build and release metadata check passed.
 - The desktop copy's packaged version was verified as 4.1.1.
 

@@ -49,14 +49,26 @@ impl Updates {
     }
 
     pub async fn check(&self, app: &AppHandle) -> Value {
+        self.check_with(
+            || request_release(self.client.clone()),
+            |result| emit(app, MAIN, "app:updateAvailable", json!([result])),
+        )
+        .await
+    }
+
+    async fn check_with<F: std::future::Future<Output = Option<Value>> + Send + 'static>(
+        &self,
+        fetch: impl FnOnce() -> F,
+        publish_update: impl FnOnce(&Value),
+    ) -> Value {
         let (sequence, pending) = {
             let mut state = self.state.lock().unwrap();
             if let Some(pending) = &state.pending {
                 (state.sequence, pending.clone())
             } else {
-                let client = self.client.clone();
+                let request = fetch();
                 let pending = async move {
-                    tokio::time::timeout(Duration::from_secs(15), request_release(client))
+                    tokio::time::timeout(Duration::from_secs(15), request)
                         .await
                         .ok()
                         .flatten()
@@ -86,7 +98,7 @@ impl Updates {
             }
         };
         if publish {
-            emit(app, MAIN, "app:updateAvailable", json!([result]));
+            publish_update(&result);
         }
         result
     }
@@ -230,5 +242,68 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("retry-after", "99999".parse().unwrap());
         assert_eq!(retry_after(&headers, UNIX_EPOCH), 3_600_000);
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn concurrent_checks_publish_once_and_preserve_known_release_through_failure() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let updates = Updates::new().unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let fetch = || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async {
+                tokio::task::yield_now().await;
+                Some(json!({"status":"available","latestVersion":"99.0.0"}))
+            }
+        };
+        let published = std::sync::atomic::AtomicUsize::new(0);
+        let publish = |_: &Value| {
+            published.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        let (first, second) = tokio::join!(
+            updates.check_with(fetch, publish),
+            updates.check_with(fetch, publish)
+        );
+        assert_eq!(first, second);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        updates.check_with(fetch, publish).await;
+        assert_eq!(published.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(
+            updates.check_with(|| async { None }, publish).await["status"],
+            "error"
+        );
+        assert_eq!(updates.available(), first);
+        updates
+            .check_with(|| async { Some(json!({"status":"up-to-date"})) }, publish)
+            .await;
+        assert!(updates.available().is_null());
+    }
+    #[test]
+    fn filters_unstable_releases_and_honors_bounded_retry_delays() {
+        assert_eq!(RELEASES, format!("{REPOSITORY}/releases/latest"));
+        for (entry, expected) in [
+            (json!({"tag_name":VERSION}), "up-to-date"),
+            (json!({"tag_name":"v0.1.0"}), "up-to-date"),
+            (json!({"tag_name":"v99.0.0","draft":true}), "no-release"),
+            (
+                json!({"tag_name":"v99.0.0","prerelease":true}),
+                "no-release",
+            ),
+            (json!({"tag_name":"invalid"}), "error"),
+        ] {
+            assert_eq!(
+                release_status(serde_json::from_value(entry).unwrap())["status"],
+                expected
+            );
+        }
+        assert_eq!(app_update_backoff(1, POLL_MS as f64, 0.0), 180000.0);
+        assert_eq!(app_update_backoff(20, POLL_MS as f64, 0.0), 900000.0);
+        assert_eq!(app_update_backoff(1, POLL_MS as f64, 1200000.0), 1200000.0);
     }
 }

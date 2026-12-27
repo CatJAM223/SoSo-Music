@@ -2,7 +2,8 @@ import { useLocale } from '../../../shared/i18n/useLocale';
 import { t } from '../../../shared/i18n/locale';
 import { useYouTubeAvailability } from '../../../shared/hooks/useYouTubeAvailability';
 import { youtubeDisabledProps } from '../../../shared/services/youtubeAvailability';
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { rankCatalog, type CatalogTaste } from '../../../shared/utils/catalogRanking';
 import { Play, Pause, Heart, Disc3, ArrowRight, Music2, Loader2 } from 'lucide-react';
 import { Album, LikedTrack, SavedAlbum, Track, WaveMood } from '../../../shared/types';
 import type { NavigateToArtist } from '../../../shared/types/artistNavigation';
@@ -11,8 +12,10 @@ import { useAudioState, useAudioControls } from '../../../shared/context/AudioCo
 import { CatLoader } from '../components/CatLoader';
 import { detectTrackSource, resolveTrackCover } from '../../../shared/utils/formatters';
 import { advanceTrackArtwork } from '../../../shared/utils/trackArtwork';
+import { mapLikedTracks } from '../../../shared/utils/likedTrackMapping';
 import { DEFAULT_COVER_SVG_DATA_URI } from '../../../shared/utils/placeholder';
 import { useDailyRecommendations } from '../hooks/useDailyRecommendations';
+import { MAX_CARD_WIDTH } from '../../../shared/utils/virtualCardGrid';
 import { WaveControl } from '../components/WaveControl';
 
 interface DiscoverViewProps {
@@ -52,7 +55,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     isWaveStarting,
     waveMood,
     waveSource,
-    waveNovelty,
     isLoadingTrack,
     likedTrackIds,
     dislikedTrackIds,
@@ -64,7 +66,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     startWave,
     changeWaveMood,
     setWaveSource,
-    setWaveNovelty,
     toggleLike,
     waveSearchOptions,
   } = useAudioControls();
@@ -80,46 +81,86 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       !dislikedTrackIds.has(String(track.id)) &&
       (!youtubeDisabled || detectTrackSource(track) !== 'youtube'),
   );
-  const [likedTracks, setLikedTracks] = useState<LikedTrack[]>([]);
+  const [libraryLikes, setLikedTracks] = useState<LikedTrack[] | null>(null);
+  const likedTracks = libraryLikes ?? [];
+  const showTrending = !youtubeDisabled && libraryLikes?.length === 0 && likedTrackIds.size === 0;
   const [savedAlbums, setSavedAlbums] = useState<SavedAlbum[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedMood, setSelectedMood] = useState<WaveMood>('default');
-  const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
-  const [loadingTrending, setLoadingTrending] = useState<boolean>(false);
-
-  const loadUserData = useCallback(async () => {
-    try {
-      if (window.electronAPI?.getLikedTracks && window.electronAPI?.getSavedAlbums) {
-        const [likes, albums] = await Promise.all([
-          window.electronAPI.getLikedTracks(),
-          window.electronAPI.getSavedAlbums(),
-        ]);
-        setLikedTracks(likes || []);
-        setSavedAlbums(albums || []);
-
-        // Load trending tracks only for new/empty users to fill the page
-        if ((!likes || likes.length === 0) && window.electronAPI?.getCharts) {
-          setLoadingTrending(true);
-          window.electronAPI
-            .getCharts()
-            .then((chartsData: any) => {
-              const tracks: Track[] = chartsData?.tracks?.data || [];
-              setTrendingTracks(tracks.slice(0, 8));
-            })
-            .catch(() => {})
-            .finally(() => setLoadingTrending(false));
-        }
-      }
-    } catch (e) {
-      console.error('Failed to load user home data:', e);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  const [chart, setChart] = useState<Track[]>([]);
+  const [taste, setTaste] = useState<CatalogTaste>({});
+  const [loadingTrending, setLoadingTrending] = useState(false);
   useEffect(() => {
-    loadUserData();
-  }, [loadUserData, likedTrackIds]);
+    let active = true;
+    const api = window.desktopAPI;
+    async function readLibrary() {
+      try {
+        const [likes, albums] = await Promise.all([
+          api?.getLikedTracks?.(),
+          api?.getSavedAlbums?.(),
+        ]);
+        if (!active) return;
+        setLikedTracks(likes ?? null);
+        setSavedAlbums(albums || []);
+      } catch (e) {
+        console.error('Failed to load user home data:', e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void readLibrary();
+    return () => {
+      active = false;
+    };
+  }, [likedTrackIds]);
+  useEffect(() => {
+    if (!showTrending) return;
+    let version = 0;
+    async function refresh() {
+      const request = ++version;
+      try {
+        const profile = await window.desktopAPI?.getTasteProfile?.(false, true);
+        if (version === request)
+          setTaste({ seeds: profile?.waveSeeds, artists: profile?.familiarNames });
+      } catch {
+        if (version === request) setTaste({});
+      }
+    }
+    void refresh();
+    window.addEventListener('soso:taste-policy-changed', refresh);
+    return () => {
+      version++;
+      window.removeEventListener('soso:taste-policy-changed', refresh);
+    };
+  }, [showTrending, dislikedTrackIds]);
+  useEffect(() => {
+    if (!showTrending || !window.desktopAPI?.getCharts) return;
+    let active = true;
+    setLoadingTrending(true);
+    window.desktopAPI
+      .getCharts()
+      .then((data) => {
+        if (active) setChart(data?.tracks?.data ?? []);
+      })
+      .catch(() => {
+        if (active) setChart([]);
+      })
+      .finally(() => {
+        if (active) setLoadingTrending(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showTrending]);
+  const trendingTracks = useMemo(() => {
+    if (!showTrending) return [];
+    const shown = new Set(daily.tracks.map((track) => String(track.id)));
+    return rankCatalog(
+      chart.filter((track) => !shown.has(String(track.id))),
+      { ...taste, disliked: dislikedTrackIds },
+      8,
+    );
+  }, [showTrending, chart, taste, dislikedTrackIds, daily.tracks]);
 
   const handleMoodSelect = (mood: WaveMood) => {
     setSelectedMood(mood);
@@ -136,46 +177,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     }
   };
 
-  const handlePlayLikedTrack = (liked: LikedTrack) => {
-    const trackObj: Track = {
-      id: liked.deezer_id,
-      title: liked.title,
-      artist: { name: liked.artist },
-      album: {
-        id: 0,
-        title: liked.album || '',
-        cover: liked.cover_url,
-        cover_medium: liked.cover_url,
-        cover_big: liked.cover_url,
-      },
-      duration: liked.duration,
-      preview: liked.preview_url,
-      source: detectTrackSource(liked),
-    };
-
-    const queueList: Track[] = likedTracks.map((l) => ({
-      id: l.deezer_id,
-      title: l.title,
-      artist: { name: l.artist },
-      album: {
-        id: 0,
-        title: l.album || '',
-        cover: l.cover_url,
-        cover_medium: l.cover_url,
-        cover_big: l.cover_url,
-      },
-      duration: l.duration,
-      preview: l.preview_url,
-      source: detectTrackSource(l),
-    }));
-
-    playTrack(trackObj, queueList);
+  const handlePlayLikedTrack = (index: number) => {
+    const queue = mapLikedTracks(likedTracks);
+    playTrack(queue[index], queue);
   };
 
   const handlePlaySavedAlbum = async (album: SavedAlbum) => {
     try {
-      if (window.electronAPI?.getAlbumTracks) {
-        const tracks = await window.electronAPI.getAlbumTracks(album.id);
+      if (window.desktopAPI?.getAlbumTracks) {
+        const tracks = await window.desktopAPI.getAlbumTracks(album.id);
         if (tracks && tracks.length > 0) {
           playTrack(tracks[0], tracks);
         }
@@ -193,14 +203,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const isWaveLoading = isWaveStarting || (isWaveActive && isLoadingTrack);
 
   return (
-    <div className="discover-view space-y-4 md:space-y-8 animate-fade-in pb-12 select-none">
+    <div
+      className="discover-view space-y-4 md:space-y-8 animate-fade-in select-none"
+      style={{ '--cover-limit': `${MAX_CARD_WIDTH}px` } as React.CSSProperties}
+    >
       <div className="wave-hero relative z-20 py-4 text-slate-900 dark:text-white sm:py-5">
         <WaveControl
           mood={isWaveActive || isWaveStarting ? waveMood : selectedMood}
           source={waveSource}
           onSelectSource={setWaveSource}
-          novelty={waveNovelty}
-          onSelectNovelty={setWaveNovelty}
           isActive={isWaveActive}
           isPlaying={isWavePlayingNow}
           isLoading={isWaveLoading}
@@ -219,31 +230,31 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           >
             {t('Рекомендуемые')}
           </h2>
-          <span className="text-xs text-slate-500 dark:text-zinc-400">
+          <span className="text-xs text-[color:var(--text-secondary)]">
             {t('Обновляются каждый день')}
           </span>
         </div>
         {daily.loading ? (
           <div
-            className="flex items-center gap-2 py-8 text-sm text-slate-500 dark:text-zinc-400"
+            className="flex items-center gap-2 py-8 text-sm text-[color:var(--text-secondary)]"
             role="status"
           >
             <Loader2 className="h-4 w-4 animate-spin" />
             {t('Подбираем треки…')}
           </div>
         ) : daily.failed ? (
-          <div className="flex items-center gap-3 py-5 text-sm text-slate-500 dark:text-zinc-400">
+          <div className="flex items-center gap-3 py-5 text-sm text-[color:var(--text-secondary)]">
             <span>{t('Не удалось загрузить подборку.')}</span>
             <button onClick={() => void daily.retry()} className="text-soso-brand hover:underline">
               {t('Повторить')}
             </button>
           </div>
         ) : recommendedTracks.length === 0 ? (
-          <p className="py-5 text-sm text-slate-500 dark:text-zinc-400">
+          <p className="py-5 text-sm text-[color:var(--text-secondary)]">
             {t('Слушайте музыку и отмечайте любимые треки — здесь появятся рекомендации.')}
           </p>
         ) : (
-          <div className="discover-recommendations grid grid-cols-[repeat(5,minmax(140px,1fr))] gap-4 overflow-x-auto pb-2">
+          <div className="discover-recommendations grid grid-cols-5">
             {recommendedTracks.map((track) => {
               const active = String(currentTrack?.id) === String(track.id);
               return (
@@ -268,7 +279,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       className="h-full w-full object-cover"
                       onError={(event) => advanceTrackArtwork(event.currentTarget, track)}
                     />
-                    <span className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-soso-brand text-black shadow-lg transition-transform group-hover:scale-110">
+                    <span className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-soso-brand text-black shadow-lg transition-transform">
                       {active && isLoadingTrack ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : active && isPlaying ? (
@@ -287,7 +298,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   <TrackArtistButton
                     track={track}
                     onNavigateToArtist={onNavigateToArtist}
-                    className="mt-1 text-xs text-slate-500 dark:text-zinc-400"
+                    className="mt-1 text-xs text-[color:var(--text-secondary)]"
                   />
                 </article>
               );
@@ -296,21 +307,24 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         )}
       </section>
 
-      {/* 🔥 СЕЙЧАС В ТРЕНДЕ — показывается только для новых пользователей с пустой коллекцией */}
-      {(trendingTracks.length > 0 || loadingTrending) && likedTracks.length === 0 && (
-        <div className="space-y-4 animate-fade-in">
+      {/* 🔥 СЕЙЧАС В ТРЕНДЕ */}
+      {showTrending && (trendingTracks.length > 0 || loadingTrending) && (
+        <section aria-labelledby="trending-title" className="space-y-4 animate-fade-in">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+              <h2
+                id="trending-title"
+                className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight"
+              >
                 {t('Сейчас в тренде')}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium mt-0.5">
+              <p className="text-xs text-[color:var(--text-secondary)] font-medium mt-0.5">
                 {t('Топ треков прямо сейчас')}
               </p>
             </div>
             <button
               onClick={() => onNavigate('charts')}
-              className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400 hover:text-soso-brand transition-colors px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800/60"
+              className="flex items-center gap-1.5 text-xs font-semibold text-[color:var(--text-secondary)] hover:text-soso-brand transition-colors px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800/60"
             >
               <span>{t('Все чарты')}</span>
               <ArrowRight className="w-4 h-4" />
@@ -337,7 +351,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     {...youtubeDisabledProps(track, youtubeDisabled)}
                     key={track.id}
                     onClick={() => playTrack(track, trendingTracks)}
-                    className={`group relative rounded-2xl overflow-hidden aspect-square cursor-pointer shadow-md hover:shadow-xl transition-all duration-200 hover:scale-[1.03] ${
+                    className={`group relative rounded-2xl overflow-hidden aspect-square cursor-pointer transition-colors duration-150 ${
                       isCurrent
                         ? 'ring-2 ring-soso-brand ring-offset-2 ring-offset-slate-100 dark:ring-offset-zinc-900'
                         : ''
@@ -390,7 +404,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               })}
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* 2-COLUMN SPLIT: Любимые треки (Left) & Сохранённые альбомы (Right) */}
@@ -401,10 +415,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0 flex-1">
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight truncate">
                     {t('Любимые треки')}
                   </h2>
-                  <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400 mt-0.5 truncate">
+                  <p className="text-xs sm:text-sm font-medium text-[color:var(--text-secondary)] mt-0.5 truncate">
                     {likedTracks.length > 0
                       ? t('{0} в коллекции', formatTrackCount(likedTracks.length))
                       : t('Отмеченные вами треки')}
@@ -415,7 +429,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               {likedTracks.length > 0 && (
                 <button
                   onClick={() => onNavigate('liked', { tab: 'tracks' })}
-                  className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-500 dark:text-zinc-400 hover:text-soso-brand transition-colors shrink-0 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800/60"
+                  className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[color:var(--text-secondary)] hover:text-soso-brand transition-colors shrink-0 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800/60"
                 >
                   <span>{t('Все')}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -435,7 +449,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <div
                       {...youtubeDisabledProps(track, youtubeDisabled)}
                       key={track.deezer_id || idx}
-                      onClick={() => handlePlayLikedTrack(track)}
+                      onClick={() => handlePlayLikedTrack(idx)}
                       className={`group flex items-center justify-between p-3 rounded-xl transition-colors cursor-pointer ${
                         isCurrent
                           ? 'bg-slate-200/80 dark:bg-zinc-800 text-soso-brand'
@@ -473,7 +487,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           >
                             {track.title}
                           </h4>
-                          <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 font-medium truncate">
+                          <p className="text-xs sm:text-sm text-[color:var(--text-secondary)] font-medium truncate">
                             {track.artist}
                           </p>
                         </div>
@@ -482,17 +496,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleLike({
-                            id: track.deezer_id,
-                            title: track.title,
-                            artist: { name: track.artist },
-                            album: { title: track.album },
-                            preview: track.preview_url,
-                            duration: track.duration,
-                            source: detectTrackSource(track),
-                          });
+                          toggleLike(mapLikedTracks([track])[0]);
                         }}
-                        className="p-2 text-rose-500 hover:scale-110 transition-transform"
+                        className="p-2 text-rose-500 transition-transform"
                       >
                         <Heart className="w-5 h-5 sm:w-6 sm:h-6 fill-rose-500" />
                       </button>
@@ -522,10 +528,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0 flex-1">
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                  <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight truncate">
                     {t('Сохранённые альбомы')}
                   </h2>
-                  <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400 mt-0.5 truncate">
+                  <p className="text-xs sm:text-sm font-medium text-[color:var(--text-secondary)] mt-0.5 truncate">
                     {savedAlbums.length > 0
                       ? t('{0} в коллекции', formatAlbumCount(savedAlbums.length))
                       : t('Альбомы, которые вы сохранили')}
@@ -536,7 +542,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               {savedAlbums.length > 0 && (
                 <button
                   onClick={() => onNavigate('liked', { tab: 'albums' })}
-                  className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-500 dark:text-zinc-400 hover:text-soso-brand transition-colors shrink-0 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800/60"
+                  className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[color:var(--text-secondary)] hover:text-soso-brand transition-colors shrink-0 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800/60"
                 >
                   <span>{t('Все')}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -566,7 +572,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           })
                         : handlePlaySavedAlbum(album)
                     }
-                    className="group bg-slate-50 dark:bg-zinc-800/50 hover:bg-slate-100 dark:hover:bg-zinc-800 p-3 sm:p-3.5 rounded-2xl border border-slate-200/60 dark:border-zinc-700/50 transition-all cursor-pointer"
+                    className="group bg-slate-50 dark:bg-zinc-800/50 hover:bg-slate-100 dark:hover:bg-zinc-800 p-3 sm:p-3.5 rounded-2xl border border-slate-200/60 dark:border-zinc-700/50 transition-ui cursor-pointer"
                   >
                     <div className="relative aspect-square rounded-xl overflow-hidden bg-slate-200 dark:bg-zinc-700 mb-2.5 shadow-md">
                       <img
@@ -576,7 +582,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           e.currentTarget.onerror = null;
                           e.currentTarget.src = DEFAULT_COVER_SVG_DATA_URI;
                         }}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        className="w-full h-full object-cover transition-transform"
                       />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                         <div className="w-11 h-11 rounded-full bg-soso-brand flex items-center justify-center text-black shadow-lg">
@@ -588,7 +594,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                       {album.title}
                     </h4>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium truncate mt-0.5">
+                    <p className="text-xs text-[color:var(--text-secondary)] font-medium truncate mt-0.5">
                       {album.artist_name}
                     </p>
                   </div>

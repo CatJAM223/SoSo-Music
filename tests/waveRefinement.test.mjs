@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import {
   createWaveMemory,
   WAVE_MEMORY_KEY,
-  WAVE_PLAYED_TTL,
   WAVE_OFFERED_TTL,
 } from '../src/shared/services/waveMemory.ts';
 import { gatherWaveDiscovery } from '../src/shared/services/waveDiscovery.ts';
-import { WAVE_HISTORY_LIMIT } from '../src/shared/utils/waveHistoryLimits.ts';
+import { WAVE_HISTORY_LIMIT, WAVE_HISTORY_TTL_MS } from '../src/shared/utils/waveHistoryLimits.ts';
 import { sequenceWaveTracks } from '../src/shared/utils/waveQueue.ts';
 import {
   normalizeWaveBatchContext,
@@ -116,7 +115,7 @@ test('Played memory survives reload while offered songs do not become played; ca
   now += WAVE_OFFERED_TTL + 1;
   assert.equal(restored.offeredTracks().length, 0);
   assert.equal(restored.playedTracks().length, 0);
-  now += WAVE_PLAYED_TTL;
+  now += WAVE_HISTORY_TTL_MS;
   assert.equal(restored.playedTracks().length, 0);
 });
 test('Wave memory bounds history, throttles ongoing writes, and recovers from corrupt or full storage', () => {

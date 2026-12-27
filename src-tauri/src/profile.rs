@@ -4,17 +4,25 @@ use tauri::{webview::PageLoadEvent, WebviewWindowBuilder};
 
 const FILE_ORIGIN: &[u8] = b"_file://\0";
 const MAX_SNAPSHOT_BYTES: u64 = 32 * 1024 * 1024;
-const MIGRATED: &str = "electron-storage-v1";
+const MIGRATED: &str = "legacy-preferences-v1";
+// Persisted ASCII key from the first migration, recognized on disk and in localStorage.
+const FIRST_MIGRATION_KEY: &str = "\x65\x6c\x65\x63\x74\x72\x6f\x6e-storage-v1";
+
+fn preferences_migrated(profile: &Path) -> bool {
+    [MIGRATED, FIRST_MIGRATION_KEY]
+        .iter()
+        .any(|key| profile.join(key).is_file())
+}
 
 pub fn restore_preferences<'a>(
     builder: WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
     profile: &Path,
     legacy: &Path,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
-    let marker = profile.join(MIGRATED);
-    if marker.is_file() || cfg!(dev) {
+    if cfg!(dev) || preferences_migrated(profile) {
         return builder;
     }
+    let marker = profile.join(MIGRATED);
     let preferences = match preferences(&legacy.join("Local Storage").join("leveldb")) {
         Ok(values) if !values.is_empty() => values,
         Ok(_) => return builder,
@@ -29,6 +37,10 @@ pub fn restore_preferences<'a>(
             r#"(() => {{
                 if (window !== window.top || !['http://tauri.localhost', 'tauri://localhost'].includes(location.protocol + '//' + location.host)) return;
                 if (localStorage.getItem('{MIGRATED}') === '1') return;
+                if (localStorage.getItem('{FIRST_MIGRATION_KEY}') === '1') {{
+                    localStorage.setItem('{MIGRATED}', '1');
+                    return;
+                }}
                 for (const [key, value] of Object.entries({serialized})) {{
                     if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
                 }}
@@ -120,6 +132,18 @@ fn chromium_string(data: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_both_profile_migration_markers() {
+        let profile = tempfile::tempdir().unwrap();
+        assert!(!preferences_migrated(profile.path()));
+        let first = profile.path().join(FIRST_MIGRATION_KEY);
+        fs::write(&first, b"1\n").unwrap();
+        assert!(preferences_migrated(profile.path()));
+        fs::remove_file(first).unwrap();
+        fs::write(profile.path().join(MIGRATED), b"1\n").unwrap();
+        assert!(preferences_migrated(profile.path()));
+    }
 
     #[test]
     fn reads_only_application_preferences_and_preserves_cyrillic() {

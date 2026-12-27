@@ -225,6 +225,58 @@ test('radio anchors rotate away from artists in the last offered queue', () => {
   assert.equal(selectWaveRelatedSeeds([a, b], { offeredTracks: offered }, 1, () => 0)[0].id, b.id);
 });
 
+test('Wave refill uses current history and drops disliked examples even when the policy revision is unchanged', async (t) => {
+  const fresh = song('yt_new', 'Fresh');
+  const blocked = song('yt_old', 'Old');
+  const alias = { ...blocked, id: 'sc_copy', source: 'soundcloud' };
+  const db = {
+    getTastePolicy: () => ({ revision: 2, exclusions: [] }),
+    getTasteLikedTracks: () => [],
+    getPlaylistWaveTracks: () => [],
+    getScrobbledTopArtists: () => [],
+    getFollowedArtists: () => [],
+    getWaveTasteTracks: () => [{ ...fresh, artist: 'Fresh' }],
+    getDislikedTrackIds: () => [blocked.id],
+    getDislikedWaveTracks: () => [{ ...blocked, artist: 'Old' }],
+  };
+  const calls = [];
+  t.mock.method(MusicAggregatorService, 'getWaveBatch', async (...args) => {
+    calls.push(args);
+    return [];
+  });
+  const handlers = new Map();
+  registerWaveHandlers({ handle: (key, fn) => handlers.set(key, fn) }, db);
+  const request = handlers.get('music:getWaveBatch');
+  const context = {
+    tasteRevision: 2,
+    tasteTracks: [blocked],
+    learnedTracks: [alias],
+    positiveTracks: [blocked],
+    skippedTracks: [blocked],
+  };
+  const event = { sender: new EventEmitter() };
+  await request(event, 'default', [blocked, alias], [], context, 'refresh');
+  const [, seeds, excluded, artists, , batch] = calls[0];
+  assert.deepEqual(
+    seeds.map((track) => track.id),
+    [fresh.id],
+  );
+  assert.deepEqual(
+    batch.tasteTracks.map((track) => track.id),
+    [fresh.id],
+  );
+  assert.deepEqual(batch.learnedTracks, []);
+  assert.deepEqual(batch.positiveTracks, []);
+  assert.deepEqual(
+    batch.skippedTracks.map((track) => track.id),
+    [blocked.id],
+  );
+  assert.deepEqual(artists, []);
+  assert.ok(excluded.includes(blocked.id));
+  await request(event, 'mix', [blocked], [], { ...context, mixSeedId: blocked.id }, 'mix');
+  assert.equal(calls.length, 1);
+});
+
 test('wave IPC samples likes beyond the fixed first profile page without mutating the library', async (t) => {
   t.mock.method(Math, 'random', () => 0.5);
   const likes = Array.from({ length: 80 }, (_, i) => ({
@@ -322,4 +374,72 @@ test('five later visits rebuild the wave from different parts of the library wit
     visitedArtists.size >= 28,
     `Only ${visitedArtists.size} library artists across five visits`,
   );
+});
+
+test('The previous opening survives refills, and older listens become soft hints for a week', () => {
+  const saved = storage();
+  let stamp = 100000;
+  const memory = () => createWaveMemory(saved, () => stamp);
+  const initial = memory();
+  const heard = song('heard', 'Aster');
+  const head = song('head', 'Lilac');
+  initial.recordOffered([head], true);
+  initial.recordPlayback(heard, 160);
+  for (let i = 0; i < 4; i++)
+    initial.recordOffered(
+      Array.from({ length: 25 }, (_, j) => song('later-' + i + '-' + j, 'Other')),
+    );
+  stamp += 2 * 86400000;
+  const second = memory();
+  assert.deepEqual(second.playedTracks(), []);
+  assert.deepEqual(
+    second.rotationTracks().map((t) => t.id),
+    ['heard'],
+  );
+  assert.deepEqual(
+    second.openingTracks().map((t) => t.id),
+    ['head'],
+  );
+  assert.equal(
+    sequenceWaveTracks([heard], 'default', [], 1, { offeredTracks: second.rotationTracks() })
+      .length,
+    1,
+  );
+  stamp += 6 * 86400000;
+  assert.deepEqual(memory().openingTracks(), []);
+  assert.deepEqual(memory().rotationTracks(), []);
+});
+
+test('A full batch of previous hits still searches deeper for unseen tracks', async (t) => {
+  offline(t);
+  const names = ['Cobalt', 'Lilac', 'Canyon', 'Ochre', 'Silver'];
+  const top = (artist) =>
+    ['Dawn', 'Red glass', 'Green river'].map((title) => song(artist + title, artist, title));
+  const offeredTracks = names.flatMap(top);
+  const limits = [];
+  t.mock.method(SoundCloudService, 'search', async (artist, limit) => {
+    limits.push(limit);
+    const hits = top(artist);
+    // Duplicate search results fill the first page. Only the deeper page has fresh songs.
+    const data = Array.from({ length: 16 }, (_, i) => hits[i % hits.length]);
+    data.push(
+      ...['Amber light', 'New York', 'Morning rain'].map((title) =>
+        song(artist + title, artist, title),
+      ),
+    );
+    return { data: data.slice(0, limit) };
+  });
+  const result = await WaveEngine.getWaveBatch(
+    'mix',
+    [],
+    [],
+    names.map((name) => ({ name })),
+    [],
+    { source: 'soundcloud', offeredTracks },
+    false,
+  );
+  assert.ok(limits.some((limit) => limit > 16));
+  assert.ok(limits.every((limit) => limit <= 40));
+  assert.ok(result.slice(0, 5).every((track) => !offeredTracks.some((old) => old.id === track.id)));
+  assert.ok(result.length >= 15);
 });

@@ -49,6 +49,8 @@ for (const [callback, name] of callbacks) {
     process.execPath,
     [
       '--experimental-strip-types',
+      '--import',
+      new URL('../../tests/helpers/offlineEnvironment.mjs', import.meta.url).href,
       '--test',
       '--test-reporter=spec',
       '--test-name-pattern=' + name,

@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  parseYouTubeCookieFile,
-  buildYouTubeCookieHeader,
-  isYouTubeCookieDomain,
-} from '../src/desktop/main/services/youtubeAccountCookies.ts';
+import { buildYouTubeCookieHeader } from '../src/desktop/main/services/youtubeAccountCookies.ts';
 import {
   extractYouTubeAccountStream,
   selectYouTubeHlsAudio,
@@ -26,52 +22,14 @@ const cookie = (name, value = 'test-value', extra = {}) => ({
   secure: true,
   ...extra,
 });
-test('YouTube account import: scopes a multi-site export to YouTube and supports secure authentication cookies', () => {
-  const text = JSON.stringify([
+test('Playback header accepts secure account cookies and skips invalid or expired values', () => {
+  const header = buildYouTubeCookieHeader([
     cookie('__Secure-3PAPISID'),
     cookie('__Secure-3PSID'),
-    cookie('evil-secret', 'x', { domain: '.google.com' }),
-    cookie('lookalike', 'x', { domain: 'youtube.com.evil.test' }),
+    cookie('invalid', 'a;b'),
   ]);
-  const result = parseYouTubeCookieFile(text);
-  assert.equal(result.length, 2);
-  const header = buildYouTubeCookieHeader(result);
   assert.ok(header.includes('SAPISID=test-value'));
-  assert.ok(!header.includes('evil-secret'));
-  assert.equal(isYouTubeCookieDomain('.music.youtube.com'), true);
-  assert.equal(isYouTubeCookieDomain('evilyoutube.com'), false);
-});
-
-test('YouTube account import: Netscape HttpOnly and session expiry survive parsing', () => {
-  const text =
-    '# Netscape HTTP Cookie File\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsecret-a\n.youtube.com\tTRUE\t/\tTRUE\t2000\tSID\tsecret-b\n';
-  const result = parseYouTubeCookieFile(
-    text.replaceAll('\\\n', '\n').replaceAll('\\\t', '\t'),
-    1000,
-  );
-  assert.equal(result.length, 2);
-  assert.equal(result[0].httpOnly, true);
-  assert.equal(result[1].expirationDate, 2000);
-  assert.equal(result[0].expirationDate, undefined);
-});
-
-test('YouTube account import: malformed, expired, anonymous and oversized exports are rejected before replacing a session', () => {
-  assert.throws(() =>
-    parseYouTubeCookieFile(
-      JSON.stringify([cookie('SAPISID'), cookie('SID', 'x', { expirationDate: 500 })]),
-      1000,
-    ),
-  );
-  assert.throws(() => parseYouTubeCookieFile(JSON.stringify([cookie('VISITOR_INFO1_LIVE')])));
-  assert.throws(() =>
-    parseYouTubeCookieFile(JSON.stringify([cookie('SAPISID', 'x; injected=yes'), cookie('SID')])),
-  );
-  assert.throws(() =>
-    parseYouTubeCookieFile(
-      JSON.stringify([cookie('SAPISID', 'x', { expirationDate: 'tomorrow' }), cookie('SID')]),
-    ),
-  );
-  assert.throws(() => parseYouTubeCookieFile('x'.repeat(256 * 1024 + 1)));
+  assert.ok(!header.includes('invalid'));
   assert.equal(
     buildYouTubeCookieHeader([cookie('SAPISID', 'a', { expirationDate: 5 }), cookie('SID')], 10),
     '',

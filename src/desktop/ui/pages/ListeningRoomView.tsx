@@ -67,6 +67,9 @@ export function ListeningRoomView({ onNavigate }: Props) {
       }}
       onBrowse={() => onNavigate('search')}
       onBrowseLibrary={() => onNavigate('liked')}
+      onVote={(entryId, vote) =>
+        void run({ op: 'command', payload: { action: 'voteSkip', entryId, vote } })
+      }
       onRemove={(entryId) => void run({ op: 'command', payload: { action: 'remove', entryId } })}
     />
   );

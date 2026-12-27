@@ -1,4 +1,9 @@
-import { audioEqualizer } from '../services/audioEqualizer';
+import {
+  createPlayerAudio,
+  preparePlayerAudio,
+  releasePlayerAudio,
+} from '../services/createPlayerAudio';
+import { applyAudioVolume } from '../utils/audioVolume';
 import { useYouTubeAvailability } from './useYouTubeAvailability';
 import { isYouTubeItemDisabled } from '../services/youtubeAvailability.ts';
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -20,8 +25,9 @@ import {
 } from '../context/audioTypes';
 
 interface UseSnippetControllerProps {
-  volume: number;
-  isMuted: boolean;
+  snippetAudioRef: React.MutableRefObject<HTMLAudioElement | null>;
+  volumeRef: React.RefObject<number>;
+  isMutedRef: React.RefObject<boolean>;
   onPauseMainAudio: () => void;
   resolvedStreamCache: React.MutableRefObject<Map<string, { url: string; timestamp: number }>>;
   loadStreamIntoAudio: (
@@ -38,14 +44,20 @@ interface UseSnippetControllerProps {
 }
 
 export function useSnippetController({
-  volume,
-  isMuted,
+  snippetAudioRef,
+  volumeRef,
+  isMutedRef,
   onPauseMainAudio,
   resolvedStreamCache,
   loadStreamIntoAudio,
   streamRequestIdRef,
 }: UseSnippetControllerProps) {
-  const snippetAudioRef = useRef<HTMLAudioElement | null>(null);
+  const syncSnippetVolume = useCallback(
+    (audio: HTMLAudioElement) => {
+      applyAudioVolume(audio, volumeRef.current, isMutedRef.current);
+    },
+    [volumeRef, isMutedRef],
+  );
   const streamAbortRef = useRef<AbortController | null>(null);
   const snippetHlsRef = useRef<Hls | null>(null);
   const snippetTrackRef = useRef<Track | null>(null);
@@ -69,9 +81,9 @@ export function useSnippetController({
 
   // Stop snippet helper (closes modal and resets resources)
   const stopSnippet = useCallback(() => {
-    streamRequestIdRef.current++;
+    streamRequestIdRef.current += 1;
     snippetWantsPlayRef.current = false;
-    snippetLoadVersionRef.current++;
+    snippetLoadVersionRef.current += 1;
     snippetRetryRef.current = null;
     snippetFailureRef.current = null;
     snippetTrackRef.current = null;
@@ -90,7 +102,7 @@ export function useSnippetController({
     setIsSnippetPlaying(false);
     setSnippetTrack(null);
     setSnippetProgress(0);
-  }, []);
+  }, [streamRequestIdRef, snippetAudioRef]);
 
   useEffect(() => {
     if (youtubeDisabled && isYouTubeItemDisabled(snippetTrackRef.current)) stopSnippet();
@@ -98,11 +110,9 @@ export function useSnippetController({
 
   // Initialize snippet audio element
   useEffect(() => {
-    const snippetAudio = new Audio();
-    if (typeof window !== 'undefined' && window.electronAPI) snippetAudio.crossOrigin = 'anonymous';
-    audioEqualizer().attach(snippetAudio);
+    const snippetAudio = createPlayerAudio();
+    syncSnippetVolume(snippetAudio);
     snippetAudio.preload = 'auto';
-    snippetAudio.volume = isMuted ? 0 : volume;
     snippetAudioRef.current = snippetAudio;
 
     const handleSnippetEnded = () => {
@@ -137,7 +147,7 @@ export function useSnippetController({
       snippetWantsPlayRef.current = false;
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
-      snippetLoadVersionRef.current++;
+      snippetLoadVersionRef.current += 1;
       snippetRetryRef.current = null;
       snippetFailureRef.current = null;
       if (snippetHlsRef.current) {
@@ -150,16 +160,10 @@ export function useSnippetController({
       snippetAudio.removeEventListener('error', handleSnippetError);
       snippetAudio.pause();
       snippetAudio.removeAttribute('src');
-      audioEqualizer().release(snippetAudio);
+      snippetAudioRef.current = null;
+      releasePlayerAudio(snippetAudio);
     };
-  }, [stopSnippet]);
-
-  // Sync volume with snippetAudio element
-  useEffect(() => {
-    if (snippetAudioRef.current) {
-      snippetAudioRef.current.volume = isMuted ? 0 : volume;
-    }
-  }, [volume, isMuted]);
+  }, [stopSnippet, snippetAudioRef, syncSnippetVolume]);
 
   // Snippet progress animation loop (Active ONLY while snippet is playing)
   useEffect(() => {
@@ -192,7 +196,7 @@ export function useSnippetController({
 
     animFrame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animFrame);
-  }, [isSnippetPlaying, stopSnippet]);
+  }, [isSnippetPlaying, stopSnippet, snippetAudioRef]);
 
   // Toggle snippet play/pause without closing the modal
   const toggleSnippetPlay = useCallback(() => {
@@ -222,6 +226,7 @@ export function useSnippetController({
         version === snippetLoadVersionRef.current &&
         snippetWantsPlayRef.current &&
         !streamAbortRef.current?.signal.aborted;
+      syncSnippetVolume(snippetAudio);
       snippetAudio
         .play()
         .then(() => {
@@ -231,7 +236,14 @@ export function useSnippetController({
           if (isCurrentResume() && error?.name !== 'AbortError') snippetFailureRef.current?.();
         });
     }
-  }, [snippetTrack, isSnippetPlaying, onPauseMainAudio]);
+  }, [
+    snippetTrack,
+    isSnippetPlaying,
+    onPauseMainAudio,
+    streamRequestIdRef,
+    snippetAudioRef,
+    syncSnippetVolume,
+  ]);
 
   // Seek within 10-second snippet (0 to 1 fraction)
   const seekSnippet = useCallback(
@@ -243,7 +255,7 @@ export function useSnippetController({
       snippetAudio.currentTime = start + clamped * SNIPPET_DURATION;
       setSnippetProgress(clamped);
     },
-    [snippetTrack],
+    [snippetTrack, snippetAudioRef],
   );
 
   // 10-Second Midpoint Snippet Preview (Instant Modal + Fast Playback)
@@ -323,6 +335,9 @@ export function useSnippetController({
           },
         };
         snippetFailureRef.current = owner.onFailure;
+        // The user can change volume or mute while the URL is being resolved.
+        preparePlayerAudio(snippetAudio, track, 'snippet');
+        syncSnippetVolume(snippetAudio);
         loadStreamIntoAudio(snippetAudio, snippetHlsRef, url, start, true, track.id, true, owner);
       };
       const resolveFull = async (alternate = false) => {
@@ -378,7 +393,14 @@ export function useSnippetController({
       if (source !== 'soundcloud' && cachedUrl) load(cachedUrl, fullStart);
       else void resolveFull();
     },
-    [onPauseMainAudio, resolvedStreamCache, streamRequestIdRef, loadStreamIntoAudio],
+    [
+      onPauseMainAudio,
+      resolvedStreamCache,
+      streamRequestIdRef,
+      loadStreamIntoAudio,
+      snippetAudioRef,
+      syncSnippetVolume,
+    ],
   );
 
   return {

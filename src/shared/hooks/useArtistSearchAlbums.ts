@@ -55,11 +55,10 @@ export function useArtistSearchAlbums(
   source: MusicSource = 'all',
 ): Album[] {
   const [albums, setAlbums] = useState<Album[]>([]);
-  const requestId = useRef(0);
   const artistAlbumRequests = useRef(new Map<string, Promise<Album[]>>());
 
   useEffect(() => {
-    const currentRequest = ++requestId.current;
+    let cancelled = false;
     const normalizedQuery = normalizeSearchText(query);
     if (normalizedQuery.length < 3) {
       setAlbums([]);
@@ -148,7 +147,7 @@ export function useArtistSearchAlbums(
     }
 
     void Promise.allSettled(requests).then((settled) => {
-      if (requestId.current !== currentRequest) return;
+      if (cancelled) return;
       const detailedAlbums = settled.flatMap((result) =>
         result.status === 'fulfilled' ? result.value : [],
       );
@@ -156,7 +155,7 @@ export function useArtistSearchAlbums(
     });
 
     return () => {
-      if (requestId.current === currentRequest) requestId.current++;
+      cancelled = true;
     };
   }, [query, artists, tracks, searchByTitle, source]);
 

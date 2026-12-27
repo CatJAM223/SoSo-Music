@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { build } from 'esbuild';
 import postcss from 'postcss';
@@ -67,9 +66,8 @@ fs.writeFileSync(
   '<meta charset="utf-8"><link rel="stylesheet" href="scene.css"><style>body{min-height:100vh;transition:none}</style><div id="root"></div><script src="scene.js"></script>',
 );
 const env = { ...process.env };
-delete env.ELECTRON_RUN_AS_NODE;
 const result = spawnSync(
-  createRequire(import.meta.url)('electron'),
+  process.execPath,
   [
     path.join(root, 'scripts/desktop/themePreviewCapture.cjs'),
     output,

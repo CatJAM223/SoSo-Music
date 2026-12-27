@@ -1,5 +1,6 @@
 import { extractEventRegistration, extractStatement } from './helpers/sourceInspection.mjs';
 import test from 'node:test';
+import { createDesktopApi } from '../src/shared/bridge/desktopApi.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -100,6 +101,72 @@ test('An anonymous age prompt does not replace a confirmed signed-in format fail
   );
 });
 
+for (const duringFallback of [false, true]) {
+  test(
+    'Playback retries signed audio ' + (duringFallback ? 'during' : 'after') + ' a failed prefetch',
+    async (t) => {
+      const id = duringFallback ? 'n05eLkAbPtI' : 'tRAmPLYjbGg';
+      const url = 'https://rr1.googlevideo.com/videoplayback?itag=140';
+      const attempts = [];
+      const fallback = Promise.withResolvers();
+      const started = Promise.withResolvers();
+      YouTubeMusicService.setAccountResolver(async (videoId, options) => {
+        assert.equal(videoId, id);
+        attempts.push(!!options.allowSessionRecovery);
+        if (options.allowSessionRecovery) return { url, client: 'TVHTML5', deliveryVerified: true };
+        throw new Error('Unsupported signed format', { cause: new Error('no-supported-audio') });
+      });
+      t.after(() => YouTubeMusicService.setAccountResolver(null));
+      t.mock.method(YouTubeMusicService, 'getVisitorData', async () => '');
+      t.mock.method(YouTubeMusicTransport, 'postPlayer', async () => {
+        started.resolve();
+        await fallback.promise;
+        return Response.json({
+          playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Confirm your age' },
+        });
+      });
+      const prefetch = () => YouTubeMusicService.resolveDirectAudioStream(id);
+      const play = () =>
+        YouTubeMusicService.resolveDirectAudioStream(id, false, false, {
+          allowSessionRecovery: true,
+        });
+      const pending = assert.rejects(prefetch(), { message: YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE });
+      await started.promise;
+      const click = duringFallback ? play() : null;
+      fallback.resolve();
+      await pending;
+      if (!duringFallback)
+        await assert.rejects(prefetch(), { message: YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE });
+      assert.equal(await (click ?? play()), url);
+      assert.deepEqual(attempts, [false, true]);
+    },
+  );
+}
+
+test('A signed delivery failure cannot become an anonymous age warning on playback', async (t) => {
+  let calls = 0;
+  YouTubeMusicService.setAccountResolver(async () => {
+    calls++;
+    throw new Error('Delivery refused', { cause: new Error('cdn-http-403') });
+  });
+  t.after(() => YouTubeMusicService.setAccountResolver(null));
+  t.mock.method(YouTubeMusicService, 'getVisitorData', async () => '');
+  t.mock.method(YouTubeMusicTransport, 'postPlayer', async () =>
+    Response.json({ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Confirm your age' } }),
+  );
+  for (const allowSessionRecovery of [false, true, true]) {
+    await assert.rejects(
+      YouTubeMusicService.resolveDirectAudioStream('fixturecdn1', false, false, {
+        allowSessionRecovery,
+      }),
+      {
+        message: YOUTUBE_ACCOUNT_STREAM_UNAVAILABLE,
+      },
+    );
+  }
+  assert.equal(calls, 2);
+});
+
 test('A failed YouTube delivery keeps the selected recording even when competing uploads exist', async (t) => {
   const track = {
     id: 'yt_original001',
@@ -144,21 +211,18 @@ test('A failed YouTube delivery keeps the selected recording even when competing
 for (const platform of ['desktop']) {
   test(`${platform} clip UI: retry uses the found ID and age gate explains the failure`, () => {
     const entry = fs.readFileSync(
-      new URL(`../src/${platform}/ui/components/LyricsModal.tsx`, import.meta.url),
+      new URL(`../src/${platform}/ui/DesktopApp.tsx`, import.meta.url),
       'utf8',
     );
     assert.match(
       entry,
-      /shared\/components\/LyricsModal/,
+      /shared\/components\/NowPlayingPanel/,
       'platform must use the shared karaoke implementation',
     );
     const source =
-      fs.readFileSync(
-        new URL('../src/shared/components/LyricsModal.tsx', import.meta.url),
-        'utf8',
-      ) +
+      fs.readFileSync(new URL('../src/shared/components/TrackVideo.tsx', import.meta.url), 'utf8') +
       '\n' +
-      fs.readFileSync(new URL('../src/shared/hooks/useLyricsVideo.ts', import.meta.url), 'utf8');
+      fs.readFileSync(new URL('../src/shared/hooks/useTrackVideo.ts', import.meta.url), 'utf8');
     const begin = source.indexOf('  const handleVideoToggle = () => {');
     const end = source.indexOf('  return {', begin);
     let error = 'unavailable',
@@ -192,21 +256,18 @@ for (const platform of ['desktop']) {
   });
   test(`${platform} clip UI: a failed native clip returns to the cover`, async () => {
     const entry = fs.readFileSync(
-      new URL(`../src/${platform}/ui/components/LyricsModal.tsx`, import.meta.url),
+      new URL(`../src/${platform}/ui/DesktopApp.tsx`, import.meta.url),
       'utf8',
     );
     assert.match(
       entry,
-      /shared\/components\/LyricsModal/,
+      /shared\/components\/NowPlayingPanel/,
       'platform must use the shared karaoke implementation',
     );
     const source =
-      fs.readFileSync(
-        new URL('../src/shared/components/LyricsModal.tsx', import.meta.url),
-        'utf8',
-      ) +
+      fs.readFileSync(new URL('../src/shared/components/TrackVideo.tsx', import.meta.url), 'utf8') +
       '\n' +
-      fs.readFileSync(new URL('../src/shared/hooks/useLyricsVideo.ts', import.meta.url), 'utf8');
+      fs.readFileSync(new URL('../src/shared/hooks/useTrackVideo.ts', import.meta.url), 'utf8');
     const { stripTypeScriptTypes } = await import('node:module');
     assert.doesNotMatch(source, /youtube-nocookie\.com\/embed/);
     assert.match(
@@ -362,9 +423,7 @@ test('A late failed attempt cannot overwrite a forced new clip or return stale U
   );
 });
 
-test('Actual preload and main video IPC pass force-refresh to the resolver', async () => {
-  const { build } = await import('esbuild');
-  const { fileURLToPath } = await import('node:url');
+test('Desktop API and main video IPC pass force-refresh to the resolver', async () => {
   const { stripTypeScriptTypes } = await import('node:module');
   const main = fs.readFileSync(
     new URL('../src/desktop/main/ipc/catalogHandlers.ts', import.meta.url),
@@ -386,34 +445,12 @@ test('Actual preload and main video IPC pass force-refresh to the resolver', asy
       },
     },
   });
-  const compiled = await build({
-    entryPoints: [fileURLToPath(new URL('../src/desktop/preload/index.ts', import.meta.url))],
-    bundle: true,
-    write: false,
-    platform: 'node',
-    format: 'cjs',
-    external: ['electron'],
+  const api = createDesktopApi({
+    invoke(channel, ...args) {
+      assert.equal(channel, 'music:getVideoStream');
+      return listener({}, ...args);
+    },
   });
-  let api;
-  const context = {
-    module: { exports: {} },
-    exports: {},
-    require: () => ({
-      contextBridge: {
-        exposeInMainWorld(_name, value) {
-          api = value;
-        },
-      },
-      ipcRenderer: {
-        invoke(channel, ...args) {
-          assert.equal(channel, 'music:getVideoStream');
-          return listener({}, ...args);
-        },
-      },
-    }),
-  };
-  context.exports = context.module.exports;
-  vm.runInNewContext(compiled.outputFiles[0].text, context);
   await api.getVideoStream('retryclip01', { forceRefresh: true });
   assert.deepEqual(resolved[0], ['retryclip01', false, true]);
   await api.getVideoStream('retryclip01');

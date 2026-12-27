@@ -42,6 +42,7 @@ interface Controller {
   gain: number;
   gainDb: number;
   known: boolean;
+  snippet: boolean;
   started: boolean;
   generation: number;
   capture: Capture | null;
@@ -86,6 +87,7 @@ export class TrackVolumeNormalization {
       gain: 1,
       gainDb: 0,
       known: false,
+      snippet: false,
       started: false,
       generation: 0,
       capture: null,
@@ -144,17 +146,23 @@ export class TrackVolumeNormalization {
     audio.addEventListener('seeking', c.seek);
     audio.addEventListener('seeked', c.seeked);
   }
-  prepare(audio: AudioTarget, track: { id: string | number; source?: string }): void {
+  prepare(
+    audio: AudioTarget,
+    track: { id: string | number; source?: string },
+    mode: 'track' | 'snippet' = 'track',
+  ): void {
     this.attach(audio);
     const c = this.controllers.get(audio);
     if (!c) return;
     resetAudioFadeVolume(audio);
     this.stopCapture(c);
     c.key = recordingKey(track);
+    // A ten-second preview can reuse a recording profile, but should never train it.
+    c.snippet = mode === 'snippet';
     c.started = false;
     const profile = this.profiles.lookup(c.key);
     const db = profile?.db ?? null;
-    // Older entries may have been saved after only three seconds of listening.
+    // Provider estimates give playback a starting gain while the meter measures the recording.
     c.known = profile?.validated ?? false;
     c.gain = db === null ? 1 : normalizationGain(db);
     c.gainDb = db ?? 0;
@@ -168,16 +176,22 @@ export class TrackVolumeNormalization {
       firstPlay: profile ? 'cached-gain' : 'pending-analysis',
     });
   }
-  remember(track: { id: string | number; source?: string }, db: number): void {
+  remember(
+    track: { id: string | number; source?: string },
+    db: number,
+    { provisional = false } = {},
+  ): void {
     if (!Number.isFinite(db)) return;
     const key = recordingKey(track);
     if (!key) return;
-    const savedDb = this.profiles.set(key, db);
+    const savedDb = this.profiles.set(key, db, { provisional });
     if (savedDb === null) return;
     for (const c of this.controllers.values()) {
       if (c.key !== key) continue;
-      c.known = true;
-      this.stopCapture(c);
+      if (!provisional) {
+        c.known = true;
+        this.stopCapture(c);
+      }
       // Late metadata is saved for the next play, never applied halfway through a song.
       if (!c.started) {
         c.gain = normalizationGain(savedDb);
@@ -219,9 +233,6 @@ export class TrackVolumeNormalization {
     const gain = this.enabled ? c.gain : 1;
     const graphOwnsGain = this.outputGain?.(c.audio, gain, this.enabled) ?? false;
     c.write((graphOwnsGain ? c.baseVolume : Math.min(1, c.baseVolume * gain)) * c.fadeFactor);
-  }
-  getGain(audio: AudioTarget): number {
-    return this.controllers.get(audio)?.gain ?? 1;
   }
   private measure(c: Controller, capture: Capture, stats: LoudnessStats, ended = false): void {
     const { analysis, persistDb, liveDb } = analyzeRecordingLoudness(
@@ -274,6 +285,7 @@ export class TrackVolumeNormalization {
     }
     if (
       !this.enabled ||
+      c.snippet ||
       !c.key ||
       c.known ||
       c.capture ||

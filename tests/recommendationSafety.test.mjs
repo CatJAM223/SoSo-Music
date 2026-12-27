@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getCuratedWaveArtist } from '../src/shared/utils/waveQueue.ts';
 import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
@@ -11,7 +10,7 @@ import {
   createDailyRecommendationLoader,
   selectDailyRecommendations,
 } from '../src/shared/utils/dailyRecommendations.ts';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 import { albumMatchScore } from '../src/shared/compute/albumSelection.ts';
 
 const track = (
@@ -65,10 +64,10 @@ test('exclusions beyond the first ten results trigger bounded deeper searches', 
 test('all-source cold start can use YouTube when SoundCloud is empty; source selection remains strict', async (t) => {
   let youtubeCalls = 0;
   t.mock.method(SoundCloudService, 'search', async () => ({ data: [] }));
-  t.mock.method(YouTubeMusicService, 'search', async (query) => {
+  t.mock.method(YouTubeMusicService, 'search', async () => {
     youtubeCalls++;
     return {
-      data: [track('yt_abcdefghijk', getCuratedWaveArtist(query), 'New constellation', 'youtube')],
+      data: [track('yt_abcdefghijk', 'New musician', 'New constellation', 'youtube')],
     };
   });
   const result = await WaveEngine.getWaveBatch('default', [], [], [], [], { source: 'all' }, false);

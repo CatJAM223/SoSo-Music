@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 const HOST_PLAYBACK_LEASE: Duration = Duration::from_secs(4);
+const HOST_PREPARE_LIMIT: Duration = Duration::from_secs(30);
 
 pub const MAX_MEMBERS: usize = 8;
 pub const MAX_QUEUE: usize = 20;
@@ -124,6 +125,8 @@ pub struct Room {
     pub seek_revision: u64,
     pub heartbeat: Instant,
     pub waiting_for: HashSet<String>,
+    pub skip_votes: HashSet<String>,
+    pub member_latency: std::collections::HashMap<String, u64>,
 }
 
 impl Room {
@@ -139,6 +142,13 @@ impl Room {
             self.waiting_for.clear();
             self.anchor = Instant::now();
             self.revision += 1;
+        }
+        if self.playback.preparing
+            && self.waiting_for.contains(&self.host_id)
+            && self.anchor.elapsed() >= HOST_PREPARE_LIMIT
+        {
+            // The renderer still pulses, but its decoder never became ready.
+            self.advance(true);
         }
         if self.playback.preparing
             && (self.waiting_for.is_empty()
@@ -159,6 +169,7 @@ impl Room {
         self.playback.projected(self.anchor.elapsed().as_secs_f64())
     }
     fn advance(&mut self, playing: bool) {
+        self.skip_votes.clear();
         self.playback.track = if self.playback.queue.is_empty() {
             None
         } else {
@@ -192,21 +203,30 @@ impl Room {
         });
         if sender == self.host_id {
             self.heartbeat = Instant::now();
-            // Unknown durations cannot advance on the room clock. Use the host's media end.
-            if self.playback.playing
-                && !self.playback.preparing
-                && matches_track
-                && payload["entryId"].is_string()
-                && payload["ended"] == true
-                && payload["seekRevision"].as_u64().unwrap_or_default() == self.seek_revision
-                && self
-                    .playback
-                    .track
-                    .as_ref()
-                    .is_some_and(|track| track.duration == 0.0)
-            {
-                self.advance(true);
-                return;
+            if matches_track && payload["entryId"].is_string() {
+                let current_seek =
+                    payload["seekRevision"].as_u64().unwrap_or_default() == self.seek_revision;
+                // Only a terminal failure is a skip. Transient retries keep the entry.
+                if self.playback.playing
+                    && (payload["failed"] == true
+                        || (!self.playback.preparing && current_seek && payload["ended"] == true))
+                {
+                    self.advance(true);
+                    return;
+                }
+                // Catalog lengths may be estimates. Use the actual host decoder length.
+                if payload["ready"] == true {
+                    if let Some(duration) = payload["duration"]
+                        .as_f64()
+                        .filter(|v| *v > 0.0 && *v <= 86400.0)
+                    {
+                        let track = self.playback.track.as_mut().unwrap();
+                        if (track.duration - duration).abs() > 0.01 {
+                            track.duration = duration;
+                            self.revision += 1;
+                        }
+                    }
+                }
             }
         }
         if self.playback.preparing && payload["ready"] == true && matches_track {
@@ -227,6 +247,30 @@ impl Room {
             } else {
                 "play"
             };
+        }
+        if action == "voteSkip" {
+            let entry = payload["entryId"].as_str().ok_or("invalid_command")?;
+            if self
+                .playback
+                .track
+                .as_ref()
+                .and_then(|song| song.entry_id.as_deref())
+                != Some(entry)
+                || self.playback.queue.is_empty()
+            {
+                return Err("queue_entry_missing".into());
+            }
+            if payload["vote"].as_bool().ok_or("invalid_command")? {
+                self.skip_votes.insert(sender.to_owned());
+            } else {
+                self.skip_votes.remove(sender);
+            }
+            if self.skip_votes.len() * 2 > self.members.len() {
+                self.advance(self.playback.playing);
+            } else {
+                self.revision += 1;
+            }
+            return Ok(());
         }
         if action == "enqueue" {
             let mut song: Song =
@@ -274,6 +318,9 @@ impl Room {
                     .position(|song| song.entry_id.as_deref() == Some(entry))
                     .ok_or("queue_entry_missing")?;
                 self.playback.queue.remove(index);
+                if self.playback.queue.is_empty() {
+                    self.skip_votes.clear();
+                }
             }
             "next" => {
                 self.advance(self.playback.playing);
@@ -342,12 +389,35 @@ mod tests {
             anchor: Instant::now(),
             heartbeat: Instant::now(),
             waiting_for: HashSet::new(),
+            skip_votes: Default::default(),
+            member_latency: Default::default(),
             revision: 0,
             seek_revision: 0,
         }
     }
     fn song() -> serde_json::Value {
         json!({"id":"sc_one","source":"soundcloud","title":"One","artist":"Artist","album":"","duration":100})
+    }
+    #[test]
+    fn skip_requires_unique_votes_for_this_occurrence() {
+        let mut r = room();
+        for _ in 0..3 {
+            r.command("host", &json!({"action":"enqueue","song":song()}))
+                .unwrap();
+        }
+        let mut v = json!({"action":"voteSkip","entryId":r.playback.track.as_ref().unwrap().entry_id,"vote":true});
+        r.command("guest", &v).unwrap();
+        r.command("guest", &v).unwrap();
+        assert_eq!(r.skip_votes.len(), 1);
+        v["vote"] = json!(false);
+        r.command("guest", &v).unwrap();
+        assert!(r.skip_votes.is_empty());
+        v["vote"] = json!(true);
+        r.command("host", &v).unwrap();
+        r.command("guest", &v).unwrap();
+        assert!(r.skip_votes.is_empty());
+        assert_eq!(r.playback.queue.len(), 1);
+        assert!(r.command("guest", &v).is_err());
     }
     #[test]
     fn only_the_host_can_finish_the_current_unknown_duration_entry() {
@@ -385,6 +455,49 @@ mod tests {
         r.pulse("host", &ended);
         assert!(r.playback.track.is_none());
         assert!(!r.playback.playing);
+    }
+
+    #[test]
+    fn only_a_current_host_failure_or_prepare_deadline_skips_a_stuck_entry() {
+        let mut r = room();
+        for _ in 0..3 {
+            r.command("host", &json!({"action":"enqueue","song":song()}))
+                .unwrap();
+        }
+        let first = r.playback.track.as_ref().unwrap().entry_id.clone();
+        let second = r.playback.queue[0].entry_id.clone();
+        let third = r.playback.queue[1].entry_id.clone();
+        let failed = json!({"id":"sc_one","source":"soundcloud","entryId":first,"failed":true});
+        r.pulse("guest", &failed);
+        r.anchor = Instant::now() - Duration::from_secs(16);
+        assert!(r.snapshot_playback().preparing);
+        assert_eq!(r.playback.track.as_ref().unwrap().entry_id, first);
+        r.pulse("host", &failed);
+        r.pulse("host", &failed);
+        assert_eq!(r.playback.track.as_ref().unwrap().entry_id, second);
+        r.anchor = Instant::now() - HOST_PREPARE_LIMIT;
+        assert_eq!(r.snapshot_playback().track.unwrap().entry_id, third);
+        assert!(r.playback.preparing);
+    }
+
+    #[test]
+    fn measured_duration_and_host_end_supersede_the_catalog() {
+        let mut r = room();
+        r.command("host", &json!({"action":"enqueue","song":song()}))
+            .unwrap();
+        let id = r.playback.track.as_ref().unwrap().entry_id.clone();
+        let mut pulse =
+            json!({"id":"sc_one","source":"soundcloud","entryId":id,"ready":true,"duration":212.5});
+        r.pulse("guest", &pulse);
+        assert_eq!(r.playback.track.as_ref().unwrap().duration, 100.0);
+        r.pulse("host", &pulse);
+        r.anchor = Instant::now() - Duration::from_secs(101);
+        assert_eq!(r.snapshot_playback().track.unwrap().duration, 212.5);
+        pulse["ended"] = json!(true);
+        r.pulse("guest", &pulse);
+        assert!(r.playback.playing);
+        r.pulse("host", &pulse);
+        assert!(r.playback.track.is_none());
     }
 
     #[test]

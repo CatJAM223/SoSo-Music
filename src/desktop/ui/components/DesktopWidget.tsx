@@ -31,22 +31,22 @@ const WidgetContents: React.FC = () => {
     document.body.style.background = 'transparent';
     document.body.style.overflow = 'hidden';
 
-    if (window.electronAPI?.onWidgetStateUpdate) {
+    if (window.desktopAPI?.onWidgetStateUpdate) {
       const syncProgress = (time: number) => {
         baseTimeRef.current = { time, timestamp: Date.now() };
         setInterpolatedTime(time);
       };
-      const cleanup = window.electronAPI.onWidgetStateUpdate((newState) => {
+      const cleanup = window.desktopAPI.onWidgetStateUpdate((newState) => {
         setState((prev) => ({ ...prev, ...newState }));
         if (typeof newState.currentTime === 'number') syncProgress(newState.currentTime);
       });
-      const stopProgress = window.electronAPI.onWidgetProgress?.((time) => {
+      const stopProgress = window.desktopAPI.onWidgetProgress?.((time) => {
         syncProgress(time);
         setState((prev) => (prev.isPlaying ? prev : { ...prev, currentTime: time }));
       });
       // Immediately request state from main player window
-      if (window.electronAPI?.sendWidgetCommand) {
-        window.electronAPI.sendWidgetCommand('requestState');
+      if (window.desktopAPI?.sendWidgetCommand) {
+        window.desktopAPI.sendWidgetCommand('requestState');
       }
       return () => {
         cleanup();
@@ -69,14 +69,14 @@ const WidgetContents: React.FC = () => {
     return () => clearInterval(interval);
   }, [state.isPlaying, state.duration, state.currentTime]);
 
-  const sendCommand = useCallback((command: string, data?: any) => {
-    if (window.electronAPI?.sendWidgetCommand) {
-      window.electronAPI.sendWidgetCommand(command, data);
+  const sendCommand = useCallback((command: string, data?: number) => {
+    if (window.desktopAPI?.sendWidgetCommand) {
+      window.desktopAPI.sendWidgetCommand(command, data);
     }
   }, []);
 
   const handleClose = () => {
-    window.electronAPI?.toggleWidget?.();
+    window.desktopAPI?.toggleWidget?.();
   };
 
   // Scroll wheel on widget smoothly adjusts volume
@@ -127,7 +127,7 @@ const WidgetContents: React.FC = () => {
           </div>
 
           <div className="min-w-0 flex-1">
-            <h3 className="text-xs font-black text-white truncate leading-tight tracking-tight">
+            <h3 className="text-xs font-semibold text-white truncate leading-tight tracking-tight">
               {track?.title || 'SoSo Music'}
             </h3>
             <p className="text-[10px] text-zinc-400 font-semibold truncate mt-0.5 leading-tight">
@@ -210,7 +210,7 @@ const WidgetContents: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => sendCommand('prev')}
-            className="p-1 text-zinc-400 hover:text-white transition-colors active:scale-90"
+            className="p-1 text-zinc-400 hover:text-white transition-colors active:scale-95"
             title={t('Предыдущий трек')}
           >
             <SkipBack className="w-3.5 h-3.5 fill-current" />
@@ -218,7 +218,7 @@ const WidgetContents: React.FC = () => {
 
           <button
             onClick={() => sendCommand('togglePlay')}
-            className="w-6 h-6 rounded-full bg-soso-brand text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-md shadow-soso-brand/20"
+            className="w-6 h-6 rounded-full bg-soso-brand text-black flex items-center justify-center active:scale-95 transition-transform shadow-md"
             title={state.isPlaying ? t('Пауза') : t('Воспроизведение')}
           >
             {state.isPlaying ? (
@@ -230,7 +230,7 @@ const WidgetContents: React.FC = () => {
 
           <button
             onClick={() => sendCommand('next')}
-            className="p-1 text-zinc-400 hover:text-white transition-colors active:scale-90"
+            className="p-1 text-zinc-400 hover:text-white transition-colors active:scale-95"
             title={t('Следующий трек')}
           >
             <SkipForward className="w-3.5 h-3.5 fill-current" />
@@ -250,7 +250,7 @@ const WidgetContents: React.FC = () => {
           }}
         >
           <div
-            className="h-full bg-soso-brand group-hover/bar:bg-soso-brand-light transition-all rounded-full"
+            className="h-full bg-soso-brand group-hover/bar:bg-soso-brand-light transition-ui rounded-full"
             style={{ width: `${progressPercent}%` }}
           />
         </div>

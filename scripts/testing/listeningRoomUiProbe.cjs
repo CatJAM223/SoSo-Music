@@ -1,37 +1,25 @@
-const { app, BrowserWindow, session } = require('electron');
+const { fixture, ChromiumPage, network } = require('./browserFixture.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const output = path.resolve(process.argv[2]);
-app.disableHardwareAcceleration();
-app.setPath('userData', path.join(output, 'profile'));
-app.commandLine.appendSwitch('force-prefers-reduced-motion', 'reduce');
 const timeout = setTimeout(() => {
   console.error('Listening room UI timeout');
-  app.exit(1);
+  fixture.exit(1);
 }, 40000);
-app.whenReady().then(async () => {
-  session.defaultSession.webRequest.onBeforeRequest((details, reply) =>
+fixture.start().then(async () => {
+  network.onBeforeRequest((details, reply) =>
     reply({ cancel: !/^(file|data|blob):/.test(details.url) }),
   );
-  const win = new BrowserWindow({
-    show: false,
+  const win = new ChromiumPage({
     width: 1280,
     height: 900,
-    useContentSize: true,
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      offscreen: true,
-      backgroundThrottling: false,
-    },
   });
   const errors = [];
-  win.webContents.on('console-message', (event) => {
+  win.on('console-message', (event) => {
     if (event.level === 'error') errors.push(event.message);
   });
-  const js = (code) => win.webContents.executeJavaScript(code);
+  const js = (code) => win.evaluate(code);
   const wait = async (expression) => {
     const end = Date.now() + 5000;
     while (Date.now() < end) {
@@ -45,7 +33,7 @@ app.whenReady().then(async () => {
     await wait('document.querySelectorAll(".room-choice").length===2');
     assert.equal(
       await js(
-        '(()=>{const nav=[...document.querySelectorAll("aside button")].map(b=>b.textContent);return nav.indexOf("Жанры")<nav.indexOf("Совместное прослушивание")&&nav.indexOf("Совместное прослушивание")<nav.findIndex(t=>t.startsWith("Моя музыка"));})()',
+        '(()=>{const nav=[...document.querySelectorAll("aside button")].map(b=>b.textContent);return nav.indexOf("Жанры")<nav.indexOf("Слушать вместе")&&nav.indexOf("Слушать вместе")<nav.findIndex(t=>t.startsWith("Моя музыка"));})()',
       ),
       true,
     );
@@ -53,9 +41,8 @@ app.whenReady().then(async () => {
       let lastError;
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
-          win.webContents.invalidate();
           await new Promise((resolve) => setTimeout(resolve, 100));
-          fs.writeFileSync(path.join(output, name), (await win.webContents.capturePage()).toPNG());
+          fs.writeFileSync(path.join(output, name), (await win.capturePage()).toPNG());
           return;
         } catch (error) {
           lastError = error;
@@ -63,7 +50,16 @@ app.whenReady().then(async () => {
       }
       throw lastError;
     };
-    assert.equal(await js('!!document.querySelector(".room-orbit")'), true);
+    assert.equal(await js('!!document.querySelector(".room-hero .room-headphones")'), true);
+    await win.setContentSize(920, 620);
+    // Reserve 44px for the window title and 90px for playback controls.
+    assert.equal(
+      await js(
+        '[...document.querySelectorAll(".room-choice")].every(el => el.getBoundingClientRect().bottom <= innerHeight - 134)',
+      ),
+      true,
+    );
+    await win.setContentSize(1280, 900);
     await screenshot('landing.png');
     await js('document.querySelectorAll(".room-choice")[0].click()');
     await wait('!!document.querySelector("input[name=roomName]")');
@@ -152,13 +148,13 @@ app.whenReady().then(async () => {
       'Listening room UI passed: navigation order, create/join forms, automatic creation, hidden form hero, compact invitation copy button, participant/queue display and compact layout. Screenshots: ' +
         output,
     );
-    win.destroy();
+    await win.close();
     clearTimeout(timeout);
-    app.exit(0);
+    fixture.exit(0);
   } catch (error) {
     console.error(error, errors);
-    win.destroy();
+    await win.close();
     clearTimeout(timeout);
-    app.exit(1);
+    fixture.exit(1);
   }
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getKaraokeWaitFrame } from '../src/shared/utils/karaokeWaitAnimation.ts';
+import { getKaraokeWaitFrame } from './helpers/lyrics.mjs';
 
 test('Karaoke wait: bouncing dots join a line then count 3, 2, 1 before the lyric', () => {
   assert.equal(getKaraokeWaitFrame(5, 12, true).phase, 'dots');

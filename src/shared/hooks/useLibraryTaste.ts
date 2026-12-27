@@ -12,7 +12,7 @@ export function useLibraryTaste(active: boolean) {
   const actionVersion = useRef(0);
   useEffect(() => {
     const current = ++generation.current;
-    const api = window.electronAPI;
+    const api = window.desktopAPI;
     if (!active || !api?.getLibraryTaste) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -36,7 +36,7 @@ export function useLibraryTaste(active: boolean) {
     return () => {
       disposed = true;
       clearTimeout(timer);
-      if (generation.current === current) generation.current++;
+      generation.current = current + 1;
     };
   }, [active, revision]);
 
@@ -53,7 +53,7 @@ export function useLibraryTaste(active: boolean) {
   const run = useCallback(
     async (action: Action, enabled?: boolean) => {
       const current = generation.current;
-      const api = window.electronAPI;
+      const api = window.desktopAPI;
       if (!api || !active) return;
       actionVersion.current++;
       setBusy(true);

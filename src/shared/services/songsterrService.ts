@@ -3,7 +3,7 @@ import type { SongsterrTabData, SongsterrTrack } from '../types';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
-export function midiToNoteName(midi: number): string {
+function midiToNoteName(midi: number): string {
   if (typeof midi !== 'number' || isNaN(midi)) return '';
   return NOTE_NAMES[((midi % 12) + 12) % 12];
 }

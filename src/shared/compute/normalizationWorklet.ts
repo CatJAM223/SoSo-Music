@@ -1,3 +1,4 @@
+import { BeatFeatures } from './beatFeatures.ts';
 import { initializeRustCompute } from './rustCore.ts';
 import { RustLoudnessMeter } from './audioCore.ts';
 
@@ -68,3 +69,23 @@ class NormalizationProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor('soso-normalization', NormalizationProcessor);
+
+class RhythmProcessor extends AudioWorkletProcessor {
+  private beats = new BeatFeatures();
+  private frames = 0;
+  private rounds = 0;
+  process(inputs: Float32Array[][]) {
+    const samples = inputs[0]?.[0];
+    if (!samples) return true;
+    this.beats.push(samples);
+    this.frames += samples.length;
+    if (this.frames >= 48000 * 12) {
+      this.frames -= 48000 * 12;
+      const stats = this.beats.read();
+      if (stats) this.port.postMessage(stats);
+      if (++this.rounds >= 3) return false;
+    }
+    return true;
+  }
+}
+registerProcessor('soso-rhythm', RhythmProcessor);

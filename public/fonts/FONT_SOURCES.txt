@@ -9,4 +9,4 @@ License: Roboto-OFL.txt.
 JetBrains Mono (variable, weights 100–800, Latin/Cyrillic): https://github.com/google/fonts/tree/main/ofl/jetbrainsmono
 License: JetBrainsMono-OFL.txt. Used for timers and numeric indicators.
 
-Relative URLs in fonts.css support packaged Electron and local UI tests.
+Relative URLs in fonts.css support the packaged desktop app and local UI tests.

@@ -1,19 +1,20 @@
 export type PlaybackLogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
 const SECRET_FIELD =
-  /^(?:authorization|cookie|setcookie|password|passwd|clientsecret|accesstoken|refreshtoken|idtoken|sapisidhash|sapisid|visitordata|potoken|signature|sig|token)$/i;
+  /^(?:authorization|proxyauthorization|cookies?|setcookie|password|passwd|clientsecret|.*token|.*apikey|sapisidhash|sapisid|visitordata|signature|sig|sessionid|pairingcode|fingerprint|dpapi|email|username|filepath|query|title|artist|artistname|tracktitle)$/i;
 const LIMIT = 2000;
 
 /** Keep diagnostic IDs/timings while removing credentials and expiring stream URLs. */
 export function sanitizePlaybackText(value: string): string {
   return value
     .slice(0, LIMIT)
+    .replace(/\bSM[12]\|[^\s"'<>]+/gi, '[redacted-pairing]')
     .replace(/\bhttps?:\/\/[^\s<>"')\]]+/gi, (raw) => {
       try {
         const url = new URL(raw);
         const itag = url.searchParams.get('itag');
         return (
           url.origin +
-          url.pathname +
+          (url.pathname === '/' ? '/' : '/[redacted]') +
           (url.search || url.hash || url.username || url.password
             ? '?[redacted]' + (itag && /^\d{1,5}$/.test(itag) ? '&itag=' + itag : '')
             : '')
@@ -22,14 +23,18 @@ export function sanitizePlaybackText(value: string): string {
         return '[redacted-url]';
       }
     })
+    .replace(/\b[a-z]:[\\/][^\r\n|"<>]*/gi, '[redacted-path]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[redacted-email]')
+    .replace(/\b[a-f0-9]{32,64}\b/gi, '[redacted-key]')
     .replace(
       /\b(?:authorization|cookie|set-cookie)["']?\s*[:=]\s*[^\r\n|]*/gi,
       '[redacted-credentials]',
     )
     .replace(
-      /\b(?:access_token|refresh_token|client_secret|po_token|token|signature|password|sapisid(?:hash)?)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s,;|]+)/gi,
+      /\b(?:(?:access|refresh|po|id|sync)[_-]?token|(?:lastfm[_-]?)?api[_-]?key|client[_-]?secret|session[_-]?id|token|signature|password|sapisid(?:hash)?)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s,;|]+)/gi,
       '[redacted-credential]',
     )
+    .replace(/\bBearer\s+[^\s,;"'|]+/gi, '[redacted-bearer]')
     .replace(/[\r\n\u0000-\u001f]+/g, ' ');
 }
 

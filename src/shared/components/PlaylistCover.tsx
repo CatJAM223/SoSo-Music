@@ -1,16 +1,22 @@
 import React from 'react';
-import { ListMusic } from 'lucide-react';
+import { ListMusic, ListFilter, ThumbsDown, History, Copy, SlidersHorizontal } from 'lucide-react';
 
 interface PlaylistCoverProps {
   covers?: string[];
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'fill';
   className?: string;
+  disliked?: boolean;
+  exclusions?: boolean;
+  dynamic?: string;
 }
 
 export const PlaylistCover: React.FC<PlaylistCoverProps> = ({
   covers = [],
   size = 'md',
   className = '',
+  disliked = false,
+  exclusions = false,
+  dynamic,
 }) => {
   // Filter out empty or unsplash placeholders
   const validCovers = covers.filter(
@@ -21,6 +27,26 @@ export const PlaylistCover: React.FC<PlaylistCoverProps> = ({
   if (size === 'sm') sizeClass = 'w-7 h-7 rounded-lg text-xs';
   if (size === 'lg') sizeClass = 'w-32 h-32 sm:w-40 sm:h-40 rounded-2xl text-2xl';
   if (size === 'xl') sizeClass = 'w-44 h-44 sm:w-56 sm:h-56 rounded-3xl text-3xl shadow-2xl';
+  if (size === 'fill') sizeClass = 'w-full h-full';
+
+  if (disliked || exclusions || dynamic) {
+    const Icon = exclusions
+      ? ListFilter
+      : disliked
+        ? ThumbsDown
+        : dynamic === 'system:recent'
+          ? History
+          : dynamic === 'system:duplicates'
+            ? Copy
+            : SlidersHorizontal;
+    return (
+      <span
+        className={`flex items-center justify-center shrink-0 bg-slate-200 dark:bg-zinc-800 text-slate-600 dark:text-zinc-200 ${sizeClass} ${className}`}
+      >
+        <Icon aria-hidden="true" className="w-1/2 h-1/2" />
+      </span>
+    );
+  }
 
   // 1. If 4 or more covers: render high-quality 2x2 mosaic
   if (validCovers.length >= 4) {

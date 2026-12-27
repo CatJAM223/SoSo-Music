@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { buildServices } from './buildServices.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const runtime = path.join(root, 'build/tauri/runtime');
@@ -10,8 +10,11 @@ const windows = process.platform === 'win32';
 const node = windows ? 'node.exe' : 'node';
 const rooms = windows ? 'soso-rooms.exe' : 'soso-rooms';
 const dev = process.argv.includes('--dev');
-const testLibrary = process.argv.includes('--test-library');
+const buildFixture = process.argv.includes('--build-fixture');
+const testLibrary = buildFixture || process.argv.includes('--test-library');
 const libraryTarget = path.join(root, 'native/library-db/target');
+// Keep writable test artifacts out of the directory used for packaging.
+const target = testLibrary ? path.join(libraryTarget, 'fixture') : libraryTarget;
 const libraryFile = windows
   ? 'soso_library_db.dll'
   : process.platform === 'darwin'
@@ -32,28 +35,29 @@ if (windows) {
     delete computeEnv.RUSTUP_TOOLCHAIN;
   }
 }
-run(['scripts/native/buildComputeCore.mjs'], computeEnv);
+if (!buildFixture) run(['scripts/native/buildComputeCore.mjs'], computeEnv);
 run(
   [
     'build',
     '--locked',
     '--release',
     '--features',
-    'node',
+    testLibrary ? 'node-test' : 'node',
     '--manifest-path',
     'native/library-db/Cargo.toml',
     '--target-dir',
-    libraryTarget,
+    target,
   ],
   process.env,
   'cargo',
 );
 
-const library = path.join(libraryTarget, 'release', libraryFile);
+const library = path.join(target, 'release', libraryFile);
 if (testLibrary) {
   const testRuntime = path.join(libraryTarget, 'test-runtime');
   await fs.mkdir(testRuntime, { recursive: true });
   await fs.copyFile(library, path.join(testRuntime, 'library-db.node'));
+  if (buildFixture) process.exit(0);
   run(
     [
       '--experimental-strip-types',
@@ -68,18 +72,10 @@ if (testLibrary) {
   process.exit(0);
 }
 
+run(['scripts/native/buildKaraoke.mjs'], computeEnv);
 run(['scripts/native/buildListeningRooms.mjs'], computeEnv);
 await fs.mkdir(runtime, { recursive: true });
-await build({
-  absWorkingDir: root,
-  entryPoints: ['src/desktop/main/tauriRuntime.ts'],
-  outfile: path.join(runtime, 'services.cjs'),
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  target: 'node24',
-  external: ['electron', 'sql.js'],
-});
+await buildServices(runtime);
 for (const [source, destination] of [
   [process.execPath, node],
   ['build/native/' + rooms, rooms],

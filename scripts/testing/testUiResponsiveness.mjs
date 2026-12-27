@@ -48,7 +48,13 @@ function ArtistModelProbe(){w.uiProbe.renders.ArtistModelProbe=(w.uiProbe.render
 function Clock(){const value=useAudioProgress();return <output id="clock">{value.currentTime.toFixed(3)}</output>;}
 w.mountUi=(count,artwork=false)=>{w.uiLibrary=undefined;w.uiArtist=undefined;const cover=artwork?new URL('cover.svg',location.href).href:undefined;w.fixtureTracks=Array.from({length:count},(_,i)=>song(i,cover));root.render(<Profiler id="Application" onRender={(...args)=>w.uiProbe.rootProfiles.push({actualDuration:args[2]})}><AudioProvider><Driver/><Clock/><LibraryModelProbe/><ArtistModelProbe/><main style={{height:640,overflow:'auto'}}><Profiler id="TrackTable" onRender={(...args)=>w.uiProbe.profiles.push({id:args[0],phase:args[1],actualDuration:args[2],baseDuration:args[3],startTime:args[4],commitTime:args[5]})}><TrackTable tracks={w.fixtureTracks} onOpenAddToPlaylist={noop}/></Profiler></main></AudioProvider></Profiler>);};
 w.switchUiTrack=index=>{const start=performance.now();const result=w.uiControls.playTrack(w.fixtureTracks[index],w.fixtureTracks);w.uiProbe.syncCommands.push(performance.now()-start);return result;};
-w.tickUiClock=value=>{const audio=w.fixtureAudio;audio.currentTime=value;audio.dispatchEvent(new Event('timeupdate'));};
+w.tickUiClock=value=>{
+  const audio=w.fixtureAudio;
+  if(!audio || audio.paused) throw Error('Expected a playing audio element');
+  audio.currentTime=value;
+  audio.dispatchEvent(new Event('timeupdate'));
+  if(w.uiControls.getPlaybackTime()!==value) throw Error('Player clock and active audio element diverged');
+};
 function QueueBenchmark({tracks}){
   const [open,setOpen]=React.useState(false);
   return <AudioStateContext.Provider value={{currentTrack:tracks[0],queue:tracks,queueIndex:0,repeatMode:'off',shuffledUpcomingIndices:[]}}>
@@ -70,11 +76,11 @@ window.uiQueueAllRows=${queueAllRows};
 window.uiQueueOnly=${queueOnly};
 window.uiProbe={renders:{},rootProfiles:[],profiles:[],persistence:[],syncCommands:[]};
 class FixtureAudio extends EventTarget{
- constructor(){super();this.src='';this.currentTime=0;this.duration=240;this.paused=true;this.seeking=false;this.readyState=4;this.networkState=1;this.buffered={length:0};this.volume=.8;this.playbackRate=1;this.error=null;window.fixtureAudio=this;}
+ constructor(){super();this.src='';this.currentTime=0;this.duration=240;this.paused=true;this.seeking=false;this.readyState=4;this.networkState=1;this.buffered={length:0};this.volume=.8;this.playbackRate=1;this.error=null;}
  get currentSrc(){return this.src;}getAttribute(name){return name==='src'?this.src:null;}setAttribute(name,value){if(name==='src')this.src=value;}
  removeAttribute(name){if(name==='src')this.src='';}
  load(){if(this.src)queueMicrotask(()=>{this.dispatchEvent(new Event('loadedmetadata'));this.dispatchEvent(new Event('canplay'));});}
- play(){this.paused=false;queueMicrotask(()=>{this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));});return Promise.resolve();}
+ play(){window.fixtureAudio=this;this.paused=false;queueMicrotask(()=>{this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));});return Promise.resolve();}
  pause(){if(!this.paused){this.paused=true;this.dispatchEvent(new Event('pause'));}}canPlayType(){return '';}
 }
 window.createFixtureAudio=()=>new FixtureAudio();
@@ -182,7 +188,7 @@ try {
                 'export class AudioCacheService{static isHlsUrl(){return false;}};export const audioCacheService=new Proxy({getCachedBlobUrl:()=>null,prefetchTrack:async()=>null,getOrFetchBlobUrl:async()=>null},{get:(o,k)=>o[k]||(()=>{})});';
             else if (args.path.endsWith('offlineCacheService'))
               contents =
-                'export const offlineTrackKey=id=>String(id);export const subscribeOfflineCacheChanges=()=>()=>{};export const offlineCacheService=new Proxy({getAllCachedTracks:async()=>[],getCachedTrackUrl:async()=>null,getCachedCoverUrl:async()=>null,ownsBlobUrl:()=>false},{get:(o,k)=>o[k]||(()=>{})});';
+                'export const offlineTrackKey=id=>String(id);export const subscribeOfflineCacheChanges=()=>()=>{};export const offlineCacheService=new Proxy({getAllCachedTracks:async()=>[],getCachedTrackUrl:async()=>null,getCachedCoverUrl:async()=>null,ownsUrl:()=>false},{get:(o,k)=>o[k]||(()=>{})});';
             else
               contents =
                 'export const platformBridge=new Proxy({getLibraryStats:async()=>{if(!window.uiLibraryStatsLoaded)await new Promise(resolve=>setTimeout(resolve,500));window.uiLibraryStatsLoaded=true;return {tracks:0,playlists:0,albums:0,artists:0,durationSeconds:1};},getLibraryPage:async request=>({kind:request.kind,offset:request.offset,items:[],total:0,nextOffset:null}),getArtistMembership:async()=>[],getTastePolicy:async()=>({revision:0,exclusions:[]}),onTastePolicyChanged:()=>()=>{},getFullStreamUrl:async()=>"https://fixture.invalid/audio.mp3",getLikedTrackIds:async()=>[],getDislikedTrackIds:async()=>[],getLikedTracks:async()=>[],getSavedAlbums:async()=>[],getFollowedArtists:async()=>[],getTopScrobbledArtists:async()=>[],getWaveBatch:async()=>[]},{get:(o,k)=>o[k]||(async()=>null)});';
@@ -210,9 +216,8 @@ try {
       '</script><script src="fixture.js"></script></html>',
   );
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(
-    require('electron'),
+    process.execPath,
     [path.join(root, 'scripts/testing/uiResponsivenessProbe.cjs'), output, report],
     { cwd: root, env, windowsHide: true, stdio: 'inherit', timeout: 90000 },
   );

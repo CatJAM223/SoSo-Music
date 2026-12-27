@@ -9,10 +9,7 @@ import { WaveEngine } from '../src/desktop/main/services/waveEngine.ts';
 import { LastFmService } from '../src/desktop/main/services/lastfm.ts';
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
-import {
-  libraryGenreAffinity,
-  boundedLibraryGenreScore,
-} from '../src/shared/utils/libraryTaste.ts';
+import { libraryGenreAffinity } from '../src/shared/utils/libraryTaste.ts';
 import { sequenceWaveTracks } from '../src/shared/utils/waveQueue.ts';
 import { setDesktopFetch } from '../src/desktop/main/services/desktopFetch.ts';
 
@@ -163,7 +160,6 @@ test('genre affinity visibly changes ranking but feedback, artist spacing and un
   assert.equal(libraryGenreAffinity(new Set(['pop']), genres), -2);
   assert.equal(libraryGenreAffinity(new Set(), genres), 0);
   assert.equal(libraryGenreAffinity(new Set(['rock']), []), 0);
-  assert.equal(boundedLibraryGenreScore(Infinity), 0);
   const pool = [
     track('known', 'Blue Horizon', 'Known Artist', 'youtube', ['pop']),
     track('fresh', 'Silver Echo', 'Fresh Artist', 'youtube', ['grunge']),
@@ -172,6 +168,15 @@ test('genre affinity visibly changes ranking but feedback, artist spacing and un
   assert.equal(
     sequenceWaveTracks(pool, 'default', ['Known Artist'], 1, { libraryGenres: genres })[0].id,
     'fresh',
+  );
+  assert.equal(
+    sequenceWaveTracks(
+      [pool[0], { ...pool[1], waveGenreScore: Infinity }],
+      'default',
+      ['Known Artist'],
+      1,
+    )[0].id,
+    'known',
   );
   const carried = pool.map((item) => ({
     ...item,

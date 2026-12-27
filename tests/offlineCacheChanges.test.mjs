@@ -6,86 +6,34 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 
-function cacheHarness(storage) {
-  const records = storage?.records ?? new Map();
-  const metadata = storage?.metadata ?? new Map();
-  const journal = storage?.journal ?? new Map();
-  let fail = false;
-  let pendingFetch;
+function cacheHarness() {
+  const records = new Map(),
+    metadata = new Map(),
+    journal = new Map();
   let opens = 0;
-  let failOpen = false;
-  let closes = 0;
-  let metadataScans = 0;
-  const connections = [];
   const connection = () => ({
-    close() {
-      closes++;
-    },
-    transaction(_stores, mode) {
-      const operations = [];
-      let pendingRequests = 0;
-      let aborted = false;
-      const tx = {
-        abort() {
-          aborted = true;
-        },
-        objectStore(name) {
-          const store =
-            name === 'cached_track_index'
-              ? metadata
-              : name === 'pending_file_removals'
-                ? journal
-                : records;
-          const read = (fn) => {
-            const request = {};
-            pendingRequests++;
-            queueMicrotask(() => {
-              request.result = fn();
-              request.onsuccess?.();
-              pendingRequests--;
-            });
-            return request;
-          };
-          return {
-            get: (key) => read(() => store.get(key)),
-            put(record, key = record.cacheKey ?? record.trackId) {
-              operations.push(() => store.set(key, record));
-            },
-            clear() {
-              operations.push(() => store.clear());
-            },
-            delete(key) {
-              operations.push(() => store.delete(key));
-            },
-            getAll() {
-              if (store === metadata) metadataScans++;
-              return read(() => [...store.values()]);
-            },
-            getAllKeys: () => read(() => [...store.keys()]),
-            index: () => ({
-              getAllKeys: (key) =>
-                read(() =>
-                  [...store].filter(([, value]) => value.cacheKey === key).map(([id]) => id),
-                ),
-            }),
-            count: () => read(() => store.size),
-          };
-        },
+    close() {},
+    transaction(name, mode) {
+      assert.ok(!mode || mode === 'readonly');
+      const store = {
+        cached_track_index: metadata,
+        pending_file_removals: journal,
+        cached_tracks: records,
+      }[name];
+      const read = (result) => {
+        const request = { result };
+        queueMicrotask(() => request.onsuccess());
+        return request;
       };
-      if (mode === 'readwrite')
-        setImmediate(function finish() {
-          if (pendingRequests) return setImmediate(finish);
-          if (fail || aborted) tx.onabort?.();
-          else {
-            operations.forEach((op) => op());
-            tx.oncomplete?.();
-          }
-        });
-      return tx;
+      return {
+        objectStore: () => ({
+          get: (key) => read(store.get(key)),
+          getAll: () => read([...store.values()]),
+          getAllKeys: () => read([...store.keys()]),
+        }),
+      };
     },
   });
-  const bytes = new Uint8Array(32000);
-  bytes.set([73, 68, 51]);
   class Reader {
     readAsArrayBuffer(blob) {
       blob.arrayBuffer().then((result) => {
@@ -108,29 +56,20 @@ function cacheHarness(storage) {
     FileReader: Reader,
     window: {},
     queueMicrotask,
-    console: { error() {}, warn() {}, info() {} },
+    console: { error() {}, warn() {}, info() {}, debug() {} },
     indexedDB: {
       open() {
         opens++;
         const request = {};
         queueMicrotask(() => {
-          if (failOpen) {
-            request.error = Error('simulated open error');
-            request.onerror();
-            return;
-          }
           request.result = connection();
-          connections.push(request.result);
           request.onsuccess();
         });
         return request;
       },
     },
     fetch: async () => {
-      if (pendingFetch) await pendingFetch;
-      return new Response(bytes, {
-        headers: { 'content-type': 'audio/mpeg', 'content-length': String(bytes.length) },
-      });
+      throw Error('Unexpected renderer download');
     },
   });
   vm.runInContext(
@@ -140,226 +79,139 @@ function cacheHarness(storage) {
   );
   return {
     service: context.service,
+    seedLegacyFile(key, source, id) {
+      const record = {
+        trackId: key,
+        source,
+        nativeStored: true,
+        nativeFileId: id,
+        sizeBytes: 25000,
+        blob: new Blob([]),
+      };
+      records.set(key, record);
+      const { blob, ...meta } = record;
+      metadata.set(key, { ...meta, cacheKey: key, audioKeys: [key] });
+    },
     setNative: (api) => {
-      context.window.electronAPI = api;
+      context.window.desktopAPI = api;
     },
     subscribe: context.subscribe,
     records,
     metadata,
     journal,
-    connections,
-    counts: () => ({ opens, closes, metadataScans }),
-    failOpen: (value) => {
-      failOpen = value;
-    },
-    fail: (value) => {
-      fail = value;
-    },
-    delay: (promise) => {
-      pendingFetch = promise;
-    },
+    counts: () => ({ opens }),
   };
 }
 
-test('Offline mutations notify only after both audio and metadata changes have committed', async () => {
+test('Tauri HLS uses one native disk download and does not retry in the renderer', async () => {
   const h = cacheHarness();
-  const snapshots = [];
-  const unsubscribe = h.subscribe(() => snapshots.push([h.records.size, h.metadata.size]));
-  const track = { id: 'sc_fixture', title: 'Fixture', artist: { name: 'Artist' } };
-  assert.equal(await h.service.cacheTrack(track, 'https://cf-media.sndcdn.com/a.mp3'), true);
-  assert.equal(snapshots.length, 1);
-  assert.equal(snapshots[0][0], 1);
-  assert.ok(snapshots[0][1] > 0);
-  assert.equal(await h.service.removeCachedTrack(track.id), true);
-  assert.deepEqual(snapshots[1], [0, 0]);
-  await h.service.cacheTrack(track, 'https://cf-media.sndcdn.com/a.mp3');
-  assert.equal(await h.service.clearCache(), true);
-  assert.deepEqual(snapshots.at(-1), [0, 0]);
-  unsubscribe();
-  const count = snapshots.length;
-  await h.service.clearCache();
-  assert.equal(snapshots.length, count);
-});
-
-test('Failed clearing leaves records intact and does not announce successful removal', async () => {
-  const h = cacheHarness();
-  await h.service.cacheTrack({ id: 'sc_fixture' }, 'https://cf-media.sndcdn.com/a.mp3');
-  let notices = 0;
-  h.subscribe(() => notices++);
-  h.fail(true);
-  assert.equal(await h.service.clearCache(), false);
-  assert.equal(notices, 0);
-  assert.equal(h.records.size, 1);
-  assert.ok(h.metadata.size > 0);
-});
-
-test('A download that was already running cannot restore tracks after cache clearing', async () => {
-  const h = cacheHarness();
-  let release;
-  h.delay(
-    new Promise((resolve) => {
-      release = resolve;
-    }),
-  );
-  const pending = h.service.cacheTrack({ id: 'sc_inflight' }, 'https://cf-media.sndcdn.com/a.mp3');
-  assert.equal(await h.service.clearCache(), true);
-  release();
-  assert.equal(await pending, false);
-  assert.equal(h.records.size, 0);
-  assert.equal(h.metadata.size, 0);
-});
-
-test('clearing and removing same-provider aliases abort the entire download operation', async () => {
-  const h = cacheHarness();
-  const first = h.service.beginDownload('yt_123');
-  const other = h.service.beginDownload('sc_123');
-  await h.service.removeCachedTrack('123', 'youtube');
-  assert.equal(first.signal.aborted, true);
-  assert.equal(other.signal.aborted, false);
-  first.finish();
-  const second = h.service.beginDownload('yt_456');
-  await h.service.clearCache();
-  assert.equal(second.signal.aborted, true);
-  assert.equal(other.signal.aborted, true);
-  second.finish();
-  other.finish();
-});
-
-test('native file cache commits metadata and resolves local audio without storing the full blob', async () => {
-  const h = cacheHarness();
-  const id = '12345678-1234-1234-1234-123456789abc.mp4';
-  const removed = [];
+  const url = 'http://127.0.0.1:29450/stream/grant.m3u8';
+  const requests = [];
+  const progress = [];
+  const index = new Map();
+  const cancelled = [];
+  let onProgress;
   h.setNative({
-    downloadAudioFile: async () => ({ id, size: 25000 }),
-    getOfflineAudioUrl: async () => 'media://offline/' + id,
-    removeOfflineAudio: async (file) => {
-      removed.push(file);
+    onAudioDownloadProgress: (callback) => {
+      onProgress = callback;
+      return () => {
+        onProgress = undefined;
+      };
+    },
+    offlineStorage: {
+      isMigrated: async () => true,
+      begin: async (key) => key,
+      download: async (stream, requestId) => {
+        requests.push(stream);
+        onProgress({ requestId, fraction: 0.5, receivedBytes: 12000, totalBytes: 0 });
+        if (requests.length > 1) throw Error('download failed');
+        return { id: 'download.aac', size: 25000 };
+      },
+      commit: async (ticket, metadata, id) => {
+        index.set(ticket, { ...metadata, nativeFileId: id });
+        return true;
+      },
+      cancel: async (ticket) => cancelled.push(ticket),
+      list: async () => [...index.values()],
     },
   });
   assert.equal(
-    await h.service.cacheTrack(
-      { id: 'yt_native', title: 'Disk' },
-      'https://rr1.googlevideo.com/audio',
-    ),
+    await h.service.cacheTrack({ id: 'sc_hls' }, url, (value) => progress.push(value)),
     true,
   );
-  const record = [...h.records.values()][0];
-  assert.equal(record.blob.size, 0);
-  assert.equal(record.nativeFileId, id);
-  assert.equal(await h.service.getCachedTrackUrl('yt_native'), 'media://offline/' + id);
-  assert.equal(await h.service.removeCachedTrack('native', 'youtube'), true);
-  assert.deepEqual(removed, [id]);
-  assert.equal(h.counts().metadataScans, 0);
-});
-
-test('Provider IDs collide neither in the list nor in offline audio reads and removals', async () => {
-  const h = cacheHarness();
-  const tests = [
-    ['42', 'soundcloud'],
-    ['42', 'youtube'],
-  ];
-  const scFile = 'sc-file',
-    ytFile = 'yt-file';
-  const files = [scFile, ytFile],
-    removed = [];
-  h.setNative({
-    downloadAudioFile: async () => ({ id: files.shift(), size: 25000 }),
-    getOfflineAudioUrl: async (id) => 'media://offline/' + id,
-    removeOfflineAudio: async (id) => removed.push(id),
-  });
-  for (const [id, source] of tests) {
-    assert.equal(await h.service.cacheTrack({ id, source }, 'https://example.test/audio'), true);
-  }
-  assert.equal(await h.service.getCachedTrackUrl('sc_42'), 'media://offline/' + scFile);
-  assert.equal(await h.service.getCachedTrackUrl('42', 'youtube'), 'media://offline/' + ytFile);
-  assert.equal(await h.service.isTrackCached('dz_42'), false);
-  assert.deepEqual(
-    Array.from(await h.service.getAllCachedTracks(), ({ trackId }) => trackId),
-    ['sc_42', 'yt_42'],
-  );
-  assert.equal(await h.service.removeCachedTrack('42', 'soundcloud'), true);
-  assert.deepEqual(removed, [scFile]);
-  assert.equal(await h.service.isTrackCached('yt_42'), true);
-});
-
-test('Concurrent IndexedDB users share an opening and can reopen after an error or upgrade', async () => {
-  const h = cacheHarness();
-  h.failOpen(true);
-  await Promise.all([h.service.isTrackCached('1'), h.service.isTrackCached('2')]);
-  assert.equal(h.counts().opens, 1);
-  h.failOpen(false);
-  await Promise.all([h.service.isTrackCached('1'), h.service.isTrackCached('2')]);
-  assert.equal(h.counts().opens, 2);
-  const first = h.connections[0];
-  first.onversionchange();
-  await h.service.isTrackCached('2');
-  assert.equal(h.counts().opens, 3);
-  assert.equal(h.counts().closes, 1);
-  first.onclose();
-  await h.service.isTrackCached('3');
-  assert.equal(h.counts().opens, 3);
-});
-
-test('A failed native removal is reported and retried after reopening the cache', async () => {
-  const h = cacheHarness();
-  h.setNative({
-    downloadAudioFile: async () => ({ id: 'locked-file', size: 25000 }),
-    removeOfflineAudio: async () => {
-      throw Error('file locked');
-    },
-  });
-  await h.service.cacheTrack({ id: 'sc_fixture' }, 'https://example.test/audio');
-  assert.equal(await h.service.removeCachedTrack('sc_fixture'), false);
+  assert.equal((await h.service.getAllCachedTracks())[0].nativeFileId, 'download.aac');
+  assert.equal(progress[0], 0.49);
+  assert.equal(await h.service.cacheTrack({ id: 'sc_failed' }, url), false);
   assert.equal(h.records.size, 0);
-  assert.deepEqual([...h.journal.keys()], ['locked-file']);
-  const restarted = cacheHarness(h);
-  const removed = [];
-  restarted.setNative({ removeOfflineAudio: async (id) => removed.push(id) });
-  await restarted.service.isTrackCached('sc_fixture');
-  await new Promise(setImmediate);
-  assert.deepEqual(removed, ['locked-file']);
-  assert.equal(h.journal.size, 0);
+  assert.equal(h.counts().opens, 0);
+  assert.deepEqual(cancelled, ['sc_failed']);
+  assert.deepEqual(requests, [url, url]);
 });
 
-test('Concurrent removal of the same track waits for the existing file operation', async () => {
+test('Tauri migrates existing IndexedDB audio bytes once and then reads the native entry', async () => {
   const h = cacheHarness();
-  const started = Promise.withResolvers();
-  const blocked = Promise.withResolvers();
-  let removals = 0;
+  h.journal.set('stale.mp3', { cacheKey: 'sc_old' });
+  const track = { id: 'sc_legacy', title: 'Saved before the migration' };
+  const other = { id: 'sc_background', title: 'Migrated in the background' };
+  let releaseBackground;
+  const waiting = new Promise((resolve) => (releaseBackground = resolve));
+  for (const item of [other, track]) {
+    const bytes = new Uint8Array(32000);
+    bytes.set([73, 68, 51]);
+    h.records.set(item.id, { trackId: item.id, title: item.title, blob: new Blob([bytes]) });
+    h.metadata.set(item.id, { cacheKey: item.id, audioKeys: [item.id] });
+  }
+  const index = new Map();
+  let migrated = false;
+  let uploaded = 0;
   h.setNative({
-    downloadAudioFile: async () => ({ id: 'locked-file', size: 25000 }),
-    removeOfflineAudio: async () => {
-      removals++;
-      started.resolve();
-      await blocked.promise;
-      throw Error('file locked');
+    offlineStorage: {
+      isMigrated: async () => migrated,
+      finishMigration: async (removals) => {
+        assert.deepEqual([...removals], ['stale.mp3']);
+        migrated = true;
+      },
+      begin: async (key, legacy) => {
+        assert.equal(legacy, true);
+        if (key === other.id) await waiting;
+        return index.has(key) ? null : key;
+      },
+      append: async (ticket, part, bytes) => {
+        assert.equal(part, 'audio');
+        if (ticket === track.id) uploaded += bytes.byteLength;
+      },
+      commit: async (ticket, metadata) => {
+        index.set(ticket, metadata);
+        return true;
+      },
+      get: async (key) =>
+        index.has(key) ? { audio: 'media://offline/disk.mp3', cover: null } : null,
+      list: async () => [...index.values()],
     },
   });
-  await h.service.cacheTrack({ id: 'yt_fixture' }, 'https://example.test/audio');
-  const first = h.service.removeCachedTrack('yt_fixture');
-  await started.promise;
-  let settled = false;
-  const second = h.service.removeCachedTrack('fixture', 'youtube').finally(() => {
-    settled = true;
-  });
-  await new Promise(setImmediate);
-  await new Promise(setImmediate);
-  assert.equal(settled, false);
-  blocked.resolve();
-  assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.equal(removals, 1);
+  const allTracks = h.service.getAllCachedTracks();
+  assert.equal(await h.service.getCachedTrackUrl(track.id), 'media://offline/disk.mp3');
+  assert.equal(migrated, false);
+  releaseBackground();
+  assert.equal((await allTracks).find((entry) => entry.trackId === track.id).title, track.title);
+  assert.equal(migrated, true);
+  assert.equal(uploaded, 32000);
 });
 
-test('An aborted download with a locked native file records the pending cleanup', async () => {
+test('An aborted native download returns its staged file for cleanup', async () => {
   const h = cacheHarness();
   const controller = new AbortController();
+  const cancelled = [];
   h.setNative({
-    downloadAudioFile: async () => {
-      controller.abort();
-      return { id: 'locked-file', size: 25000 };
-    },
-    removeOfflineAudio: async () => {
-      throw Error('file locked');
+    offlineStorage: {
+      isMigrated: async () => true,
+      begin: async (key) => key,
+      download: async () => {
+        controller.abort();
+        return { id: 'staged-file', size: 25000 };
+      },
+      commit: async () => assert.fail('Aborted download should never commit'),
+      cancel: async (...args) => cancelled.push(args),
     },
   });
   assert.equal(
@@ -372,5 +224,85 @@ test('An aborted download with a locked native file records the pending cleanup'
     false,
   );
   assert.equal(h.records.size, 0);
-  assert.equal(h.journal.get('locked-file').cacheKey, 'sc_fixture');
+  assert.deepEqual(cancelled, [['sc_fixture', 'staged-file']]);
+});
+
+test('Tauri reads compact keys and publishes only committed changes, without IndexedDB', async () => {
+  const h = cacheHarness();
+  const events = [];
+  const files = new Map();
+  let failed = true;
+  const storage = {
+    isMigrated: async () => true,
+    keys: async () => [...files.keys()],
+    begin: async (key) => key,
+    download: async () => ({ id: 'staged' }),
+    commit: async (key) => {
+      files.set(key, { audio: 'media://offline/' + key, cover: key });
+      return true;
+    },
+    get: async (key) => files.get(key),
+    remove: async (key) => files.delete(key),
+    clear: async () => {
+      if (failed) throw Error('busy');
+      files.clear();
+      return true;
+    },
+  };
+  h.setNative({ offlineStorage: storage });
+  h.subscribe(() => events.push([...files.keys()]));
+  for (const source of ['soundcloud', 'youtube'])
+    assert.ok(await h.service.cacheTrack({ id: '7', source }, 'https://example.test/7'));
+  assert.deepEqual(await h.service.getCachedTrackKeys(), ['sc_7', 'yt_7']);
+  assert.equal(await h.service.getCachedTrackUrl('7', 'youtube'), 'media://offline/yt_7');
+  assert.equal(await h.service.getCachedCoverUrl('7', () => false, 'soundcloud'), null);
+  assert.equal(await h.service.clearCache(), false);
+  assert.equal(events.length, 2);
+  const a = h.service.beginDownload('7', 'soundcloud');
+  const b = h.service.beginDownload('7', 'youtube');
+  assert.ok(await h.service.removeCachedTrack('sc_7'));
+  assert.equal(a.signal.aborted, true);
+  assert.equal(b.signal.aborted, false);
+  failed = false;
+  assert.ok(await h.service.clearCache());
+  assert.equal(b.signal.aborted, true);
+  assert.deepEqual(events, [['sc_7'], ['sc_7', 'yt_7'], ['yt_7'], []]);
+  assert.equal(h.counts().opens, 0);
+});
+
+test('Failed migration retries the original native file and never marks a partial import complete', async () => {
+  const h = cacheHarness();
+  h.seedLegacyFile('sc_8', 'soundcloud', 'old.mp3');
+  let done = false,
+    attempts = 0,
+    cancels = 0;
+  h.setNative({
+    getOfflineAudioUrl: async (id) => 'media://offline/' + id,
+    offlineStorage: {
+      isMigrated: async () => done,
+      finishMigration: async () => {
+        done = true;
+      },
+      begin: async (key, legacy) => {
+        assert.equal(legacy, true);
+        return key;
+      },
+      commit: async (key, meta, id) => {
+        assert.equal(id, 'old.mp3');
+        assert.equal(meta.trackId, 'sc_8');
+        return ++attempts === 2;
+      },
+      cancel: async () => {
+        cancels++;
+      },
+      list: async () => [],
+    },
+  });
+  await h.service.getAllCachedTracks();
+  assert.equal(done, false);
+  assert.equal(cancels, 1);
+  await h.service.getAllCachedTracks();
+  assert.equal(done, true);
+  assert.equal(attempts, 2);
+  assert.ok(h.records.has('sc_8'));
 });

@@ -1,3 +1,4 @@
+import { tasteWrites } from './fixtures/library/tasteWrites.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WaveCandidatePool } from '../src/desktop/main/services/waveCandidatePool.ts';
@@ -6,6 +7,34 @@ import { createWavePreferences } from '../src/shared/services/wavePreferences.ts
 import { waveMusicProfile } from '../src/shared/utils/waveMusicProfile.ts';
 import { normalizeWaveBatchContext } from '../src/shared/utils/waveRecommendations.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
+import { allocateWaveArtistSearch } from '../src/desktop/main/services/waveSearchPolicy.ts';
+
+test('Rust moves at most one wave search request between available artist groups', () => {
+  const unexpectedDraw = () =>
+    assert.fail('balanced or incomplete groups never draw a random number');
+  assert.deepEqual(allocateWaveArtistSearch(undefined, 20, 10, unexpectedDraw), [8, 3]);
+  assert.deepEqual(
+    allocateWaveArtistSearch({ artist: 1, similar: 0 }, 3, 10, unexpectedDraw),
+    [3, 3],
+  );
+  const scores = { artist: 0.8, similar: 0.1 };
+  assert.deepEqual(
+    allocateWaveArtistSearch(scores, 20, 10, () => 0.9),
+    [9, 2],
+  );
+  assert.deepEqual(
+    allocateWaveArtistSearch(scores, 20, 10, () => 0.1),
+    [7, 4],
+  );
+  assert.deepEqual(
+    allocateWaveArtistSearch(scores, 8, 3, () => 0.9),
+    [8, 3],
+  );
+  assert.deepEqual(
+    allocateWaveArtistSearch({ artist: 0.1, similar: 0.8 }, 20, 10, () => 0.9),
+    [7, 4],
+  );
+});
 const song = (id, title = 'Silver River', artist = 'Fixture Band') => ({
   id,
   source: 'soundcloud',
@@ -33,6 +62,7 @@ test('Alternative provider uploads do not inflate refill capacity or remove play
 
 test('Taste snapshot shares aggregates and invalidates on mutation and age', (t) => {
   let revision = 0,
+    tasteRevision = 0,
     reads = 0,
     clock = 1000;
   t.mock.method(Date, 'now', () => clock);
@@ -47,7 +77,7 @@ test('Taste snapshot shares aggregates and invalidates on mutation and age', (t)
     getFollowedArtists: () => [],
     getScrobbledTopArtists: () => [],
     getPlaylistWaveTracks: () => [],
-    getTastePolicy: () => ({ revision: 0 }),
+    getTastePolicy: () => ({ revision: tasteRevision, exclusions: [] }),
   };
   const first = waveTasteSnapshot(db);
   assert.equal(first, waveTasteSnapshot(db));
@@ -58,6 +88,9 @@ test('Taste snapshot shares aggregates and invalidates on mutation and age', (t)
   clock += 30_001;
   waveTasteSnapshot(db);
   assert.equal(reads, 3);
+  tasteRevision++;
+  assert.equal(waveTasteSnapshot(db).revision, tasteRevision);
+  assert.equal(reads, 4);
   const normalized = normalizeWaveBatchContext({ tasteTracks: first.waveSeeds });
   assert.equal(normalized.tasteTracks[0].waveSeedWeight, 2);
 });
@@ -141,7 +174,10 @@ test('Optional candidate tags have one batch deadline and stop starting work aft
   const { LastFmService } = await import('../src/desktop/main/services/lastfm.ts');
   const service = new LibraryTasteService(
     () => null,
-    () => {},
+    tasteWrites(
+      () => null,
+      () => {},
+    ),
   );
   t.mock.method(service, 'report', () => ({ genres: [{ name: 'rock', share: 1 }] }));
   t.mock.method(service, 'enrichCached', (tracks) => tracks);

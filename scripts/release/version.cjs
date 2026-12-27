@@ -12,8 +12,7 @@ function versionInfo(version) {
   }
   return {
     version,
-    windowsZip: 'SoSo-Music-' + version + '-windows-x64.zip',
-    windows7z: 'SoSo-Music-' + version + '-windows-x64.7z',
+    windowsInstaller: 'SoSo-Music-' + version + '-windows-x64-setup.exe',
     linuxDeb: 'SoSo-Music-' + version + '-linux-amd64.deb',
     linuxAppImage: 'SoSo-Music-' + version + '-linux-x86_64.AppImage',
   };
@@ -21,12 +20,4 @@ function versionInfo(version) {
 function readVersion(root) {
   return versionInfo(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version);
 }
-function assertArchiveVersion(archive, expected) {
-  // Inspect the actual packed application, not the folder name or the source version.
-  const asar = require('@electron/asar');
-  const packaged = JSON.parse(asar.extractFile(archive, 'package.json').toString('utf8'));
-  if (packaged.version !== expected) {
-    throw new Error('В app.asar версия ' + packaged.version + ', а в проекте ' + expected + '. Сначала выполните npm run build.');
-  }
-}
-module.exports = { versionInfo, readVersion, assertArchiveVersion };
+module.exports = { versionInfo, readVersion };

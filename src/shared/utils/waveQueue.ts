@@ -7,60 +7,6 @@ import { areTracksDuplicates, buildTrackPrintFromTrack } from './trackFingerprin
 import { normalizeWaveArtist } from './waveIdentity.ts';
 import { recordingKey } from '../types/musicDomain.ts';
 
-export const CURATED_WAVE_FALLBACK_QUERIES = [
-  'zxcursed phonk',
-  'DVRST Close Eyes',
-  'Kordhell Murder In My Mind',
-  'Interworld METAMORPHOSIS',
-  'Hensonn Sahara',
-  'madk1d',
-  'shadowraze',
-  'OG Buda',
-  'Big Baby Tape',
-  'Saluki',
-  'Kai Angel',
-  '9mice',
-  'Friendly Thug 52 NGG',
-  'Toxi$',
-  'ssshhhiiittt!',
-  'Буерак',
-  'Молчат Дома',
-  'Перемотка',
-  'Дайте танк (!)',
-  'Пошлая Молли',
-  'КИНО Виктор Цой',
-  'Валентин Стрыкало',
-  'Гражданская Оборона',
-  'ThxSoMch',
-  'Nirvana',
-  'Øneheart snowfall',
-  'reidenshi lost memory',
-  'leadwave memories',
-  'antent your eyes',
-  'Cigarettes After Sex',
-  'The Weeknd',
-  'Joji',
-  'Chase Atlantic',
-  'Arctic Monkeys',
-  'Deftones',
-];
-
-export function getCuratedWaveArtist(query: string): string {
-  const artists: Record<string, string> = {
-    'zxcursed phonk': 'zxcursed',
-    'DVRST Close Eyes': 'DVRST',
-    'Kordhell Murder In My Mind': 'Kordhell',
-    'Interworld METAMORPHOSIS': 'Interworld',
-    'Hensonn Sahara': 'Hensonn',
-    'КИНО Виктор Цой': 'КИНО',
-    'Øneheart snowfall': 'Øneheart',
-    'reidenshi lost memory': 'reidenshi',
-    'leadwave memories': 'leadwave',
-    'antent your eyes': 'antent',
-  };
-  return artists[query] || query;
-}
-
 export function isWaveMixOrPodcast(track: { title?: string; duration?: number }): boolean {
   const title = (track.title || '').toLowerCase();
   return (
@@ -82,7 +28,7 @@ export function isWaveMixOrPodcast(track: { title?: string; duration?: number })
       'non stop mix',
       'continuous mix',
     ].some((term) => title.includes(term)) ||
-    /(?:^|[^\p{L}\p{N}])(?:микс|мегамикс|сборник|подборка|dj\s*mix|nonstop)(?:$|[^\p{L}\p{N}])/u.test(
+    /(?:^|[^\p{L}\p{N}])(?:микс|мегамикс|сборник|подборка|dj\s*mix|mini[\s-]*mix|nonstop)(?:$|[^\p{L}\p{N}])/u.test(
       title,
     ) ||
     (Number(track.duration) || 0) > 1200
@@ -131,6 +77,8 @@ export function matchesDislikedWaveTrack(track: Track, disliked: DislikedWaveTra
 export interface WaveQueueOptions {
   protectQueueEntries?: boolean;
   novelty?: WaveNovelty;
+  /** Present only when starting a station or switching its mode. */
+  openingTracks?: readonly Track[];
   tasteTracks?: readonly Track[];
   libraryGenres?: readonly LibraryTasteGenre[];
   learnedTracks?: readonly Track[];
@@ -222,6 +170,7 @@ export function resequenceWaveQueue(
     | 'learnedTracks'
     | 'discoveryAdjustment'
     | 'novelty'
+    | 'openingTracks'
     | 'protectQueueEntries'
   > = {},
 ): Track[] {

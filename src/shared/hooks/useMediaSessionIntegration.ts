@@ -14,8 +14,6 @@ interface UseMediaSessionIntegrationProps {
   onNext: () => void;
   onPrev: () => void;
   onSeek: (position: number) => void;
-  isTransitioningTrackRef: React.MutableRefObject<boolean>;
-  trackTransitionTimestampRef: React.MutableRefObject<number>;
 }
 
 export function useMediaSessionIntegration({
@@ -104,13 +102,17 @@ export function useMediaSessionIntegration({
   // 2. Sync playbackState & positionState
   useEffect(() => {
     if (!currentTrack) return;
-    const dur = duration > 0 ? duration : 180;
+    const dur = duration > 0 ? duration : currentTrack.duration || 0;
     const pos = Math.min(Math.max(0, getCurrentTime() || 0), dur);
 
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
         navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
         if (typeof navigator.mediaSession.setPositionState === 'function') {
+          if (!dur) {
+            navigator.mediaSession.setPositionState();
+            return;
+          }
           navigator.mediaSession.setPositionState({
             duration: dur,
             playbackRate: 1,
@@ -121,7 +123,7 @@ export function useMediaSessionIntegration({
         logger.warn('[MediaSession] Failed to set position state:', e);
       }
     }
-  }, [currentTrack, isPlaying, isLoadingTrack, duration]);
+  }, [currentTrack, isPlaying, isLoadingTrack, duration, getCurrentTime]);
 
   // 3. Register Web MediaSession Action Handlers
   useEffect(() => {

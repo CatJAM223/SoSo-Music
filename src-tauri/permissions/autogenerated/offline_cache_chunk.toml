@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-offline-cache-chunk"
+description = "Enables the offline_cache_chunk command without any pre-configured scope."
+commands.allow = ["offline_cache_chunk"]
+
+[[permission]]
+identifier = "deny-offline-cache-chunk"
+description = "Denies the offline_cache_chunk command without any pre-configured scope."
+commands.deny = ["offline_cache_chunk"]

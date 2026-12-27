@@ -16,7 +16,7 @@ export function useOverlaySettings(active: boolean) {
     setOpacity(null);
     if (!active) return;
 
-    const api = window.electronAPI;
+    const api = window.desktopAPI;
     let mounted = true;
     let savedOpacity = DEFAULT_OVERLAY_OPACITY;
     let latestWrite = 0;
@@ -57,17 +57,17 @@ export function useOverlaySettings(active: boolean) {
     input?.addEventListener('change', commitOpacity);
     return () => {
       mounted = false;
-      revision.current++;
+      revision.current += 1;
       input?.removeEventListener('change', commitOpacity);
     };
   }, [active]);
   async function save(value: boolean) {
-    if (busy || !window.electronAPI?.setPlayerOverlayEnabled) return false;
+    if (busy || !window.desktopAPI?.setPlayerOverlayEnabled) return false;
     const ticket = ++revision.current;
     setBusy(true);
     setError('');
     try {
-      const status = await window.electronAPI.setPlayerOverlayEnabled(value);
+      const status = await window.desktopAPI.setPlayerOverlayEnabled(value);
       if (ticket !== revision.current) return false;
       setEnabled(status.overlayEnabled);
       return true;
@@ -79,12 +79,12 @@ export function useOverlaySettings(active: boolean) {
     }
   }
   async function edit() {
-    if (enabled !== true || busy || !window.electronAPI?.editPlayerOverlay) return false;
+    if (enabled !== true || busy || !window.desktopAPI?.editPlayerOverlay) return false;
     const ticket = ++revision.current;
     setBusy(true);
     setError('');
     try {
-      await window.electronAPI.editPlayerOverlay();
+      await window.desktopAPI.editPlayerOverlay();
       return ticket === revision.current;
     } catch {
       if (ticket === revision.current) setError(t('Не удалось открыть настройку оверлея.'));

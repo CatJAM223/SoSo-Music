@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { detectTrackSource } from '../src/shared/utils/formatters.ts';
 import { parsePlaylistPanelItem } from '../src/shared/services/parsers/youtubeMusicParser.ts';
 import { LastFmService } from '../src/desktop/main/services/lastfm.ts';
-import { LyricsService } from '../src/desktop/main/services/lyricsService.ts';
+import { LyricsService } from './helpers/lyrics.mjs';
 
 test('Formatters: detectTrackSource identifies tracks, URLs and IDs', () => {
   assert.equal(detectTrackSource({ id: 'sc_12345' }), 'soundcloud');

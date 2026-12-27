@@ -3,6 +3,8 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { createDesktopApi, type DesktopTransport } from '../shared/bridge/desktopApi';
 import { toDesktopMediaUrl } from '../shared/utils/formatters';
+import type { TemporaryAudioStorage } from '../shared/types';
+import type { NativeOfflineStorage } from '../shared/types/offlineCache';
 
 if (isTauri()) {
   type Listener = Parameters<DesktopTransport['on']>[1];
@@ -32,18 +34,6 @@ if (isTauri()) {
       if (channel === 'music:offlineAudioUrl' && typeof result === 'string') {
         return toDesktopMediaUrl(result);
       }
-      if (
-        channel === 'music:downloadAudioBuffer' &&
-        result &&
-        typeof result === 'object' &&
-        'audioBase64' in result &&
-        typeof result.audioBase64 === 'string'
-      ) {
-        const binary = atob(result.audioBase64);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-        return bytes;
-      }
       return result;
     },
     send: (channel, ...args) => {
@@ -59,7 +49,49 @@ if (isTauri()) {
       if (callbacks?.size === 0) listeners.delete(channel);
     },
   });
-  window.electronAPI = api;
+  api.temporaryAudio = {
+    async download(url, requestId, maxBytes) {
+      const file = (await request('desktop_request', 'temporaryAudio:download', [
+        url,
+        requestId,
+        maxBytes,
+      ])) as Awaited<ReturnType<TemporaryAudioStorage['download']>>;
+      return { ...file, url: toDesktopMediaUrl(file.url) };
+    },
+    cancel: (requestId) =>
+      request('desktop_request', 'temporaryAudio:cancel', [requestId]).then(() => undefined),
+    remove: (fileId) =>
+      request('desktop_request', 'temporaryAudio:remove', [fileId]).then(() => undefined),
+  };
+  const offline = <T>(action: string, ...args: unknown[]): Promise<T> =>
+    request('desktop_request', `offline:${action}`, args) as Promise<T>;
+  api.offlineStorage = {
+    isMigrated: () => offline('isMigrated'),
+    finishMigration: (pendingRemovals) => offline('finishMigration', pendingRemovals),
+    begin: (key, legacy) => offline('begin', key, legacy),
+    download: (url, requestId) => offline('download', url, requestId),
+    append: (ticket, part, bytes) =>
+      invoke('offline_cache_chunk', bytes, {
+        headers: { 'x-soso-offline-id': ticket, 'x-soso-offline-part': part },
+      }),
+    commit: (ticket, metadata, fileId) => offline('commit', ticket, { metadata, fileId }),
+    cancel: (ticket, fileId) => offline('cancel', ticket, fileId),
+    async get(key) {
+      const entry = await offline<Awaited<ReturnType<NativeOfflineStorage['get']>>>('get', key);
+      return (
+        entry && {
+          audio: toDesktopMediaUrl(entry.audio),
+          cover: entry.cover ? toDesktopMediaUrl(entry.cover) : null,
+        }
+      );
+    },
+    list: () => offline('list'),
+    keys: () => offline('keys'),
+    stats: () => offline('stats'),
+    remove: (key) => offline('remove', key),
+    clear: () => offline('clear'),
+  };
+  window.desktopAPI = api;
   if (nativeWindow.label === 'main') {
     document.addEventListener('auxclick', (event) => {
       if (event.button !== 3 && event.button !== 4) return;

@@ -276,12 +276,6 @@ export const WeatherEffects: React.FC = () => {
     let isDisposed = false;
     const render = () => {
       if (isDisposed) return;
-      if (document.hidden) {
-        setTimeout(() => {
-          if (!isDisposed) animationFrameId = requestAnimationFrame(render);
-        }, 500);
-        return;
-      }
       time += 1;
       ctx.clearRect(0, 0, width, height);
 

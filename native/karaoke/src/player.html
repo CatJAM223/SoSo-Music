@@ -1,0 +1,121 @@
+<div
+  class="karaoke-modal fixed inset-0 z-50 flex flex-col overflow-hidden text-white select-none animate-fade-in"
+  data-mode="lyrics"
+  role="dialog"
+  aria-modal="true"
+  style="-webkit-app-region: no-drag"
+>
+  <img class="karaoke-backdrop" alt="" hidden />
+  <div class="karaoke-shade absolute inset-0 pointer-events-none"></div>
+  <div
+    class="karaoke-header relative z-30 flex items-center justify-between px-6 lg:px-12 py-4 shrink-0 gap-4"
+  >
+    <div class="flex-1 min-w-0">
+      <div class="guitar-info flex gap-3 items-center">
+        <img class="w-10 h-10 rounded-xl object-cover" alt="" hidden />
+        <div class="min-w-0">
+          <h3 class="font-bold truncate text-sm"></h3>
+          <p class="truncate text-xs text-zinc-400"></p>
+        </div>
+      </div>
+    </div>
+    <div
+      class="modes flex p-1 bg-black/40 backdrop-blur-md rounded-2xl border border-white/10 gap-1"
+      hidden
+    >
+      <button data-action="lyrics"></button><button data-action="guitar"></button>
+    </div>
+    <div class="flex items-center justify-end gap-3 flex-1">
+      <button class="guitar-info rounded-full bg-white/10 p-2.5" data-action="toggle">
+        <svg viewBox="0 0 24 24">
+          <path class="play" d="M5 3Q5 1 7 2L22 11Q23 12 22 13L7 22Q5 23 5 21Z" />
+          <path class="pause" d="M4 3H10V21H4ZM14 3H20V21H14Z" />
+        </svg>
+      </button>
+      <button
+        data-action="close"
+        class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center transition-all active:scale-95 shadow-xl border border-white/15"
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        >
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+    </div>
+  </div>
+  <div class="karaoke-body relative z-10 flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+    <div class="karaoke-media flex flex-col items-center justify-center select-none shrink-0">
+      <div class="karaoke-art relative aspect-square overflow-hidden bg-black/40">
+        <div class="cover-placeholder absolute inset-0 grid place-items-center text-6xl opacity-40">
+          ♫
+        </div>
+        <img class="w-full h-full object-cover relative" alt="" hidden />
+        <div class="clip-slot"></div>
+      </div>
+      <div class="karaoke-progress flex items-center tabular-nums">
+        <span class="elapsed">0:00</span>
+        <div
+          class="seek relative flex-1 py-2 cursor-pointer touch-none select-none"
+          role="slider"
+          tabindex="0"
+          aria-valuemin="0"
+        >
+          <div class="karaoke-rail rounded-full bg-white/25">
+            <div
+              class="position relative rounded-full bg-white h-full"
+              style="width: calc(var(--playback-progress, 0) * 100%)"
+            >
+              <div
+                class="karaoke-thumb absolute top-1/2 right-0 translate-x-1/2 -translate-y-1/2 rounded-full bg-white"
+              ></div>
+            </div>
+          </div>
+        </div>
+        <span class="duration">0:00</span>
+      </div>
+      <div class="karaoke-track-info text-center">
+        <h2 class="font-bold truncate drop-shadow-md"></h2>
+        <p class="text-white/85 truncate"></p>
+      </div>
+      <div class="karaoke-transport">
+        <button data-action="prev">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 3H6V21H3ZM21 3V21Q21 23 19 22L7 13Q6 12 7 11L19 2Q21 1 21 3" />
+          </svg>
+        </button>
+        <button data-action="toggle" class="karaoke-play">
+          <svg viewBox="0 0 24 24">
+            <path class="play" d="M5 3Q5 1 7 2L22 11Q23 12 22 13L7 22Q5 23 5 21Z" />
+            <path class="pause" d="M4 3H10V21H4ZM14 3H20V21H14Z" />
+          </svg>
+        </button>
+        <button data-action="next">
+          <svg viewBox="0 0 24 24">
+            <path d="M21 3H18V21H21ZM3 3V21Q3 23 5 22L17 13Q18 12 17 11L5 2Q3 1 3 3" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="karaoke-lyrics-column relative flex flex-1 min-w-0 min-h-0 overflow-hidden">
+      <div
+        class="karaoke-lyrics-scroll relative z-10 flex-1 min-h-0 overflow-y-auto text-left select-none"
+        data-follow="true"
+      >
+        <div class="karaoke-lines"></div>
+      </div>
+      <button
+        data-action="follow"
+        class="absolute bottom-8 left-1/2 -translate-x-1/2 z-30 px-5 py-2.5 rounded-full bg-white text-black font-black text-xs shadow-2xl"
+        hidden
+      ></button>
+    </div>
+  </div>
+  <div class="guitar-slot contents"></div>
+</div>

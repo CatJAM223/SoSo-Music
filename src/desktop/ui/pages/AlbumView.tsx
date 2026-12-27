@@ -69,12 +69,12 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
 
           {/* Info */}
           <div className="flex-1 text-center sm:text-left space-y-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-zinc-400">
               <Disc3 className="w-4 h-4 text-soso-brand" />
               <span>{formatRecordType(recordType)}</span>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white tracking-tight leading-tight">
+            <h1 className="text-3xl sm:text-4xl font-semibold text-slate-900 dark:text-white tracking-tight leading-tight">
               {albumTitle}
             </h1>
 
@@ -122,7 +122,7 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
                 <button
                   {...youtubeDisabledProps(album, youtubeDisabled)}
                   onClick={handlePlayAlbum}
-                  className="flex items-center gap-2 px-6 py-3 rounded-full bg-soso-brand text-black font-bold text-sm hover:scale-105 active:scale-95 transition-all shadow-lg shadow-soso-brand/25"
+                  className="flex items-center gap-2 px-6 py-3 rounded-full bg-soso-brand text-black font-bold text-sm active:scale-95 transition-ui shadow-lg"
                 >
                   {isPlayingThisAlbum ? (
                     <>
@@ -153,7 +153,7 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
                   })
                 }
                 title={isSaved ? t('Удалить из Моей музыки') : t('Добавить альбом в Мою музыку')}
-                className={`flex items-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-all shadow-md hover:scale-105 active:scale-95 border ${
+                className={`flex items-center gap-2 px-5 py-3 rounded-full font-bold text-sm transition-ui shadow-md active:scale-95 border ${
                   isSaved
                     ? 'bg-soso-brand/15 text-soso-brand border-soso-brand/40 hover:bg-rose-500/15 hover:text-rose-500 hover:border-rose-500/40'
                     : 'bg-slate-200/90 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border-slate-300 dark:border-zinc-700 hover:bg-slate-300 dark:hover:bg-zinc-700'
@@ -178,7 +178,7 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
 
       {/* Tracks Table (Hide redundant Album column) */}
       <div className="space-y-4">
-        <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
+        <h2 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
           {t('Треки альбома')}
         </h2>
 

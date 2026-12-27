@@ -44,21 +44,21 @@ export function PlayerOverlay() {
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
     document.body.style.overflow = 'hidden';
-    const offLanguage = window.electronAPI?.onOverlayLanguageChanged?.((language) => {
+    const offLanguage = window.desktopAPI?.onOverlayLanguageChanged?.((language) => {
       receivedLanguage = true;
       if (active) setLocale(language);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getOverlayLanguage?.()
       .then((language) => {
         if (active && !receivedLanguage) setLocale(language);
       })
       .catch(() => {});
-    const offOpacity = window.electronAPI?.onOverlayOpacityChanged?.((value) => {
+    const offOpacity = window.desktopAPI?.onOverlayOpacityChanged?.((value) => {
       receivedOpacity = true;
       if (active) setOpacity(value);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getOverlayOpacity?.()
       .then((value) => {
         if (active && !receivedOpacity) setOpacity(value);
@@ -69,27 +69,27 @@ export function PlayerOverlay() {
       if (!value) drag.current = null;
       if (active) setEditing(value);
     };
-    const offMode = window.electronAPI?.onOverlayEditingChanged?.((value) => {
+    const offMode = window.desktopAPI?.onOverlayEditingChanged?.((value) => {
       receivedMode = true;
       changeMode(value);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getOverlayEditing?.()
       .then((value) => {
         if (active && !receivedMode) changeMode(value);
       })
       .catch(() => {});
-    const off = window.electronAPI?.onWidgetStateUpdate?.((value) => {
+    const off = window.desktopAPI?.onWidgetStateUpdate?.((value) => {
       receivedState = true;
       if (active) setState(value);
     });
-    void window.electronAPI
+    void window.desktopAPI
       ?.getOverlayState?.()
       .then((value) => {
         if (active && value && !receivedState) setState(value);
       })
       .catch(() => {});
-    void window.electronAPI
+    void window.desktopAPI
       ?.getOverlayLayout?.()
       .then((value) => {
         if (active && revision.current === ticket) {
@@ -138,7 +138,7 @@ export function PlayerOverlay() {
     const pointerEnd = (event: PointerEvent) => {
       if (!drag.current || drag.current.pointer !== event.pointerId) return;
       drag.current = null;
-      void window.electronAPI
+      void window.desktopAPI
         ?.saveOverlayLayout?.(current.current)
         .then(() => {
           if (active) setError('');
@@ -169,7 +169,7 @@ export function PlayerOverlay() {
   }
   async function persist() {
     try {
-      await window.electronAPI?.saveOverlayLayout?.(current.current);
+      await window.desktopAPI?.saveOverlayLayout?.(current.current);
       setError('');
     } catch {
       setError(t('Не удалось сохранить положение оверлея.'));
@@ -198,8 +198,8 @@ export function PlayerOverlay() {
   async function finish(save = true) {
     if (save && !layoutReady) return;
     try {
-      if (save) await window.electronAPI?.saveOverlayLayout?.(current.current);
-      await window.electronAPI?.finishOverlayEditing?.();
+      if (save) await window.desktopAPI?.saveOverlayLayout?.(current.current);
+      await window.desktopAPI?.finishOverlayEditing?.();
       editMode.current = false;
       drag.current = null;
       setEditing(false);

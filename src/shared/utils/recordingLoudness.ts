@@ -37,7 +37,7 @@ type Profile = { db: number; at: number; validated: boolean };
 type Rows = [string, Profile][];
 
 export class LoudnessProfiles {
-  static readonly STORAGE_KEY = 'soso_recording_loudness_v2';
+  static readonly STORAGE_KEY = 'soso_recording_loudness_v3';
   private rows: Rows = [];
   private readonly storage?: Pick<Storage, 'getItem' | 'setItem'>;
   private readonly now: () => number;
@@ -68,13 +68,14 @@ export class LoudnessProfiles {
     });
   }
 
-  set(key: string, db: number): number | null {
+  set(key: string, db: number, { provisional = false } = {}): number | null {
     const updated = runJsonCompute<Rows | null>('loudness_profile', {
       op: 'write',
       rows: this.rows,
       key,
       db: Number.isFinite(db) ? db : null,
       now: this.now(),
+      provisional,
     });
     if (!updated) return null;
     this.rows = updated;

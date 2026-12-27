@@ -6,7 +6,13 @@ import { createRequire } from 'node:module';
 import { build } from 'vite';
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../../', import.meta.url));
-export async function runAudioBrowserFixture(name, rendererModule, runner) {
+export async function runAudioBrowserFixture(
+  name,
+  rendererModule,
+  runner,
+  timeoutMs = 60000,
+  args = [],
+) {
   const scratch = path.join(root, 'scratch');
   fs.mkdirSync(scratch, { recursive: true });
   const directory = fs.mkdtempSync(path.join(scratch, name + '-'));
@@ -27,7 +33,7 @@ export async function runAudioBrowserFixture(name, rendererModule, runner) {
     import {${runner}} from '../../scripts/testing/${rendererModule}';
     window.audioFixtureResult=(async()=>{
       if(!await initializeRustCompute(await (await fetch(new URL('compute/soso-core.wasm',document.baseURI))).arrayBuffer())) throw Error('Rust initialization failed');
-      return await ${runner}();
+      return await ${runner}(...${JSON.stringify(args)});
     })().catch(error=>({ok:false,error:String(error),stack:error.stack}));
   `,
     );
@@ -41,27 +47,26 @@ export async function runAudioBrowserFixture(name, rendererModule, runner) {
     fs.cpSync(path.join(root, 'public/compute'), path.join(directory, 'built/compute'), {
       recursive: true,
     });
-    const main = `const {app,BrowserWindow,session}=require('electron');
+    const main = `const {fixture,ChromiumPage,network}=require(${JSON.stringify(require.resolve('./browserFixture.cjs'))});
 const fs=require('node:fs'),path=require('node:path');
-app.setPath('userData',path.join(__dirname,'profile'));
-app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
-const deadline=setTimeout(()=>app.exit(1),60000);
-app.whenReady().then(async()=>{
+const deadline=setTimeout(()=>fixture.exit(1),${timeoutMs});
+fixture.start().then(async()=>{
  let external=0;
- session.defaultSession.webRequest.onBeforeRequest((details,reply)=>{const ok=/^(file|blob|data|devtools):/.test(details.url);if(!ok)external++;reply({cancel:!ok});});
- const window=new BrowserWindow({show:false,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false}});
- window.webContents.setAudioMuted(true);
+ network.onBeforeRequest((details,reply)=>{const ok=/^(file|blob|data|devtools):/.test(details.url);if(!ok)external++;reply({cancel:!ok});});
+ const window=new ChromiumPage();
+ window.on('console-message', ({message}) => {
+   if(message.startsWith('SOAK_SAMPLE ')) console.log(message);
+ });
  await window.loadFile(path.join(__dirname,'built/index.html'));
- const result=await window.webContents.executeJavaScript('window.audioFixtureResult');
- fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({...result,externalRequests:external,electron:process.versions.electron,chromium:process.versions.chrome},null,2));
- console.log(JSON.stringify(result));clearTimeout(deadline);window.destroy();app.exit(result?.ok && external===0?0:1);
-}).catch(error=>{console.error(error);clearTimeout(deadline);app.exit(1);});`;
+ const result=await window.evaluate('window.audioFixtureResult');
+ fs.writeFileSync(${JSON.stringify(resultFile)},JSON.stringify({...result,externalRequests:external},null,2));
+ console.log(JSON.stringify(result));clearTimeout(deadline);await window.close();fixture.exit(result?.ok && external===0?0:1);
+}).catch(error=>{console.error(error);clearTimeout(deadline);fixture.exit(1);});`;
     const target = path.join(directory, 'main.cjs');
     fs.writeFileSync(target, main);
     const env = { ...process.env };
-    delete env.ELECTRON_RUN_AS_NODE;
     process.exitCode = await new Promise((resolve, reject) => {
-      const child = spawn(require('electron'), [target], {
+      const child = spawn(process.execPath, [target], {
         cwd: root,
         env,
         windowsHide: true,

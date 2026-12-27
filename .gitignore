@@ -3,7 +3,6 @@
 .agents/**/.env
 node_modules/
 /dist/
-/dist-electron/
 /release/
 /build/
 .tools/
@@ -67,8 +66,7 @@ coverage/
 *.p12
 *.pfx
 
-# Electron archives and local diagnostics.
-*.asar
+# Local crash dumps.
 *.dmp
 
 # Reproducible Rust compute output; sources and Cargo.lock stay in the repository.

@@ -25,7 +25,7 @@ export function likedTrackToTrack(item: LikedTrack): Track {
       cover_big: cover,
       cover_xl: cover,
     },
-    duration: item.duration || 180,
+    duration: item.duration || 0,
     preview: item.preview_url,
     source,
   };

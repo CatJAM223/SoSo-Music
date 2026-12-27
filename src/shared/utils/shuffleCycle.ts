@@ -1,18 +1,7 @@
-import { encodeQueueId, runQueuePolicy } from '../compute/queuePolicy.ts';
-import { queueEntryKey, queueEntryInput, type QueueItem } from './queueEntry.ts';
+import { encodeQueueId, queuePolicy, type ShuffleAction } from '../compute/queuePolicy.ts';
+import { queueEntryKey, type QueueItem } from './queueEntry.ts';
 
-export function sameShuffleCollection(a: readonly QueueItem[], b: readonly QueueItem[]): boolean {
-  return runQueuePolicy<boolean>({
-    op: 'same_collection',
-    a: a.map(queueEntryInput),
-    b: b.map(queueEntryInput),
-  });
-}
-
-type Action =
-  'visit' | 'has_next' | 'upcoming' | 'prioritize' | 'move' | 'reshuffle' | 'next' | 'previous';
 type QueueKey = string | number | undefined;
-type ShuffleResult<T> = { state: unknown; result: T } | { randomNeeded: number };
 const wireKey = (id: QueueKey) => (id == null ? undefined : encodeQueueId(String(id)));
 
 /** Keep an immutable Rust state snapshot so queue undo can restore it independently. */
@@ -20,13 +9,8 @@ export class ShuffleCycle {
   private snapshot: unknown;
 
   static shuffledTail<T>(queue: readonly T[], current: number): T[] | undefined {
-    const request = { op: 'shuffle_tail', length: queue.length, current };
-    const plan = runQueuePolicy<{ indices: number[] } | { randomNeeded: number }>(request);
-    if ('indices' in plan) return;
-    const { indices } = runQueuePolicy<{ indices: number[] }>({
-      ...request,
-      random: Array.from({ length: plan.randomNeeded }, () => Math.random()),
-    });
+    const indices = queuePolicy.shuffledTail(queue.length, current);
+    if (!indices.length) return;
     return [
       ...queue.slice(0, queue.length - indices.length),
       ...indices.map((index) => queue[index]),
@@ -43,33 +27,27 @@ export class ShuffleCycle {
     this.snapshot = undefined;
   }
 
-  private command<T>(
-    action: Action,
+  private command<A extends ShuffleAction>(
+    action: A,
     queue: readonly QueueItem[] = [],
     current?: QueueKey,
     repeat = false,
     random = Math.random,
     from?: QueueKey,
     to?: QueueKey,
-  ): T {
-    const request = {
-      op: 'shuffle',
-      state: this.snapshot,
-      action,
-      keys: queue.map((item) => wireKey(queueEntryKey(item))),
-      current: wireKey(current),
-      repeat,
-      from: wireKey(from),
-      to: wireKey(to),
-    };
-    let response = runQueuePolicy<ShuffleResult<T>>(request);
-    if ('randomNeeded' in response) {
-      response = runQueuePolicy<ShuffleResult<T>>({
-        ...request,
-        random: Array.from({ length: response.randomNeeded }, () => random()),
-      });
-    }
-    if ('randomNeeded' in response) throw Error('Rust shuffle rejected the random samples');
+  ) {
+    const response = queuePolicy.shuffle(
+      {
+        state: this.snapshot,
+        action,
+        keys: queue.map((item) => wireKey(queueEntryKey(item))),
+        current: wireKey(current),
+        repeat,
+        from: wireKey(from),
+        to: wireKey(to),
+      },
+      random,
+    );
     this.snapshot = response.state;
     return response.result;
   }
@@ -115,10 +93,10 @@ export class ShuffleCycle {
     repeatAll: boolean,
     random = Math.random,
   ): number {
-    return this.command<number | null>('next', queue, currentId, repeatAll, random) ?? -1;
+    return this.command('next', queue, currentId, repeatAll, random) ?? -1;
   }
 
   previous(queue: readonly QueueItem[], currentId: QueueKey): number {
-    return this.command<number | null>('previous', queue, currentId) ?? -1;
+    return this.command('previous', queue, currentId) ?? -1;
   }
 }

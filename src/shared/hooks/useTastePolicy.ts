@@ -1,3 +1,6 @@
+import type { Track } from '../types/index.ts';
+import { personalWave } from '../services/wavePersonal.ts';
+import { isTasteEligible } from '../utils/tastePolicy.ts';
 import { useSyncExternalStore } from 'react';
 import type { TasteExclusionChange, TastePolicySnapshot } from '../types/tastePolicy.ts';
 import { platformBridge } from '../bridge/platformBridge.ts';
@@ -45,4 +48,8 @@ function subscribe(listener: () => void) {
 }
 export function useTastePolicy() {
   return useSyncExternalStore(subscribe, readTastePolicy, readTastePolicy);
+}
+
+export function rememberPlaylistTrack(track: Track) {
+  if (isTasteEligible(track, policy)) personalWave.remember(track, 'playlist', policy.revision);
 }

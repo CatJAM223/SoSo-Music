@@ -4,10 +4,11 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Search, RefreshCw } from 'lucide-react';
 import { Genre, Track, MusicSource } from '../../../shared/types';
 import type { NavigateToArtist } from '../../../shared/types/artistNavigation';
+import { LoadNotice } from '../components/LoadNotice';
 import { TrackTable } from '../components/TrackTable';
 import { CatLoader } from '../components/CatLoader';
 import { platformBridge } from '../../../shared/bridge/platformBridge';
-import { getGenreArtists } from '../../../shared/services/genreCatalog';
+import { useTastePolicy } from '../../../shared/hooks/useTastePolicy';
 
 interface GenresViewProps {
   onOpenAddToPlaylist: (track: Track) => void;
@@ -21,6 +22,7 @@ export const GenresView: React.FC<GenresViewProps> = ({
   onNavigateToAlbum,
 }) => {
   useLocale();
+  const { revision } = useTastePolicy();
   const [genres, setGenres] = useState<Genre[]>([]);
   const [selectedGenre, setSelectedGenre] = useState<Genre | null>(null);
   const [genreTracks, setGenreTracks] = useState<Track[]>([]);
@@ -31,24 +33,34 @@ export const GenresView: React.FC<GenresViewProps> = ({
   const [hasTrackError, setHasTrackError] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
 
+  const [genreAttempt, setGenreAttempt] = useState(0);
+  const [genreError, setGenreError] = useState(false);
+
   useEffect(() => {
-    const fetchGenres = async () => {
+    let active = true;
+    async function fetchGenres() {
       setLoadingGenres(true);
+      setGenreError(false);
       try {
         const res = await platformBridge.getGenres();
-        if (res?.data) {
-          setGenres(res.data);
-        }
-      } catch (err) {
-        console.error('Error fetching genres:', err);
+        if (!active) return;
+        if (Array.isArray(res?.data)) setGenres(res.data);
+        else setGenreError(true);
+      } catch {
+        if (active) setGenreError(true);
       } finally {
-        setLoadingGenres(false);
+        if (active) setLoadingGenres(false);
       }
+    }
+    void fetchGenres();
+    return () => {
+      active = false;
     };
-    fetchGenres();
-  }, []);
+  }, [genreAttempt]);
 
-  const genreTrackCacheRef = useRef(new Map<string, { tracks: Track[]; expires: number }>());
+  const genreTrackCacheRef = useRef(
+    new Map<string, { tracks: Track[]; expires: number; revision: number }>(),
+  );
 
   useEffect(() => {
     if (!selectedGenre) return;
@@ -56,7 +68,7 @@ export const GenresView: React.FC<GenresViewProps> = ({
     const key = `${selectedGenre.id}:${source}`;
     const cached = genreTrackCacheRef.current.get(key);
     setHasTrackError(false);
-    if (cached && cached.expires > Date.now()) {
+    if (cached && cached.revision === revision && cached.expires > Date.now()) {
       setGenreTracks(cached.tracks);
       setLoadingTracks(false);
       return () => {
@@ -74,6 +86,7 @@ export const GenresView: React.FC<GenresViewProps> = ({
         if (tracks.length)
           genreTrackCacheRef.current.set(key, {
             tracks,
+            revision,
             expires: Date.now() + 5 * 60 * 1000,
           });
       })
@@ -87,7 +100,7 @@ export const GenresView: React.FC<GenresViewProps> = ({
     return () => {
       active = false;
     };
-  }, [selectedGenre, source, refreshToken]);
+  }, [selectedGenre, source, refreshToken, revision]);
 
   const visibleTracks = genreTracks;
   const groups = [
@@ -106,7 +119,7 @@ export const GenresView: React.FC<GenresViewProps> = ({
       {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white md:text-3xl">
+          <h1 className="text-xl md:text-[28px] font-semibold tracking-tight text-slate-900 dark:text-white">
             {t('Музыкальные жанры')}
           </h1>
         </div>
@@ -125,6 +138,15 @@ export const GenresView: React.FC<GenresViewProps> = ({
 
       {loadingGenres ? (
         <CatLoader message={t('Загрузка списка жанров...')} size="lg" />
+      ) : genreError ? (
+        <LoadNotice
+          message={t('Не удалось загрузить жанры')}
+          onRetry={() => setGenreAttempt((value) => value + 1)}
+        />
+      ) : genres.length === 0 ? (
+        <p role="status" className="py-8 text-center text-sm text-[color:var(--text-secondary)]">
+          {t('Список жанров пока пуст')}
+        </p>
       ) : visibleGenres.length > 0 ? (
         <div className="space-y-6">
           {groups.map((group) => (
@@ -191,7 +213,7 @@ export const GenresView: React.FC<GenresViewProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-zinc-400">
-            {getGenreArtists(selectedGenre.id).join(' · ')}
+            {[...new Set(visibleTracks.map((t) => t.artist.name))].slice(0, 6).join(' · ')}
           </p>
           <div className="flex flex-wrap gap-2" role="group" aria-label={t('Площадка в жанрах')}>
             {(

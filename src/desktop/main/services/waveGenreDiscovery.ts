@@ -117,7 +117,11 @@ export async function includeWaveGenreDiscovery(
   recent: readonly Track[] = [],
   signal?: AbortSignal,
 ): Promise<void> {
-  const selected = selectWaveLibraryGenres(genres, options.mood);
+  const plan = options.plan;
+  const queries = plan?.queries;
+  const selected = queries?.length
+    ? queries.map((name) => ({ name, share: 1, tracks: 0 }))
+    : selectWaveLibraryGenres(genres, options.mood);
   if (!selected.length) return;
   const replies = await mapConcurrentSettled(
     selected,
@@ -130,6 +134,45 @@ export async function includeWaveGenreDiscovery(
     targets,
     (target) => resolveGenreDiscovery(options, target, signal),
     3,
+  );
+  signal?.throwIfAborted();
+}
+
+/** A search result is a possible fallback, never a tag for the recording. */
+export async function searchWaveGenres(
+  options: WaveMoodCandidates,
+  signal?: AbortSignal,
+  extra = false,
+) {
+  const { plan, pool, catalog } = options;
+  if (!plan) return;
+  // A sparse neighbouring style may have only a few classified uploads on
+  // the first page. Look deeper before switching away from the core genre.
+  const queries = extra ? [...plan.queries, ...plan.alternatives] : plan.queries;
+  await mapConcurrentSettled(
+    queries,
+    async (genre) => {
+      signal?.throwIfAborted();
+      const deeper = extra && plan.queries.includes(genre);
+      const reply = await catalog.both(genre, deeper ? 50 : 20);
+      signal?.throwIfAborted();
+      const tracks = reply.data.filter(plan.isNewArtist);
+      const add = (rows: Track[]) =>
+        pool.addRanked(
+          rows,
+          queries.length === 1 || deeper ? 20 : 12,
+          undefined,
+          'genre',
+          (track) =>
+            Number(waveMusicProfile(track).styles.has(genre)) +
+            (plan.directed ? plan.moodConfidence(plan.withMeasurement(track)) : 0),
+        );
+      if (!plan.directed) return add(tracks);
+      plan.target(tracks);
+      for (const source of new Set(tracks.map((track) => track.source)))
+        add(tracks.filter((track) => track.source === source));
+    },
+    2,
   );
   signal?.throwIfAborted();
 }

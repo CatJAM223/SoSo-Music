@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
-import { DatabaseManager } from '../src/desktop/main/db/index.ts';
+import { DatabaseManager } from './fixtures/library/index.ts';
 
 const deferred = () => {
   let resolve, reject;
@@ -38,12 +38,12 @@ function bridgeHarness(native, mobile) {
   const source = stripModuleImports(
     readFileSync(new URL('../src/shared/bridge/platformBridge.ts', import.meta.url), 'utf8'),
   ).replace(/^export /gm, '');
-  const context = vm.createContext({ window: { electronAPI: native }, MobileStorage: mobile });
+  const context = vm.createContext({ window: { desktopAPI: native }, MobileStorage: mobile });
   vm.runInContext(stripTypeScriptTypes(source) + '\nthis.bridge = platformBridge;', context);
   return context.bridge;
 }
 
-test('Liked IDs use the small native read and preserve older desktop preload fallback', async () => {
+test('Liked IDs use the small native read and never request entire tracks', async () => {
   let fullReads = 0,
     mobileReads = 0;
   const mobile = {
@@ -64,13 +64,11 @@ test('Liked IDs use the small native read and preserve older desktop preload fal
   assert.deepEqual(Array.from(await bridgeHarness(native, mobile).getLikedTrackIds()), ['sc_10']);
   assert.equal(fullReads, 0);
   assert.equal(mobileReads, 0);
-  assert.deepEqual(
-    Array.from(
-      await bridgeHarness({ getLikedTracks: native.getLikedTracks }, mobile).getLikedTrackIds(),
-    ),
-    ['dz_20'],
+  await assert.rejects(
+    bridgeHarness({ getLikedTracks: native.getLikedTracks }, mobile).getLikedTrackIds(),
+    /Desktop API/,
   );
-  assert.equal(fullReads, 1);
+  assert.equal(fullReads, 0);
   assert.equal(mobileReads, 0);
 });
 
@@ -147,7 +145,6 @@ test('Refresh after import wins even when the previous request finishes last; re
 
 test('Database ID read preserves favorite records for the wave and reflects additions/removals', async (t) => {
   const db = new DatabaseManager(':memory:');
-  db.save = () => {};
   await db.init();
   t.after(() => db.db.close());
   for (const id of ['123', 'dz_456', 'sc_77', 'yt_video'])

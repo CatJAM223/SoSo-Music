@@ -1,112 +1,112 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
-import vm from 'node:vm';
-import { isCurrentPlaybackRequest } from '../src/shared/utils/playbackRecovery.ts';
-const source = readFileSync(
-  new URL('../src/shared/services/playbackEngine.ts', import.meta.url),
-  'utf8',
-);
-function stalledFixture(readyState = 2) {
-  const begin = source.indexOf('    const scheduleStalledRecovery =');
-  const end = source.indexOf('\n    const handleStalled =', begin);
-  assert.ok(begin >= 0 && end > begin);
-  let timer,
-    recoveries = 0;
-  const audio = {
-    paused: false,
-    src: 'https://audio.test/track',
-    currentSrc: 'https://audio.test/track',
-    currentTime: 0,
-    readyState,
-  };
-  const context = {
-    NativeAudioElement: class {},
-    false: false,
-    audio,
-    currentTrackRef: { current: { id: 'track' } },
-    streamRequestIdRef: { current: 1 },
-    stalledRecoveryTimerRef: { current: null },
-    isCurrentPlaybackRequest,
-    setTimeout(fn) {
-      timer = fn;
-      return 1;
-    },
-    PlaybackLogger: { warn() {} },
-    handleErrorRef: { current: () => recoveries++ },
-  };
-  vm.runInNewContext(
-    stripTypeScriptTypes(source.slice(begin, end)) + '\nthis.schedule=scheduleStalledRecovery;',
-    context,
+import Hls from 'hls.js';
+import { attachHlsAudio } from '../src/shared/services/hlsAudio.ts';
+import { createStallRecovery } from '../src/shared/services/stallRecovery.ts';
+
+function stalledFixture(t, readyState = 2) {
+  const timers = t.mock.timers;
+  const audio = { paused: false, src: 'https://audio.test/track', currentTime: 0, readyState };
+  const state = { requestId: 1, track: { id: 'track' } };
+  let recoveries = 0;
+  const recovery = createStallRecovery(
+    () => state,
+    () => recoveries++,
   );
   return {
     audio,
-    context,
+    state,
+    schedule: () => recovery.schedule(audio),
+    cancel: recovery.cancel,
     fire() {
-      context.schedule();
-      timer?.();
+      recovery.schedule(audio);
+      timers.tick(8000);
     },
     recoveries: () => recoveries,
   };
 }
-test('Audio watchdog retries a stalled source with only the current frame buffered', () => {
-  const h = stalledFixture();
+test('Audio watchdog retries a stalled source with only the current frame buffered', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = stalledFixture(t);
   h.fire();
   assert.equal(h.recoveries(), 1);
 });
-test('Audio watchdog leaves future buffered data and actual playback progress alone', () => {
-  const buffered = stalledFixture(3);
+test('Audio watchdog leaves future buffered data and actual playback progress alone', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const buffered = stalledFixture(t, 3);
   buffered.fire();
   assert.equal(buffered.recoveries(), 0);
-  const progressed = stalledFixture();
-  progressed.context.schedule();
+  const progressed = stalledFixture(t);
+  progressed.schedule();
   progressed.audio.currentTime = 1;
   progressed.fire();
   assert.equal(progressed.recoveries(), 0);
 });
-import { HlsRecoveryBudget } from '../src/shared/utils/hlsRecovery.ts';
+
+test('A stall timer can be cancelled after progress extends the deadline', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = stalledFixture(t);
+  h.schedule();
+  h.audio.currentTime = 3;
+  h.fire();
+  h.cancel();
+  t.mock.timers.tick(8000);
+  assert.equal(h.recoveries(), 0);
+});
+
 function hlsFixture({
-  snippet = false,
   stale = false,
   throws = false,
   destroyThrows = false,
+  attachThrows = false,
 } = {}) {
-  const begin = source.indexOf('      const recoveryBudget = new HlsRecoveryBudget();');
-  const end = source.indexOf('\n    } else {', begin);
-  assert.ok(begin >= 0 && end > begin);
   const callbacks = new Map();
   let timeout;
   const calls = [],
-    positions = [];
+    positions = [],
+    failures = [];
+  const audio = { currentTime: 42 };
+  const slot = { current: null };
   const hls = {
     on(event, fn) {
       callbacks.set(event, fn);
     },
+    attachMedia() {
+      if (attachThrows) throw Error('attach');
+    },
     loadSource() {},
     startLoad() {
       calls.push('reload');
-      if (throws) throw new Error('network');
+      if (throws) throw Error('network');
     },
     recoverMediaError() {
       calls.push('recover');
     },
     destroy() {
       calls.push('destroy');
-      callbacks.get('destroying')?.();
-      context.audio.currentTime = 0;
-      if (destroyThrows) throw new Error('detach');
+      callbacks.get(Hls.Events.DESTROYING)?.();
+      audio.currentTime = 0;
+      if (destroyThrows) throw Error('detach');
     },
   };
-  const context = {
-    HlsRecoveryBudget,
-    hls,
-    hlsRef: { current: hls },
-    Hls: {
-      Events: { ERROR: 'error', DESTROYING: 'destroying' },
-      ErrorTypes: { NETWORK_ERROR: 'network', MEDIA_ERROR: 'media' },
+  attachHlsAudio(
+    {
+      hls,
+      slot,
+      audio,
+      trackId: 'fixture',
+      url: 'https://fixture.invalid/playlist.m3u8',
+      stale: () => stale,
+      prepareOnly: false,
+      resumePosition: () => audio.currentTime,
+      onManifest: () => calls.push('manifest'),
+      onFailure(position, failure) {
+        positions.push(position);
+        failures.push(failure);
+        calls.push('refresh');
+      },
     },
-    watchAudioStartup(_audio, current, expired) {
+    (_audio, current, expired) => {
       timeout = () => {
         if (current()) expired();
       };
@@ -114,38 +114,22 @@ function hlsFixture({
         timeout = null;
       };
     },
-    playbackAbortRef: { current: new AbortController() },
-    pendingPositionRef: { current: null },
-    streamUrl: 'https://fixture.invalid/playlist.m3u8',
-    trackId: 'fixture',
-    loadOwner: undefined,
-    isStaleLoad: () => stale,
-    isSnippet: snippet,
-    prepareOnly: false,
-    audio: {
-      currentTime: 42,
-      pause() {
-        calls.push('pause');
-      },
-    },
-    handleErrorRef: {
-      current: (forced, position) => {
-        positions.push(position);
-        calls.push(forced ? 'refresh' : 'wrong-refresh');
-      },
-    },
-    PlaybackLogger: { warn() {} },
-  };
-  vm.runInNewContext(stripTypeScriptTypes(source.slice(begin, end)), context);
+  );
   return {
-    context,
+    slot,
     calls,
     positions,
+    failures,
     expire() {
       timeout?.();
     },
+    manifest() {
+      callbacks.get(Hls.Events.MANIFEST_PARSED)();
+    },
     emit(type = 'network', fatal = true, extra = {}) {
-      callbacks.get('error')('error', { type, fatal, ...extra });
+      const code =
+        { network: Hls.ErrorTypes.NETWORK_ERROR, media: Hls.ErrorTypes.MEDIA_ERROR }[type] ?? type;
+      callbacks.get(Hls.Events.ERROR)('error', { type: code, fatal, ...extra });
     },
   };
 }
@@ -155,7 +139,7 @@ test('HLS failure retries once and then releases the worker before forcing URL r
   h.emit();
   h.emit();
   assert.deepEqual(h.calls, ['reload', 'destroy', 'refresh']);
-  assert.equal(h.context.hlsRef.current, null);
+  assert.equal(h.slot.current, null);
 });
 test('HLS decoder failure has a bounded recovery and nonfatal errors do not use the budget', () => {
   const h = hlsFixture();
@@ -169,20 +153,30 @@ test('An HLS recovery exception cannot leave playback pending forever', () => {
   h.emit();
   assert.deepEqual(h.calls, ['reload', 'destroy', 'refresh']);
 });
-test('Failed snippets and stale HLS sources cannot refresh or skip the main track', () => {
-  const snippet = hlsFixture({ snippet: true });
-  snippet.emit('other');
-  assert.deepEqual(snippet.calls, ['destroy', 'pause']);
-  const stale = hlsFixture({ stale: true });
-  stale.emit();
-  assert.deepEqual(stale.calls, []);
+test('Late HLS responses cannot start or refresh a replaced source', () => {
+  for (const stale of [true, false]) {
+    const h = hlsFixture({ stale });
+    if (!stale) h.slot.current = {};
+    h.emit();
+    h.manifest();
+    h.expire();
+    assert.deepEqual(h.calls, []);
+  }
 });
-test('A later source change or pause cancels a scheduled stall recovery', () => {
+test('Synchronous attachment failure releases the source and disables late events', () => {
+  const h = hlsFixture({ attachThrows: true });
+  h.manifest();
+  h.expire();
+  assert.deepEqual(h.calls, ['destroy', 'refresh']);
+  assert.equal(h.slot.current, null);
+});
+test('A later source change or pause cancels a scheduled stall recovery', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const change of ['source', 'request', 'pause']) {
-    const h = stalledFixture();
-    h.context.schedule();
+    const h = stalledFixture(t);
+    h.schedule();
     if (change === 'source') h.audio.currentSrc = 'another';
-    if (change === 'request') h.context.streamRequestIdRef.current = 2;
+    if (change === 'request') h.state.requestId = 2;
     if (change === 'pause') h.audio.paused = true;
     h.fire();
     assert.equal(h.recoveries(), 0);
@@ -194,7 +188,7 @@ test('HLS detach preserves resume position and cleanup failures still reach URL 
     h.emit('other');
     assert.deepEqual(h.calls, ['destroy', 'refresh']);
     assert.deepEqual(h.positions, [42]);
-    assert.equal(h.context.hlsRef.current, null);
+    assert.equal(h.slot.current, null);
   }
 });
 
@@ -209,15 +203,15 @@ test('HLS startup without any manifest/error event still forces one source refre
   assert.deepEqual(stale.calls, []);
 });
 
-test('Rejected HLS manifests refresh immediately and snippets report failure to their own owner', () => {
-  const main = hlsFixture();
-  main.emit('network', true, { details: 'manifestLoadError', response: { code: 403 } });
-  assert.deepEqual(main.calls, ['destroy', 'refresh']);
-  const snippet = hlsFixture({ snippet: true }),
-    failures = [];
-  snippet.context.loadOwner = { onFailure: (kind) => failures.push(kind) };
-  snippet.emit('network', true, { details: 'manifestLoadError', response: { code: 403 } });
-  snippet.emit();
-  assert.deepEqual(snippet.calls, ['destroy', 'pause']);
-  assert.deepEqual(failures, ['network']);
+test('Rejected HLS manifests fail immediately and preserve rate limiting', () => {
+  for (const [code, reason] of [
+    [403, 'network'],
+    [429, 'rate-limit'],
+  ]) {
+    const h = hlsFixture();
+    h.emit('network', true, { details: 'manifestLoadError', response: { code } });
+    h.emit();
+    assert.deepEqual(h.calls, ['destroy', 'refresh']);
+    assert.deepEqual(h.failures, [reason]);
+  }
 });

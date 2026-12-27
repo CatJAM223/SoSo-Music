@@ -76,8 +76,7 @@ body {
   color: var(--text-secondary);
 }
 
-html .soso-player-bar,
-html .soso-mini-player {
+html .soso-player-bar {
   background-color: var(--bg-player);
   border-color: var(--border-color);
 }

@@ -1,3 +1,5 @@
+import { personalWave } from '../services/wavePersonal';
+import { emitToast } from '../context/ToastContext';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreHorizontal } from 'lucide-react';
@@ -19,6 +21,7 @@ export function TasteContextMenu({
   id,
   label,
   onAdd,
+  onRemove,
   track,
   player = false,
 }: {
@@ -26,11 +29,12 @@ export function TasteContextMenu({
   id: string | number;
   label: string;
   onAdd?: () => void;
+  onRemove?: () => void;
   track?: Track;
   player?: boolean;
 }) {
   useLocale();
-  const { isWaveActive, waveHiddenArtists = [] } = useAudioState();
+  const { isWaveActive, waveMood, waveHiddenArtists = [] } = useAudioState();
   const { startTrackMix, hideWaveArtist, unhideWaveArtist, stopWave } = useAudioControls();
   const policy = useTastePolicy(),
     key = scope === 'track' ? tasteTrackId(id) : tasteContextId(id);
@@ -47,6 +51,38 @@ export function TasteContextMenu({
     setOpen(false);
     button.current?.focus({ preventScroll: true });
   };
+  const rules = track && open ? personalWave.read(track) : undefined;
+  const blocked = rules?.blocked?.includes(waveMood);
+  const hidden = (rules?.until || 0) > Date.now();
+  const modeName = waveMood
+    ? {
+        chill: t('Спокойное'),
+        energy: t('Бодрое'),
+        default: t('Поток'),
+        mix: t('Микс'),
+        discover: t('Открытия'),
+        favorites: t('Избранное'),
+      }[waveMood]
+    : '';
+  function changeRule(days?: number) {
+    if (!track) return;
+    const before = personalWave.read(track);
+    if (days === undefined) personalWave.toggle(track, waveMood);
+    else personalWave.hide(track, days);
+    closeAndFocus();
+    window.dispatchEvent(new Event('soso:wave-rule'));
+    emitToast(t('Настройки волны обновлены'), 'success', 6000, {
+      label: t('Отменить'),
+      run: () => {
+        const current = personalWave.read(track);
+        personalWave.save(track, {
+          ...current,
+          ...(days === undefined ? { blocked: before.blocked } : { until: before.until }),
+        });
+        window.dispatchEvent(new Event('soso:wave-rule'));
+      },
+    });
+  }
   const artists = open && track && isWaveActive ? getWaveArtistNames(track) : [];
   const hiddenKeys = new Set(open ? waveHiddenArtists.map(({ key }) => key) : []);
   const availableArtists = artists.filter((artist) => !hiddenKeys.has(normalizeWaveArtist(artist)));
@@ -75,7 +111,7 @@ export function TasteContextMenu({
     popup.current
       ?.querySelector<HTMLButtonElement>('button:not([disabled])')
       ?.focus({ preventScroll: true });
-  }, [open]);
+  }, [open, id]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -156,6 +192,18 @@ export function TasteContextMenu({
                 {t('Добавить в плейлист')}
               </button>
             )}
+            {onRemove && (
+              <button
+                type="button"
+                className={actionClass}
+                onClick={() => {
+                  closeAndFocus();
+                  onRemove();
+                }}
+              >
+                {t('Убрать из плейлиста')}
+              </button>
+            )}
             {track && !isYouTubeItemDisabled(track) && (
               <button
                 type="button"
@@ -168,6 +216,28 @@ export function TasteContextMenu({
                 {t('Микс по треку')}
               </button>
             )}
+            {track && isWaveActive && waveMood && (
+              <button type="button" className={actionClass} onClick={() => changeRule()}>
+                {blocked
+                  ? t('Вернуть в режим «{0}»', modeName)
+                  : t('Не подходит для режима «{0}»', modeName)}
+              </button>
+            )}
+            {track &&
+              (hidden ? (
+                <button type="button" className={actionClass} onClick={() => changeRule(0)}>
+                  {t('Снова предлагать в волне')}
+                </button>
+              ) : (
+                <>
+                  <button type="button" className={actionClass} onClick={() => changeRule(7)}>
+                    {t('Скрыть из волны на неделю')}
+                  </button>
+                  <button type="button" className={actionClass} onClick={() => changeRule(30)}>
+                    {t('Скрыть из волны на 30 дней')}
+                  </button>
+                </>
+              ))}
             {availableArtists.map((artist) => (
               <button
                 type="button"
@@ -215,7 +285,21 @@ export function TasteContextMenu({
                 setBusy(true);
                 setError('');
                 try {
-                  await setTasteExcluded({ scope, id: key, label, excluded: !excluded });
+                  await setTasteExcluded({
+                    scope,
+                    id: key,
+                    label,
+                    excluded: !excluded,
+                    ...(scope === 'track' && !excluded && track?.artist?.name
+                      ? {
+                          recording: {
+                            title: track.title,
+                            artist: track.artist.name,
+                            duration: track.duration,
+                          },
+                        }
+                      : {}),
+                  });
                   if (mounted.current) {
                     closeAndFocus();
                   }

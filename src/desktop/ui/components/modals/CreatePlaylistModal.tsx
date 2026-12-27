@@ -32,8 +32,8 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
       setName('');
       setDescription('');
       // Load current playlists to check for duplicates
-      if (window.electronAPI?.getPlaylists) {
-        window.electronAPI.getPlaylists().then(setExistingPlaylists).catch(console.error);
+      if (window.desktopAPI?.getPlaylists) {
+        window.desktopAPI.getPlaylists().then(setExistingPlaylists).catch(console.error);
       }
 
       const handleKeyDown = (e: KeyboardEvent) => {
@@ -59,8 +59,8 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
 
     setIsLoading(true);
     try {
-      if (window.electronAPI?.createPlaylist) {
-        await window.electronAPI.createPlaylist(name.trim(), description.trim());
+      if (window.desktopAPI?.createPlaylist) {
+        await window.desktopAPI.createPlaylist(name.trim(), description.trim());
         setName('');
         setDescription('');
         onPlaylistCreated();
@@ -102,7 +102,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-1.5">
+            <label className="block text-xs font-bold text-slate-500 dark:text-zinc-400 mb-1.5">
               {t('Название плейлиста ')}
               <span className="text-rose-500">*</span>
             </label>
@@ -113,7 +113,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t('Например: Мой вечерний микс')}
-              className={`w-full px-4 py-2.5 rounded-xl text-sm placeholder-slate-400 dark:placeholder-zinc-500 transition-all ${
+              className={`w-full px-4 py-2.5 rounded-xl text-sm placeholder-slate-400 dark:placeholder-zinc-500 transition-ui ${
                 isDuplicate
                   ? 'border border-rose-500 ring-2 ring-rose-500/30 text-rose-600 dark:text-rose-400 bg-rose-500/10'
                   : 'soso-search-input soso-search-input-rounded'
@@ -128,7 +128,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-1.5">
+            <label className="block text-xs font-bold text-slate-500 dark:text-zinc-400 mb-1.5">
               {t('Описание (опционально)')}
             </label>
             <textarea
@@ -151,7 +151,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
             <button
               type="submit"
               disabled={isLoading || !name.trim() || isDuplicate}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-soso-brand hover:bg-soso-brand-light text-black font-bold text-sm shadow-lg shadow-soso-brand/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-soso-brand hover:bg-soso-brand-light text-black font-bold text-sm shadow-lg transition-ui disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4" />
               <span>{t('Создать')}</span>

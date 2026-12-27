@@ -16,9 +16,13 @@ type PreparedEntry = {
   detach: () => void;
 };
 
-const resolvePreparedStream = (track: Track, signal: AbortSignal) =>
-  resolvePlayerStream(track, {}, signal, (item, options, operationSignal) =>
-    platformBridge.getFullStreamUrl(item, options, operationSignal),
+const resolvePreparedStream = (track: Track, signal: AbortSignal, refresh = false) =>
+  resolvePlayerStream(
+    track,
+    { prefetch: true, ...(refresh ? { forceRefresh: true } : {}) },
+    signal,
+    (item, options, operationSignal) =>
+      platformBridge.getFullStreamUrl(item, options, operationSignal),
   );
 
 /** One silent, bounded lookahead. Ownership transfers to playback on take(). */
@@ -26,6 +30,17 @@ export class PreparedAudio {
   private entry?: PreparedEntry;
   private controller?: AbortController;
   private target = '';
+  private rejected = '';
+  wasRejected(track: Track) {
+    return this.rejected === recordingKey(track);
+  }
+  clearIfLoading() {
+    if (!this.entry || this.entry.audio.readyState < 3) {
+      this.clear();
+      // A cancellation due to buffering was not a provider rejection.
+      this.lastAttempt = { id: '', at: 0 };
+    }
+  }
   private lastAttempt = { id: '', at: 0 };
 
   prepare(
@@ -40,7 +55,8 @@ export class PreparedAudio {
     this.target = id;
     const controller = new AbortController();
     this.controller = controller;
-    return resolve(track, controller.signal)
+    const refreshing = this.rejected === id;
+    return resolve(track, controller.signal, refreshing)
       .then((url) => {
         if (controller.signal.aborted) return;
         if (!url || !isPlayableDirectAudioUrl(url)) {
@@ -61,12 +77,25 @@ export class PreparedAudio {
               })
             : null;
         const fail = () => {
-          if (this.entry?.audio === audio) this.clear();
+          if (this.entry?.audio !== audio) return;
+          this.clear();
+          if (resolve !== resolvePreparedStream) return;
+          this.rejected = id;
+          // Retry a rejected prepared source once, without interrupting the audible player.
+          if (!refreshing) {
+            this.lastAttempt = { id: '', at: 0 };
+            void this.prepare(track);
+          }
         };
         const hlsError = (_: unknown, data: { fatal: boolean }) => {
           if (data.fatal) fail();
         };
-        const timer = setTimeout(fail, 5 * 60 * 1000);
+        const timer = setTimeout(
+          () => {
+            if (this.entry?.audio === audio) this.clear();
+          },
+          5 * 60 * 1000,
+        );
         const detach = () => {
           clearTimeout(timer);
           audio.removeEventListener('error', fail);
@@ -120,12 +149,13 @@ export class PreparedAudio {
     }
   }
 
-  take(track: Track) {
+  take(track: Track, allowBuffering = false) {
     const entry = this.entry;
+    if (entry?.id === recordingKey(track) && entry.audio.error) this.rejected = entry.id;
     if (
       !entry ||
       entry.id !== recordingKey(track) ||
-      entry.audio.readyState < 3 ||
+      (!allowBuffering && entry.audio.readyState < 3) ||
       entry.audio.error !== null ||
       entry.audio.ended ||
       Date.now() - entry.at > 5 * 60 * 1000
@@ -134,6 +164,7 @@ export class PreparedAudio {
       return undefined;
     }
     entry.detach();
+    this.rejected = '';
     this.entry = undefined;
     this.target = '';
     this.controller = undefined;

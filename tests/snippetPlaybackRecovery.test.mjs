@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { hookRuntime } from './helpers/hookRuntime.mjs';
 import { isPlayableDirectAudioUrl } from '../src/shared/utils/audioUrlValidator.ts';
 import { getSnippetProgressState } from '../src/shared/utils/snippetProgress.ts';
+import * as audioVolume from '../src/shared/utils/audioVolume.ts';
+import { TrackVolumeNormalization } from '../src/shared/services/trackVolumeNormalization.ts';
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((a, b) => {
@@ -35,7 +37,14 @@ function fixture(
     readyState = 0;
     paused = true;
     error = null;
-    volume = 0;
+    rawVolume = 1;
+    get volume() {
+      return this.rawVolume;
+    }
+    set volume(value) {
+      this.rawVolume = value;
+    }
+    muted = false;
     preload = '';
     pause() {
       this.paused = true;
@@ -53,8 +62,14 @@ function fixture(
   }
   const audio = new AudioFixture(),
     requestRef = { current: 0 };
+  const normalizer = new TrackVolumeNormalization();
   const bindings = {
-    '../services/audioEqualizer': {
+    '../services/createPlayerAudio': {
+      source: new URL('../src/shared/services/createPlayerAudio.ts', import.meta.url),
+    },
+    '../utils/audioVolume': audioVolume,
+    './trackVolumeNormalization': { trackVolumeNormalization: () => normalizer },
+    './audioEqualizer.ts': {
       audioEqualizer: () => ({
         attach: (audio) => equalizer.attached.push(audio),
         release: (audio) => equalizer.released.push(audio),
@@ -94,8 +109,9 @@ function fixture(
     },
   };
   const props = {
-    volume: 0.6,
-    isMuted: false,
+    snippetAudioRef: { current: null },
+    volumeRef: { current: 0.6 },
+    isMutedRef: { current: false },
     onPauseMainAudio: () => events.push('main-paused'),
     resolvedStreamCache: { current: cache },
     streamRequestIdRef: requestRef,
@@ -120,8 +136,85 @@ function fixture(
     },
   );
   h.render(props);
-  return { h, props, audio, requests, loads, toasts, events, cache, requestRef, equalizer };
+  return {
+    h,
+    props,
+    audio,
+    requests,
+    loads,
+    toasts,
+    events,
+    cache,
+    requestRef,
+    equalizer,
+    normalizer,
+  };
 }
+
+test('Snippet uses live player volume during resolution, mute, retry and resume', async () => {
+  const pending = deferred();
+  const f = fixture(() => pending.promise);
+  const settings = hookRuntime(
+    new URL('../src/shared/hooks/useAudioSettings.ts', import.meta.url),
+    {
+      '../utils/audioVolume': audioVolume,
+      '../utils/crossfade': {},
+      '../utils/logger': { logger: { debug() {} } },
+      '../services/trackVolumeNormalization': { trackVolumeNormalization: () => f.normalizer },
+    },
+    {
+      window: new EventTarget(),
+      document: new EventTarget(),
+      localStorage: { getItem: (key) => (key === 'soso_volume' ? '0.03' : null), setItem() {} },
+    },
+  );
+  const main = { volume: 1, muted: false };
+  const player = settings.render({
+    audioRef: { current: main },
+    snippetAudioRef: f.props.snippetAudioRef,
+  });
+  f.h.render({ ...f.props, volumeRef: player.volumeRef, isMutedRef: player.isMutedRef });
+  assert.equal(f.audio.volume, 0.03);
+  f.h.api().previewSnippet(song());
+  player.toggleMute();
+  pending.resolve('https://playback.media-streaming.soundcloud.cloud/fresh/playlist.m3u8');
+  await f.h.flush();
+  assert.equal(f.audio.muted, true);
+  assert.equal(f.audio.rawVolume, 0);
+  player.setVolume(0.08);
+  assert.equal(f.audio.muted, false);
+  assert.equal(f.audio.rawVolume, main.volume);
+  f.loads[0].owner.onFailure('network');
+  player.setVolume(0);
+  await f.h.flush();
+  assert.equal(f.loads.length, 2);
+  assert.equal(f.audio.rawVolume, 0);
+  f.audio.readyState = 4;
+  f.h.api().toggleSnippetPlay();
+  await f.h.flush();
+  player.setVolume(0.12);
+  f.h.api().toggleSnippetPlay();
+  await f.h.flush();
+  assert.equal(f.audio.paused, false);
+  assert.equal(f.audio.rawVolume, 0.12);
+  f.h.unmount();
+  assert.equal(f.props.snippetAudioRef.current, null);
+  settings.unmount();
+});
+
+test('Snippet reuses the saved gain of this recording only', async () => {
+  const f = fixture();
+  f.normalizer.setEnabled(true);
+  f.normalizer.remember(song(), -6);
+  f.h.api().previewSnippet(song());
+  await f.h.flush();
+  assert.equal(f.audio.volume, 0.6);
+  assert.ok(Math.abs(f.audio.rawVolume - 0.6 * 10 ** (-6 / 20)) < 1e-6);
+  f.h.api().previewSnippet(song('another'));
+  await f.h.flush();
+  assert.equal(f.audio.rawVolume, 0.6);
+  f.h.unmount();
+});
 test('SoundCloud snippets resolve a fresh URL even while the generic cache still considers the rejected link valid', async () => {
   const f = fixture(),
     track = song();

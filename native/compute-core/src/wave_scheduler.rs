@@ -98,6 +98,13 @@ thread_local! {
 fn command(bytes: &[u8]) -> Option<Vec<u8>> {
     let request: Value = serde_json::from_slice(bytes).ok()?;
     let op = request["op"].as_str()?;
+    if op == "artist_search_slots" {
+        let familiar = request["familiar"].as_u64()?;
+        let similar = request["similar"].as_u64()?;
+        let difference = request["artistScore"].as_f64().unwrap_or_default()
+            - request["similarScore"].as_f64().unwrap_or_default();
+        return serde_json::to_vec(&artist_search_slots(familiar, similar, difference)).ok();
+    }
     let result = SCHEDULERS.with(|schedulers| {
         let mut schedulers = schedulers.borrow_mut();
         if op == "open" {
@@ -122,6 +129,34 @@ fn command(bytes: &[u8]) -> Option<Vec<u8>> {
         }
     })?;
     serde_json::to_vec(&result).ok()
+}
+
+fn artist_search_slots(
+    familiar: u64,
+    similar: u64,
+    difference: f64,
+) -> ([u64; 2], Option<(f64, [u64; 2])>) {
+    const EXPLORATION_SHARE: f64 = 0.15;
+    let familiar_slots = familiar.min(8);
+    let similar_slots = similar.min(3);
+    if difference.abs() < 0.12 || familiar_slots < 4 || similar_slots < 3 {
+        return ([familiar_slots, similar_slots], None);
+    }
+    let favor_familiar = if familiar > familiar_slots {
+        [familiar_slots + 1, similar_slots - 1]
+    } else {
+        [familiar_slots, similar_slots]
+    };
+    let favor_similar = if similar > similar_slots {
+        [familiar_slots - 1, similar_slots + 1]
+    } else {
+        [familiar_slots, similar_slots]
+    };
+    if difference > 0.0 {
+        (favor_familiar, Some((EXPLORATION_SHARE, favor_similar)))
+    } else {
+        (favor_similar, Some((EXPLORATION_SHARE, favor_familiar)))
+    }
 }
 
 #[no_mangle]

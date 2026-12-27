@@ -2,7 +2,11 @@ import { recordResolvedAlias } from './recordingCatalog.ts';
 import { albumMatchScore } from '../../../shared/compute/albumSelection.ts';
 import { assertStreamResolveActive, streamWait } from './streamResolveContext.ts';
 import { getStreamResolveFailure } from '../../../shared/utils/streamResolveError.ts';
-import { matchesImportedRecording } from '../../../shared/utils/recordingIdentity.ts';
+import {
+  canonicalRecordingKeys,
+  matchesCanonicalRecording,
+  matchesImportedRecording,
+} from '../../../shared/utils/recordingIdentity.ts';
 import { SoundCloudService } from './soundcloud.ts';
 import { YouTubeMusicService } from './youtubeMusic.ts';
 import { LastFmService } from './lastfm.ts';
@@ -38,6 +42,7 @@ import {
 } from '../../../shared/utils/searchRanking.ts';
 import { cleanDiscoveryTracks } from '../../../shared/utils/discoveryTracks.ts';
 import type { ChartRegion } from '../../../shared/utils/chartRegions.ts';
+import { rankSuggestions, type CatalogTaste } from '../../../shared/utils/catalogRanking.ts';
 import { loadGenreCatalog } from '../../../shared/services/genreCatalog.ts';
 
 export { cleanTitleForMatching, isArtistMatch, isTitleMatch };
@@ -57,6 +62,37 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallbackValue: T
     if (timer) clearTimeout(timer);
     return fallbackValue;
   });
+}
+
+/** Keep distinct performances even when an artist has uploaded multiple versions. */
+function mergeArtistRecordings(rows: Track[]): Track[] {
+  const result: Track[] = [];
+  const seen = new Set<string>();
+  const buckets = new Map<string, number[]>();
+  // Bound the text packet for large discographies. Missing evidence cannot prove a match.
+  for (let start = 0; start < rows.length; start += 128) {
+    const batch = rows.slice(start, start + 128).filter((t) => t?.title);
+    const keys = canonicalRecordingKeys(batch);
+    batch.forEach((track, i) => {
+      const id = track.source + ':' + track.id;
+      if (track.id != null && seen.has(id)) return;
+      seen.add(id);
+      const key = keys[i];
+      if (key && track.duration > 0) {
+        const bucket = buckets.get(key) ?? [];
+        const existing = bucket.find((index) => matchesCanonicalRecording(result[index], track));
+        if (existing !== undefined) {
+          if (result[existing].playbackUnavailable && !track.playbackUnavailable)
+            result[existing] = track;
+          return;
+        }
+        bucket.push(result.length);
+        buckets.set(key, bucket);
+      }
+      result.push(track);
+    });
+  }
+  return result;
 }
 
 export class MusicAggregatorService {
@@ -160,17 +196,6 @@ export class MusicAggregatorService {
     return uniqueAlbums;
   }
 
-  public static deduplicateArtists(artists: Artist[]): Artist[] {
-    const artistMap = new Map<string, Artist>();
-    for (const a of artists) {
-      const norm = (a.name || '').toLowerCase().replace(/[^a-z0-9а-яё]/g, '');
-      if (norm && !artistMap.has(norm)) {
-        artistMap.set(norm, a);
-      }
-    }
-    return Array.from(artistMap.values());
-  }
-
   /**
    * Rank search tracks by relevance to user query and filter low-quality noise
    */
@@ -257,11 +282,17 @@ export class MusicAggregatorService {
   public static async getGenreTracks(
     genreId: number | string,
     source: MusicSource = 'all',
+    taste: CatalogTaste = {},
   ): Promise<{ data: Track[] }> {
-    return loadGenreCatalog(genreId, source, {
-      soundcloud: (id) => SoundCloudService.getGenreTracks(id, 30),
-      youtube: (query) => YouTubeMusicService.searchSongs(query, 20),
-    });
+    return loadGenreCatalog(
+      genreId,
+      source,
+      {
+        soundcloud: (id) => SoundCloudService.getGenreTracks(id, 30),
+        youtube: (query) => YouTubeMusicService.searchSongs(query, 20),
+      },
+      taste,
+    );
   }
 
   /**
@@ -273,6 +304,14 @@ export class MusicAggregatorService {
     { items: AutocompleteSuggestion[]; expires: number }
   >();
   public static async getAutocomplete(
+    query: string,
+    source: MusicSource = 'all',
+    taste: CatalogTaste = {},
+  ) {
+    const candidates = await this.autocompleteCandidates(query, source);
+    return rankSuggestions(query, candidates, taste).slice(0, 13);
+  }
+  private static async autocompleteCandidates(
     query: string,
     source: MusicSource = 'all',
   ): Promise<AutocompleteSuggestion[]> {
@@ -395,11 +434,11 @@ export class MusicAggregatorService {
       ...ytAlbums,
       ...scPlaylists
         .filter(
-          (item: any) =>
+          (item) =>
             item?.is_album ||
             ['album', 'ep', 'single'].includes(String(item?.set_type || '').toLowerCase()),
         )
-        .map((item: any) => ({
+        .map((item) => ({
           id: `sc_alb_${item.id}`,
           title: item.title || '',
           cover: String(item.artwork_url || '').replace('-large.', '-t500x500.'),
@@ -422,7 +461,7 @@ export class MusicAggregatorService {
         picture: album.cover_medium || album.cover || undefined,
       });
     }
-    const artistRows = artists.items.slice(0, 4).map((artist): AutocompleteSuggestion => ({
+    const artistRows = artists.items.map((artist): AutocompleteSuggestion => ({
       id: artist.id,
       title: artist.name,
       artist: 'Исполнитель',
@@ -430,7 +469,7 @@ export class MusicAggregatorService {
       source: artist.source,
       picture: artist.picture,
     }));
-    const trackRows = tracks.slice(0, 4).map((track): AutocompleteSuggestion => ({
+    const trackRows = tracks.map((track): AutocompleteSuggestion => ({
       id: track.id,
       title: track.title,
       artist: track.artist.name,
@@ -439,14 +478,10 @@ export class MusicAggregatorService {
       picture: track.cover_url || track.album?.cover_medium || track.album?.cover,
       track,
     }));
-    const albumRows = albums.slice(0, 4);
     const completion = scList
       .filter((item) => item.type === 'track' && !item.track && !item.source)
       .slice(0, 1);
-    if (artists.strong) return [...artistRows, ...trackRows, ...albumRows, ...completion];
-    if (assessSearchTracks(tracks, cleanQ).strong)
-      return [...trackRows, ...artistRows, ...albumRows, ...completion];
-    return [...albumRows, ...trackRows, ...artistRows, ...completion];
+    return [...artistRows, ...trackRows, ...albums, ...completion];
   }
 
   /**
@@ -524,7 +559,7 @@ export class MusicAggregatorService {
           if (candidate) {
             const stream = await streamWait(SoundCloudService.getFullStreamUrl(candidate, options));
             if (stream) {
-              recordResolvedAlias(track, candidate);
+              await recordResolvedAlias(track, candidate);
               PlaybackLogger.info(
                 `[Aggregator] Deezer track resolved via SoundCloud for "${track.title}" in ${Date.now() - startTime}ms`,
               );
@@ -544,7 +579,7 @@ export class MusicAggregatorService {
               YouTubeMusicService.getFullStreamUrl(candidate, options),
             );
             if (stream) {
-              recordResolvedAlias(track, candidate);
+              await recordResolvedAlias(track, candidate);
               PlaybackLogger.info(
                 `[Aggregator] Deezer track resolved via YouTube Music for "${track.title}" in ${Date.now() - startTime}ms`,
               );
@@ -684,16 +719,7 @@ export class MusicAggregatorService {
 
     // 2. Merge top tracks across sources
     const allTopTracks = [...(scDetails?.topTracks || []), ...(ytDetails?.topTracks || [])];
-    const seenTrackTitles = new Set<string>();
-    const uniqueTopTracks = allTopTracks.filter((trk) => {
-      const norm = (trk.title || '')
-        .toLowerCase()
-        .replace(/[\(\[\{].*?[\)\]\}]/g, '')
-        .trim();
-      if (!norm || seenTrackTitles.has(norm)) return false;
-      seenTrackTitles.add(norm);
-      return true;
-    });
+    const uniqueTopTracks = mergeArtistRecordings(allTopTracks);
 
     // 3. Enrich top tracks with missing cover art from albums if available
     for (const trk of uniqueTopTracks) {
@@ -794,34 +820,7 @@ export class MusicAggregatorService {
     const scTracks = scRes.status === 'fulfilled' ? scRes.value : [];
     const ytTracks = ytRes.status === 'fulfilled' ? ytRes.value : [];
 
-    const tracksMap = new Map<string, Track>();
-    const seenTitles = new Set<string>();
-
-    // 1. Add SoundCloud tracks (SoundCloud primary)
-    for (const t of scTracks) {
-      if (!t || !t.title) continue;
-      const normalizedTitle = t.title.toLowerCase().replace(/[^a-z0-9а-яё]/gi, '');
-      if (
-        !seenTitles.has(normalizedTitle) ||
-        t.title.toLowerCase().includes('remix') ||
-        t.title.toLowerCase().includes('edit')
-      ) {
-        seenTitles.add(normalizedTitle);
-        tracksMap.set(`sc_${t.id}`, t);
-      }
-    }
-
-    // 2. Add YouTube fallback tracks
-    for (const t of ytTracks) {
-      if (!t || !t.title) continue;
-      const normalizedTitle = t.title.toLowerCase().replace(/[^a-z0-9а-яё]/gi, '');
-      if (!seenTitles.has(normalizedTitle)) {
-        seenTitles.add(normalizedTitle);
-        tracksMap.set(`yt_${t.id}`, t);
-      }
-    }
-
-    return Array.from(tracksMap.values());
+    return mergeArtistRecordings([...scTracks, ...ytTracks]);
   }
 
   /**
@@ -916,6 +915,7 @@ export class MusicAggregatorService {
     dislikedTracks: { id: string | number; title: string; artist: string }[] = [],
     context: WaveBatchContext = {},
     signal?: AbortSignal,
+    excludeTrack?: (track: Track) => boolean,
   ): Promise<Track[]> {
     return await WaveEngine.getWaveBatch(
       mood,
@@ -926,14 +926,9 @@ export class MusicAggregatorService {
       context,
       true,
       signal,
+      undefined,
+      excludeTrack,
     );
-  }
-
-  /**
-   * Set custom proxy
-   */
-  public static setCustomProxy(url: string) {
-    SoundCloudService.setCustomProxy(url);
   }
 
   /**

@@ -1,18 +1,19 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import type { BindParams, QueryExecResult, SqlValue } from 'sql.js';
-import type { LibraryCursor, LibraryDatabase, LibraryDriver } from './libraryDatabase.ts';
+import type { BindParams, QueryExecResult, SqlValue } from './libraryDatabase.ts';
+import type { LibraryCursor, NativeLibraryReader, NativeLibraryReads } from './libraryDatabase.ts';
+import type { LibraryTasteSummary } from '../../../shared/types/libraryTaste.ts';
+import type { LibraryTasteTrack } from '../../../shared/utils/libraryTaste.ts';
 
 type WireValue = string | number | null | number[] | { infinity: 1 | -1 };
-type WireParams = WireValue[] | Record<string, WireValue> | null;
+export type WireParams = WireValue[] | Record<string, WireValue> | null;
 type WireResult = { columns: string[]; values: WireValue[][] };
 
-interface Binding {
-  readonly recovered: boolean;
-  run(sql: string, params?: WireParams): void;
+export interface Binding {
   exec(sql: string, params?: WireParams, single?: boolean): WireResult[];
-  changes(): number;
-  backup(): void;
+  readLocal<K extends keyof NativeLibraryReads>(command: K): NativeLibraryReads[K];
+  libraryTasteSummary(): LibraryTasteSummary;
+  libraryTasteCandidates(): LibraryTasteTrack[];
   close(): void;
 }
 
@@ -23,7 +24,7 @@ function encode(value: SqlValue): WireValue {
   return Number.isNaN(value) ? null : value;
 }
 
-function encodeParams(params?: BindParams): WireParams {
+export function encodeParams(params?: BindParams): WireParams {
   if (!params) return null;
   if (Array.isArray(params)) return params.map(encode);
   return Object.fromEntries(Object.entries(params).map(([key, value]) => [key, encode(value)]));
@@ -42,15 +43,11 @@ function unpack(results: WireResult[]): QueryExecResult[] {
   }));
 }
 
-class NativeDatabase implements LibraryDatabase {
+export class NativeDatabase implements NativeLibraryReader {
   private readonly binding: Binding;
 
   constructor(binding: Binding) {
     this.binding = binding;
-  }
-
-  run(sql: string, params?: BindParams): void {
-    this.binding.run(sql, encodeParams(params));
   }
 
   exec(sql: string, params?: BindParams): QueryExecResult[] {
@@ -64,8 +61,16 @@ class NativeDatabase implements LibraryDatabase {
     );
   }
 
-  getRowsModified(): number {
-    return this.binding.changes();
+  libraryTasteSummary(): LibraryTasteSummary {
+    return this.binding.libraryTasteSummary();
+  }
+
+  libraryTasteCandidates(): LibraryTasteTrack[] {
+    return this.binding.libraryTasteCandidates();
+  }
+
+  readLocal<K extends keyof NativeLibraryReads>(command: K): NativeLibraryReads[K] {
+    return this.binding.readLocal(command);
   }
 
   close(): void {
@@ -119,19 +124,10 @@ class NativeCursor implements LibraryCursor {
   }
 }
 
-export function loadNativeLibrary(resources: string): LibraryDriver {
+export function openLibraryReader(resources: string, file: string): NativeDatabase {
   const requireNative = createRequire(path.join(resources, 'services.cjs'));
   const { NativeLibrary } = requireNative('./library-db.node') as {
-    NativeLibrary: new (file: string) => Binding;
+    NativeLibrary: new (file: string, readOnly: true) => Binding;
   };
-  return {
-    open(file) {
-      const binding = new NativeLibrary(file);
-      return {
-        database: new NativeDatabase(binding),
-        recovered: binding.recovered,
-        backup: () => binding.backup(),
-      };
-    },
-  };
+  return new NativeDatabase(new NativeLibrary(file, true));
 }

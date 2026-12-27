@@ -16,8 +16,7 @@ pub extern "C" fn wave_duration_allowed(duration: f64) -> u32 {
 }
 
 /// Brief auditions cool down for six hours; substantial listening for one day.
-#[no_mangle]
-pub extern "C" fn wave_memory_ttl(seconds: f64, duration: f64) -> f64 {
+pub(super) fn wave_memory_ttl(seconds: f64, duration: f64) -> f64 {
     if !seconds.is_finite() || seconds < 0.5 {
         return 0.0;
     }
@@ -60,16 +59,14 @@ pub extern "C" fn wave_search_retry(count: u32, attempt: u32) -> u32 {
     u32::from(count < 15 && attempt < 2)
 }
 
-#[no_mangle]
-pub extern "C" fn taste_age_weight(age_ms: f64) -> f64 {
+pub fn taste_age_weight(age_ms: f64) -> f64 {
     if !age_ms.is_finite() {
         return 0.0;
     }
     0.5_f64.powf(age_ms.max(0.0) / (90.0 * 86_400_000.0))
 }
 
-#[no_mangle]
-pub extern "C" fn taste_history_score(raw: f64, known: f64, weighted: f64, legacy_age: f64) -> f64 {
+pub fn taste_history_score(raw: f64, known: f64, weighted: f64, legacy_age: f64) -> f64 {
     if !raw.is_finite() || !known.is_finite() || !weighted.is_finite() {
         return 0.0;
     }

@@ -21,87 +21,81 @@ fn artwork(id: &str) -> String {
     )
 }
 
+// Only merge aliases explicitly linked by the recording catalog. A legacy ID
+// shared by different providers may be ambiguous and must keep its own key.
+const TRACK_KEY: &str = "COALESCE(
+    (SELECT MIN(r.recording_id) FROM provider_tracks r WHERE r.legacy_id=s.track_id
+     HAVING COUNT(DISTINCT r.recording_id)=1), 'track:' || s.track_id)";
+
 pub(super) fn overview() -> Statement {
     sql(
-        "SELECT COALESCE(SUM(play_count), 0) AS totalPlays,
-         COUNT(*) AS uniqueTracks, COUNT(DISTINCT LOWER(artist)) AS uniqueArtists,
+        format!("SELECT COALESCE(SUM(play_count), 0) AS totalPlays,
+         COUNT(DISTINCT {TRACK_KEY}) AS uniqueTracks, COUNT(DISTINCT soso_fold(TRIM(artist))) AS uniqueArtists,
          COALESCE(SUM(repeat_count), 0) AS totalRepeats, COALESCE(SUM(complete_count), 0) AS totalCompletions,
          (SELECT COUNT(*) FROM liked_tracks) AS likedCount,
          (SELECT COALESCE(SUM(played_seconds), 0) FROM playback_sessions) AS measuredSeconds,
          COALESCE((SELECT played_seconds FROM listening_daily_time WHERE day = date('now', 'localtime')), 0) AS todaySeconds
-         FROM track_scrobbles",
+         FROM track_scrobbles s WHERE play_count > 0"),
         vec![],
     )
 }
 
-pub(super) fn smart(input: &Value) -> Option<Statement> {
-    let query = match input["kind"].as_str()? {
-        "top" => "SELECT s.track_id AS id, s.title, s.artist, COALESCE(l.album, '') AS album,
-                  COALESCE(l.cover_url, '') AS cover_url, COALESCE(l.preview_url, '') AS preview_url,
-                  COALESCE(l.duration, 180) AS duration, s.play_count
-                  FROM track_scrobbles s LEFT JOIN liked_tracks l ON l.deezer_id = s.track_id
-                  ORDER BY s.play_count DESC LIMIT ?",
-        "recent" => "SELECT deezer_id AS id, title, artist, album, cover_url, preview_url, duration,
-                     0 AS play_count FROM liked_tracks ORDER BY liked_at DESC LIMIT ?",
-        "forgotten" => "SELECT l.deezer_id AS id, l.title, l.artist, l.album, l.cover_url, l.preview_url, l.duration,
-                        COALESCE(s.play_count, 0) AS play_count
-                        FROM liked_tracks l LEFT JOIN track_scrobbles s ON s.track_id = l.deezer_id
-                        WHERE s.track_id IS NULL OR s.last_played_at < datetime('now', '-30 days')
-                        ORDER BY COALESCE(s.last_played_at, l.liked_at) ASC LIMIT ?",
-        "repeat" => "SELECT s.track_id AS id, s.title, s.artist, COALESCE(l.album, '') AS album,
-                     COALESCE(l.cover_url, '') AS cover_url, COALESCE(l.preview_url, '') AS preview_url,
-                     COALESCE(l.duration, 180) AS duration, s.repeat_count AS play_count
-                     FROM track_scrobbles s LEFT JOIN liked_tracks l ON l.deezer_id = s.track_id
-                     WHERE s.repeat_count > 0 ORDER BY s.repeat_count DESC LIMIT ?",
-        _ => return None,
-    };
-    Some(sql(query, vec![input["limit"].clone()]))
+fn ranked_tracks(source: &str, count: &str, column: &str, limit: u32) -> Statement {
+    let cover = artwork("s.track_id");
+    sql(
+        format!(
+            "WITH ranked AS (
+           SELECT MIN(s.track_id) AS id, {count} AS {column}
+           FROM {source} GROUP BY {TRACK_KEY}
+           ORDER BY {column} DESC, id LIMIT {limit}
+         )
+         SELECT ranked.id, s.title, s.artist, {cover} AS cover_url, ranked.{column}
+         FROM ranked JOIN track_scrobbles s ON s.track_id=ranked.id
+         ORDER BY ranked.{column} DESC, ranked.id"
+        ),
+        vec![],
+    )
 }
 
 pub(super) fn details() -> HashMap<&'static str, Statement> {
-    let week = "date(played_at, 'localtime') >= date('now', 'localtime', '-6 days')";
-    let week_sessions = "date(started_at, 'localtime') >= date('now', 'localtime', '-6 days')";
-    let artwork_history = artwork("h.track_id");
-    let artwork_scrobbles = artwork("s.track_id");
+    let week =
+        "p.counted=1 AND p.started_at >= datetime('now','localtime','start of day','-6 days','utc')
+                AND p.started_at < datetime('now','localtime','start of day','+1 day','utc')";
+    let week_tracks =
+        format!("playback_sessions p JOIN track_scrobbles s ON s.track_id=p.track_id WHERE {week}");
+    let week_days = "BETWEEN date('now','localtime','-6 days') AND date('now','localtime')";
     let weekly = format!(
-        "SELECT COUNT(*) AS plays, COUNT(DISTINCT track_id) AS uniqueTracks, COUNT(DISTINCT LOWER(artist)) AS uniqueArtists,
-         (SELECT COALESCE(SUM(played_seconds), 0) FROM listening_daily_time WHERE day >= date('now', 'localtime', '-6 days')) AS measuredSeconds,
-         (SELECT COALESCE(SUM(completed), 0) FROM playback_sessions WHERE {week_sessions}) AS completions,
-         (SELECT COALESCE(SUM(repeated), 0) FROM playback_sessions WHERE {week_sessions}) AS repeats,
-         (SELECT COUNT(*) FROM liked_tracks WHERE date(liked_at, 'localtime') >= date('now', 'localtime', '-6 days')) AS likes
-         FROM listening_history WHERE {week}"
+        "SELECT COUNT(*) AS plays, COUNT(DISTINCT {TRACK_KEY}) AS uniqueTracks,
+         COUNT(DISTINCT soso_fold(TRIM(s.artist))) AS uniqueArtists,
+         (SELECT COALESCE(SUM(played_seconds), 0) FROM listening_daily_time WHERE day {week_days}) AS measuredSeconds,
+         COALESCE(SUM(p.completed), 0) AS completions, COALESCE(SUM(p.repeated), 0) AS repeats,
+         (SELECT COUNT(*) FROM liked_tracks WHERE date(liked_at, 'localtime') {week_days}) AS likes
+         FROM {week_tracks}"
     );
     HashMap::from([
         ("weekly", sql(weekly, vec![])),
-        ("weeklyTopTracks", sql(format!(
-            "SELECT h.track_id AS id, MAX(h.title) AS title, MAX(h.artist) AS artist, {artwork_history} AS cover_url, COUNT(*) AS play_count
-             FROM listening_history h WHERE {week} GROUP BY h.track_id ORDER BY play_count DESC LIMIT 5"
-        ), vec![])),
+        ("weeklyTopTracks", ranked_tracks(&week_tracks, "COUNT(*)", "play_count", 5)),
         ("weeklyTopArtists", sql(format!(
-            "SELECT MAX(h.artist) AS artist, COUNT(*) AS plays,
-             COALESCE((SELECT f.picture_url FROM followed_artists f WHERE LOWER(f.name) = LOWER(h.artist)
+            "SELECT MAX(TRIM(s.artist)) AS artist, COUNT(*) AS plays,
+             COALESCE((SELECT f.picture_url FROM followed_artists f WHERE soso_fold(TRIM(f.name)) = soso_fold(TRIM(s.artist))
                        AND f.picture_url <> '' LIMIT 1), '') AS picture_url
-             FROM listening_history h WHERE {week} GROUP BY LOWER(h.artist) ORDER BY plays DESC LIMIT 5"
+             FROM {week_tracks} GROUP BY soso_fold(TRIM(s.artist)) ORDER BY plays DESC, artist LIMIT 5"
         ), vec![])),
-        ("weeklyTimes", sql("SELECT day, played_seconds AS seconds FROM listening_daily_time WHERE day >= date('now', 'localtime', '-6 days')", vec![])),
+        ("weeklyTimes", sql(format!("SELECT day, played_seconds AS seconds FROM listening_daily_time WHERE day {week_days}"), vec![])),
         ("weeklyActivity", sql(format!(
-            "SELECT date(played_at, 'localtime') AS day, COUNT(*) AS plays
-             FROM listening_history WHERE {week} GROUP BY day ORDER BY day ASC"
+            "SELECT date(p.started_at, 'localtime') AS day, COUNT(*) AS plays
+             FROM playback_sessions p WHERE {week} GROUP BY day ORDER BY day ASC"
         ), vec![])),
-        ("mostReplayed", sql(format!(
-            "SELECT s.track_id AS id, s.title, s.artist, s.repeat_count, {artwork_scrobbles} AS cover_url
-             FROM track_scrobbles s WHERE s.repeat_count > 0 ORDER BY s.repeat_count DESC LIMIT 1"
-        ), vec![])),
-        ("topTracks", sql(format!(
-            "SELECT s.track_id AS id, s.title, s.artist, s.play_count, {artwork_scrobbles} AS cover_url
-             FROM track_scrobbles s ORDER BY s.play_count DESC LIMIT 10"
-        ), vec![])),
+        ("mostReplayed", ranked_tracks("track_scrobbles s WHERE s.repeat_count > 0", "SUM(s.repeat_count)", "repeat_count", 1)),
+        ("topTracks", ranked_tracks("track_scrobbles s WHERE s.play_count > 0", "SUM(s.play_count)", "play_count", 10)),
         ("topArtists", sql(
-            "SELECT MAX(artist) AS artist, SUM(play_count) AS plays FROM track_scrobbles
-             GROUP BY LOWER(artist) ORDER BY plays DESC LIMIT 8", vec![])),
+            "SELECT MAX(TRIM(artist)) AS artist, SUM(play_count) AS plays FROM track_scrobbles WHERE play_count > 0
+             GROUP BY soso_fold(TRIM(artist)) ORDER BY plays DESC, artist LIMIT 8", vec![])),
         ("activity", sql(
-            "SELECT date(played_at, 'localtime') AS day, COUNT(*) AS plays
-             FROM listening_history WHERE date(played_at, 'localtime') >= date('now', 'localtime', '-13 days')
+            "SELECT date(started_at, 'localtime') AS day, COUNT(*) AS plays
+             FROM playback_sessions WHERE counted=1
+             AND started_at >= datetime('now','localtime','start of day','-13 days','utc')
+             AND started_at < datetime('now','localtime','start of day','+1 day','utc')
              GROUP BY day ORDER BY day ASC", vec![])),
     ])
 }
@@ -179,12 +173,6 @@ pub(super) fn summary(overview: &Value, facts: &Value) -> Value {
         "topTracks": top_tracks(&facts["weeklyTopTracks"], "play_count"),
         "topArtists": top_artists(&facts["weeklyTopArtists"], week_plays, true), "activity": weekly_activity,
     });
-    if total == 0.0 {
-        return json!({
-            "totalPlays": 0, "uniqueTracks": 0, "uniqueArtists": 0, "likedCount": 0, "approxHours": 0,
-            "topTracks": [], "topArtists": [], "activity": [], "todaySeconds": 0, "weekly": weekly,
-        });
-    }
     let seconds = number(overview, "measuredSeconds");
     let completions = number(overview, "totalCompletions");
     let mut hours = (seconds / 3600.0).floor();

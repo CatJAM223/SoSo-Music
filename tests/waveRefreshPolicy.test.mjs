@@ -5,9 +5,20 @@ import {
   fullWaveRefreshSlots,
   WAVE_REFRESH_COOLDOWN_MS,
 } from '../src/shared/services/waveRefreshPolicy.ts';
-import { createWaveSessionState } from '../src/shared/services/waveSession.ts';
+import { acceptWaveReaction, createWaveSessionState } from '../src/shared/services/waveSession.ts';
 
-test('Refresh requires three distinct early manual skips and never double-counts a transition', () => {
+test('A single double tap is neutral for taste, repeated rejection stays mode-specific', () => {
+  const state = createWaveSessionState();
+  const session = state.forMode('default');
+  assert.equal(acceptWaveReaction(session, 'song', 1, -0.6), 0);
+  assert.equal(acceptWaveReaction(state.forMode('mix'), 'song', 1, -0.6), 0);
+  assert.equal(acceptWaveReaction(session, 'song', 1, -0.6), -0.6);
+  assert.equal(acceptWaveReaction(session, 'song', 180, 0.35), 0.35);
+  assert.equal(acceptWaveReaction(session, 'song', 1, -0.6), 0);
+  assert.equal(acceptWaveReaction(session, 'other', 5, -0.6), -0.6);
+});
+
+test('Refresh accumulates distinct early manual skips and never double-counts a transition', () => {
   const policy = createWaveRefreshPolicy(() => 100000);
   assert.equal(policy.observe('a', 0, 200, 'skip'), false);
   assert.equal(policy.observe('a', 5, 200, 'skip'), false);
@@ -77,4 +88,24 @@ test('The full queue trial protects the announced track, manual additions and un
   assert.deepEqual(fullWaveRefreshSlots(queue.slice(0, 50), 0, 2, true), []);
   assert.deepEqual(fullWaveRefreshSlots(queue, 0, 2, false), []);
   assert.deepEqual(fullWaveRefreshSlots(queue, 0, 2, true), [5, 6, 7]);
+});
+
+test('Refresh adapts to listening time, skip habits and distance between reactions', () => {
+  const untilRefresh = (seconds, history) => {
+    let now = 0;
+    const policy = createWaveRefreshPolicy(() => now);
+    for (let i = 0; i < history; i++) policy.observe('earlier' + i, 5, 200, 'skip');
+    policy.accept();
+    now += WAVE_REFRESH_COOLDOWN_MS * 2;
+    for (let i = 1; i <= 30; i++) if (policy.observe('current' + i, seconds, 200, 'skip')) return i;
+    assert.fail('refresh did not occur');
+  };
+  assert.ok(untilRefresh(5, 0) < untilRefresh(20, 0));
+  assert.ok(untilRefresh(5, 0) < untilRefresh(5, 24));
+  let now = 0;
+  const policy = createWaveRefreshPolicy(() => now);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(policy.observe(i, 5, 200, 'skip'), false);
+    now += 300000;
+  }
 });

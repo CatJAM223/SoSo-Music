@@ -1,6 +1,6 @@
-import type { IpcMain } from 'electron';
-import type { DatabaseManager } from '../db';
-import type { Track } from '../../../shared/types';
+import type { DesktopCommandRegistry } from './desktopCommand.ts';
+import type { LibraryServiceReader } from '../db';
+import type { Track, MusicSource, StreamResolveOptions } from '../../../shared/types';
 import { isChartRegion } from '../../../shared/utils/chartRegions';
 import { validateWaveContext } from './waveInput';
 import { readWaveMethodScores, readWaveNovelty } from '../../../shared/types/wavePolicy';
@@ -18,12 +18,23 @@ import { identifyCatalogTracks } from '../services/recordingCatalog';
 import { YouTubeMusicService } from '../services/youtubeMusic';
 import { PlaybackLogger } from '../services/playbackLogger';
 import { WaveEngine } from '../services/waveEngine';
+import { waveTasteSnapshot } from '../services/waveTasteSnapshot.ts';
+import type { LibraryTasteService } from '../services/libraryTaste.ts';
 import { registerSearchHandlers } from './searchHandlers';
 
 export function registerCatalogHandlers(
-  ipcMain: Pick<IpcMain, 'handle'>,
-  dbManager: DatabaseManager,
+  ipcMain: DesktopCommandRegistry,
+  dbManager: LibraryServiceReader,
+  taste?: LibraryTasteService,
 ) {
+  const catalogTaste = (enrich = false) => {
+    const { waveSeeds, artists, disliked } = waveTasteSnapshot(dbManager);
+    return {
+      seeds: enrich && taste ? taste.enrichCached(waveSeeds) : waveSeeds,
+      artists: artists.map((a) => a.name),
+      disliked: new Set(disliked.map(String)),
+    };
+  };
   const streamRequestRegistry = new StreamRequestRegistry();
   // Multi-Source Music API handlers (SoundCloud + YouTube Music / Source-filtered)
   registerSearchHandlers(ipcMain, MusicAggregatorService);
@@ -38,8 +49,8 @@ export function registerCatalogHandlers(
 
   ipcMain.handle(
     'music:getGenreTracks',
-    async (_event: any, genreId: number | string, source?: any) => {
-      return await MusicAggregatorService.getGenreTracks(genreId, source);
+    async (_event, genreId: number | string, source?: MusicSource) => {
+      return await MusicAggregatorService.getGenreTracks(genreId, source, catalogTaste(true));
     },
   );
 
@@ -48,6 +59,7 @@ export function registerCatalogHandlers(
     const suggestions = await MusicAggregatorService.getAutocomplete(
       query.trim(),
       source === 'youtube' || source === 'soundcloud' ? source : 'all',
+      catalogTaste(),
     );
     return suggestions.map((item) =>
       item.track ? { ...item, track: identifyCatalogTracks([item.track])[0] } : item,
@@ -56,7 +68,7 @@ export function registerCatalogHandlers(
 
   ipcMain.handle(
     'music:getOfficialVideoClip',
-    async (_event: any, artist: string, title: string, apiKey?: string) => {
+    async (_event, artist: string, title: string, apiKey?: string) => {
       if (!artist || !title) return null;
       return await MusicAggregatorService.getOfficialVideoClip(artist, title, apiKey);
     },
@@ -64,7 +76,7 @@ export function registerCatalogHandlers(
 
   ipcMain.handle(
     'music:getVideoStream',
-    async (_event: any, videoId: string, options?: { forceRefresh?: boolean }) => {
+    async (_event, videoId: string, options?: { forceRefresh?: boolean }) => {
       if (typeof videoId !== 'string' || !/^(?:yt_)?[a-zA-Z0-9_-]{11}$/.test(videoId)) return '';
       return await YouTubeMusicService.resolveDirectVideoStream(
         videoId,
@@ -76,21 +88,21 @@ export function registerCatalogHandlers(
 
   ipcMain.handle(
     'music:getArtist',
-    async (_event: any, idOrName: string | number, artistName?: string, artistSource?: string) => {
+    async (_event, idOrName: string | number, artistName?: string, artistSource?: string) => {
       return await MusicAggregatorService.getArtist(idOrName, artistName, artistSource);
     },
   );
 
   ipcMain.handle(
     'music:getArtistAllTracks',
-    async (_event: any, idOrName: string | number, artistName?: string, artistSource?: string) => {
+    async (_event, idOrName: string | number, artistName?: string, artistSource?: string) => {
       return await MusicAggregatorService.getArtistAllTracks(idOrName, artistName, artistSource);
     },
   );
 
   ipcMain.handle(
     'music:getAlbumTracks',
-    async (_event: any, albumId?: string | number, albumTitle?: string, artistName?: string) => {
+    async (_event, albumId?: string | number, albumTitle?: string, artistName?: string) => {
       return await MusicAggregatorService.getAlbumTracks(albumId, albumTitle, artistName);
     },
   );
@@ -129,7 +141,7 @@ export function registerCatalogHandlers(
       const dailyPolicy = createDailyDislikePolicy(dislikedTracks);
       const dislikedIds = dbManager.getDislikedTrackIds();
       const disliked = new Set(dislikedIds.map(String));
-      const normalize = (rows: any[]) =>
+      const normalize = (rows: readonly unknown[]) =>
         rows
           .map(normalizeWaveSeed)
           .filter((track): track is Track =>
@@ -300,19 +312,18 @@ export function registerCatalogHandlers(
         {
           source,
           revision,
-          enabled: true,
           surface: 'daily',
         },
       );
     },
   );
 
-  ipcMain.handle('music:cancelStreamResolve', (event: any, requestId: unknown) => {
+  ipcMain.handle('music:cancelStreamResolve', (event, requestId: unknown) => {
     streamRequestRegistry.cancel(event.sender, requestId);
   });
   ipcMain.handle(
     'music:getFullStreamUrl',
-    async (event: any, track: any, options?: any, requestId?: unknown) => {
+    async (event, track: Track, options?: StreamResolveOptions, requestId?: unknown) => {
       if (!track || typeof track !== 'object') return null;
       const request = streamRequestRegistry.begin(event.sender, requestId);
       try {

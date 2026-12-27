@@ -2,7 +2,7 @@ import { useLocale } from '../i18n/useLocale';
 import { t } from '../i18n/locale';
 import React, { useState, useEffect } from 'react';
 import { X, Play, Pause } from 'lucide-react';
-import { useAudio } from '../context/AudioContext';
+import { useAudioControls, useAudioState, useSnippetProgress } from '../context/AudioContext';
 import type { NavigateToArtist } from '../types/artistNavigation';
 import { TrackArtistButton } from './TrackArtistButton';
 import { DEFAULT_COVER_SVG_DATA_URI } from '../utils/placeholder';
@@ -13,14 +13,9 @@ interface SnippetModalProps {
 
 export const SnippetModal: React.FC<SnippetModalProps> = ({ onNavigateToArtist }) => {
   useLocale();
-  const {
-    snippetTrack,
-    isSnippetPlaying,
-    snippetProgress,
-    seekSnippet,
-    stopSnippet,
-    toggleSnippetPlay,
-  } = useAudio();
+  const { snippetTrack, isSnippetPlaying } = useAudioState();
+  const snippetProgress = useSnippetProgress();
+  const { seekSnippet, stopSnippet, toggleSnippetPlay } = useAudioControls();
 
   const [isDragging, setIsDragging] = useState(false);
   const [dragProgress, setDragProgress] = useState(0);
@@ -113,7 +108,7 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({ onNavigateToArtist }
               e.currentTarget.onerror = null;
               e.currentTarget.src = DEFAULT_COVER_SVG_DATA_URI;
             }}
-            className="w-full h-full object-cover transform scale-105 group-hover:scale-110 transition-transform duration-500"
+            className="w-full h-full object-cover transform scale-105"
           />
           {/* Sound wave overlay */}
           {isSnippetPlaying && (
@@ -185,7 +180,7 @@ export const SnippetModal: React.FC<SnippetModalProps> = ({ onNavigateToArtist }
         <div className="flex items-center gap-3">
           <button
             onClick={toggleSnippetPlay}
-            className="w-12 h-12 rounded-full bg-purple-600 hover:bg-purple-500 text-white flex items-center justify-center shadow-lg shadow-purple-600/30 transition-all hover:scale-105"
+            className="w-12 h-12 rounded-full bg-purple-600 hover:bg-purple-500 text-white flex items-center justify-center shadow-lg transition-ui"
             title={isSnippetPlaying ? t('Пауза') : t('Воспроизвести')}
           >
             {isSnippetPlaying ? (

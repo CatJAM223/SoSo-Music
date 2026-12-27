@@ -1,24 +1,34 @@
 //! Batched song-family matching. No host imports, network, storage or account data.
 //! UTF-16 units intentionally preserve the reference JavaScript typo semantics.
 use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod app_release;
 mod daily;
+#[cfg(not(target_arch = "wasm32"))]
 mod demux;
+#[cfg(not(target_arch = "wasm32"))]
+pub use demux::TsAudioDemuxer;
 mod discovery;
 mod import_match;
 mod library;
 mod loudness;
-mod lyrics;
 mod metadata;
 mod playback;
+mod provider_policy;
 mod queue;
 mod ranking;
 mod recommendations;
+mod recording_identity;
+pub const DISLIKED_PLAYLIST_ID: &str = "system:disliked";
+pub const TASTE_EXCLUSIONS_PLAYLIST_ID: &str = "system:taste-exclusions";
+pub use recording_identity::recording_metadata_match;
 mod recording_loudness;
-pub use library::{library_migrations, LIBRARY_SCHEMA};
+pub use library::taste as library_taste;
+pub use library::{library_command, library_migrations, LIBRARY_SCHEMA};
 pub use recommendations::{taste_age_weight, taste_history_score};
 mod search;
 mod sequence;
+pub mod text;
 mod wave_learning;
 mod wave_memory;
 mod wave_pool;
@@ -397,12 +407,7 @@ fn calculate_job(mut job: Job) -> Option<Vec<u8>> {
 }
 #[no_mangle]
 pub extern "C" fn abi_version() -> u32 {
-    15
-}
-
-#[no_mangle]
-pub extern "C" fn lyrics(length: usize) -> i32 {
-    dispatch_packet(length, lyrics::run)
+    18
 }
 
 #[no_mangle]
@@ -532,55 +537,6 @@ pub extern "C" fn compare_songs(length: usize) -> i32 {
         let size = flags.len();
         OUTPUT.with(|output| *output.borrow_mut() = flags);
         size as i32
-    })
-}
-
-#[no_mangle]
-pub extern "C" fn recording_match(length: usize) -> i32 {
-    OUTPUT.with(|output| output.borrow_mut().clear());
-    INPUT.with(|input| {
-        let input = input.borrow();
-        let Some(bytes) = input.get(..length).filter(|_| length <= MAX_INPUT) else {
-            return -1;
-        };
-        let Some(job) = read_job(bytes) else {
-            return -1;
-        };
-        if job.candidates.len() != 2 || !job.recent.is_empty() || !job.offered.is_empty() {
-            return -1;
-        }
-        let left = &job.candidates[0];
-        let right = &job.candidates[1];
-        if left.tokens.len() != 2
-            || right.tokens.len() != 2
-            || left
-                .tokens
-                .iter()
-                .chain(right.tokens.iter())
-                .any(|&i| i >= job.tokens.len())
-        {
-            return -1;
-        }
-        let valid = !job.tokens[left.tokens[0]].units.is_empty() && !left.artists.is_empty();
-        let same_title = left.tokens[0] == right.tokens[0];
-        let same_artist = left.artists == right.artists;
-        let gap = (left.duration - right.duration).abs();
-        let duration_ok = left.duration <= 0.0
-            || right.duration <= 0.0
-            || gap <= 15.0_f64.min(5.0_f64.max(left.duration * 0.07));
-        let imported = valid
-            && duration_ok
-            && ((same_title && same_artist) || left.tokens[1] == right.tokens[0]);
-        let canonical = valid
-            && same_title
-            && same_artist
-            && left.duration > 0.0
-            && right.duration > 0.0
-            && gap <= 2.0;
-        OUTPUT.with(|output| {
-            *output.borrow_mut() = vec![u8::from(imported) | (u8::from(canonical) << 1)]
-        });
-        1
     })
 }
 

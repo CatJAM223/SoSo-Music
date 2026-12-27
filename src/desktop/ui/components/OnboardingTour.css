@@ -46,7 +46,7 @@
 .onboarding-panel h2 {
   margin: 0 0 10px;
   font-size: 24px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.2;
 }
@@ -137,9 +137,8 @@
 }
 .onboarding-section-label {
   color: var(--settings-muted);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
+  font-size: 12px;
+  font-weight: 500;
   margin-bottom: 12px;
 }
 .onboarding-options {

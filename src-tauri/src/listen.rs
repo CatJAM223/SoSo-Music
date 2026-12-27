@@ -249,14 +249,17 @@ struct Delivery {
 
 #[derive(Clone)]
 pub struct Listen {
-    app: AppHandle,
+    deliver: Arc<dyn Fn(Value) + Send + Sync>,
     delivery: Arc<Mutex<Delivery>>,
 }
 
 impl Listen {
     pub fn new(app: AppHandle) -> Self {
         Self {
-            app,
+            deliver: Arc::new(move |track| {
+                restore(&app);
+                emit(&app, MAIN, "listen:track", json!([track]));
+            }),
             delivery: Arc::default(),
         }
     }
@@ -264,8 +267,7 @@ impl Listen {
     fn send(&self, track: Track) {
         let mut delivery = self.delivery.lock().unwrap();
         if delivery.ready {
-            restore(&self.app);
-            emit(&self.app, MAIN, "listen:track", json!([track.event()]));
+            (self.deliver)(track.event());
         } else {
             delivery.pending = Some(track);
         }
@@ -275,8 +277,7 @@ impl Listen {
         let mut delivery = self.delivery.lock().unwrap();
         delivery.ready = true;
         if let Some(track) = delivery.pending.take() {
-            restore(&self.app);
-            emit(&self.app, MAIN, "listen:track", json!([track.event()]));
+            (self.deliver)(track.event());
         }
     }
 
@@ -472,5 +473,124 @@ mod tests {
         .is_none());
         let parsed = Track::from_link(&Url::parse(&track.direct_link()).unwrap()).unwrap();
         assert_eq!(parsed.title, track.title);
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn provider_artwork_round_trips_through_both_link_types() {
+        for (source, id, cover) in [
+            ("youtube", "yt_W0LiTBNjJ_o", "https://yt3.ggpht.com/example"),
+            (
+                "soundcloud",
+                "sc_123",
+                "https://i1.sndcdn.com/artworks-example.jpg",
+            ),
+        ] {
+            let data = json!({"trackId":id,"source":source,"coverUrl":cover,"title":"Музыка","artist":"Автор"});
+            for direct in [true, false] {
+                let url = Url::parse(
+                    &activity_link(&data, direct, Some("http://127.0.0.1:1234")).unwrap(),
+                )
+                .unwrap();
+                let track = Track::from_query(url.query().unwrap()).unwrap();
+                assert_eq!(track.cover, cover);
+                assert_eq!(track.title, "Музыка");
+            }
+        }
+    }
+    #[test]
+    fn handoff_requires_visible_navigation_intent_and_valid_provider_links() {
+        let mut h = HeaderMap::new();
+        for (key, value) in [
+            ("sec-fetch-user", "?1"),
+            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-dest", "document"),
+        ] {
+            assert!(!navigation(&h));
+            h.insert(key, value.parse().unwrap());
+        }
+        assert!(navigation(&h));
+        for (name, value) in [
+            ("purpose", "prefetch"),
+            ("sec-purpose", "prerender"),
+            ("sec-fetch-dest", "iframe"),
+        ] {
+            let mut changed = h.clone();
+            changed.insert(name, value.parse().unwrap());
+            assert!(!navigation(&changed));
+        }
+        for id in ["yt_W0LiTBNjJ_o", "sc_123"] {
+            let source = if id.starts_with("yt_") {
+                "youtube"
+            } else {
+                "soundcloud"
+            };
+            let input = json!({"trackId":id,"source":source,"title":"Песня".repeat(35),"artist":"Исполнитель","coverUrl":"https://example.test/hidden","url":"secret"});
+            let link = activity_link(&input, true, None).unwrap();
+            assert!(
+                link.len() <= LINK_LIMIT && !link.contains("secret") && !link.contains("hidden")
+            );
+            assert!(Track::from_link(&Url::parse(&link).unwrap()).is_some());
+            assert!(activity_link(&input, false, None).is_none());
+        }
+    }
+    #[tokio::test]
+    async fn loopback_handoff_obeys_origin_expires_and_delivers_only_once_after_ready() {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let out = received.clone();
+        let server = Server {
+            listen: Listen {
+                deliver: Arc::new(move |track| out.lock().unwrap().push(track)),
+                delivery: Arc::default(),
+            },
+            host: "127.0.0.1:1234".into(),
+            origin: "http://127.0.0.1:1234".into(),
+            tokens: Arc::default(),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("host", server.host.parse().unwrap());
+        let uri: Uri = "/listen?id=yt_W0LiTBNjJ_o&source=youtube&title=Music"
+            .parse()
+            .unwrap();
+        for expired in [true, false] {
+            let response = page(State(server.clone()), headers.clone(), uri.clone()).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let key = {
+                let mut tokens = server.tokens.lock().unwrap();
+                let entry = tokens.back_mut().unwrap();
+                if expired {
+                    entry.expires = Instant::now();
+                }
+                entry.key.clone()
+            };
+            assert_eq!(
+                play(State(server.clone()), headers.clone(), Path(key.clone())).await,
+                StatusCode::FORBIDDEN
+            );
+            let mut approved = headers.clone();
+            approved.insert("origin", server.origin.parse().unwrap());
+            approved.insert("x-soso-listen", "1".parse().unwrap());
+            let result = play(State(server.clone()), approved.clone(), Path(key.clone())).await;
+            assert_eq!(
+                result,
+                if expired {
+                    StatusCode::GONE
+                } else {
+                    StatusCode::NO_CONTENT
+                }
+            );
+            assert_eq!(
+                play(State(server.clone()), approved, Path(key)).await,
+                StatusCode::GONE
+            );
+        }
+        assert!(received.lock().unwrap().is_empty());
+        server.listen.ready();
+        server.listen.ready();
+        assert_eq!(received.lock().unwrap().len(), 1);
     }
 }

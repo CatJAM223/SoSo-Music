@@ -19,7 +19,7 @@ await build({
     import {createRoot} from 'react-dom/client';
     import {Sidebar} from './src/desktop/ui/components/Sidebar';
     import {ListeningRoomScreen} from './src/desktop/ui/pages/ListeningRoomScreen';
-    window.electronAPI={getPlaylists:async()=>[]};
+    window.desktopAPI={getPlaylists:async()=>[]};
     function Fixture(){
       const [session,setSession]=useState({status:'idle'});
       window.fixtureConnected=()=>setSession({status:'connected',name:'Вечер с друзьями',role:'host',selfId:'one',latencyMs:24,invitation:'SOSO1.example.invitation',members:[{id:'one',name:'CatJAM',isHost:true},{id:'two',name:'Аня',isHost:false}],playback:{track:{id:'one',source:'youtube',title:'Midnight City',artist:'M83',album:'',duration:240},queue:[{id:'two',entryId:'queue:two',source:'soundcloud',title:'Outro',artist:'M83',album:'',duration:220}],position:32,playing:true}});
@@ -61,9 +61,8 @@ fs.writeFileSync(
   '<!doctype html><html class="dark"><meta charset="utf-8"><link rel="stylesheet" href="fonts/fonts.css"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script></html>',
 );
 const env = { ...process.env };
-delete env.ELECTRON_RUN_AS_NODE;
 const result = spawnSync(
-  require('electron'),
+  process.execPath,
   [path.join(root, 'scripts/testing/listeningRoomUiProbe.cjs'), output],
   { cwd: root, env, windowsHide: true, stdio: 'inherit', timeout: 45000 },
 );

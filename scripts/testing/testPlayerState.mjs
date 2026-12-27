@@ -42,10 +42,10 @@ try {
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, (args) => ({
             contents:
               args.path === 'audio'
-                ? 'window.mockAudio={likedTrackIds:new Set(),savedAlbumIds:new Set(),followedArtistIds:new Set(),cachedTrackIds:new Set(),playTrack(){}};export const useAudio=()=>window.mockAudio;export const useAudioState=()=>window.mockAudio;export const useAudioControls=()=>window.mockAudio;'
+                ? 'window.mockAudio={likedTrackIds:new Set(),savedAlbumIds:new Set(),followedArtistIds:new Set(),cachedTrackIds:new Set(),playTrack(){}};export const useSnippetProgress=()=>0;export const useAudioProgress=()=>window.mockAudio;export const useAudioState=()=>window.mockAudio;export const useAudioControls=()=>window.mockAudio;'
                 : args.path === 'bridge'
-                  ? 'export const platformBridge={getLikedTrackIds:async()=>[],getDislikedTrackIds:async()=>[],getSavedAlbums:async()=>[],getFollowedArtists:async()=>[],getLikedTracks:async()=>[],getPlaylists:async()=>[],getListeningHistory:()=>window.historyRead?window.historyRead():Promise.resolve([]),clearListeningHistory:async()=>true};'
-                  : 'export const offlineTrackKey=id=>String(id);export const offlineCacheService={getAllCachedTracks:async()=>{window.offlineReads++;return[];}};export const subscribeOfflineCacheChanges=fn=>{window.offlineListeners.add(fn);return()=>window.offlineListeners.delete(fn);};',
+                  ? 'export const platformBridge={getLikedTrackIds:async()=>[],getDislikedTrackIds:async()=>[],getSavedAlbumIds:async()=>[],getArtistMembership:async()=>[],getLibraryStats:async()=>({tracks:0,artists:0,albums:0,playlists:0,durationSeconds:0}),getLikedTracks:async()=>[],getPlaylists:async()=>[],getListeningHistory:()=>window.historyRead?window.historyRead():Promise.resolve([]),clearListeningHistory:async()=>true};'
+                  : 'export const offlineTrackKey=id=>String(id);export const offlineCacheService={getCachedTrackKeys:async()=>{window.offlineReads++;return ["yt_saved"];},getAllCachedTracks:async()=>[]};export const subscribeOfflineCacheChanges=fn=>{window.offlineListeners.add(fn);return()=>window.offlineListeners.delete(fn);};',
             loader: 'js',
           }));
         },
@@ -57,9 +57,8 @@ try {
     '<!doctype html><meta charset="utf-8"><div id="root"></div><script src="fixture.js"></script>',
   );
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(
-    require('electron'),
+    process.execPath,
     [path.join(root, 'scripts/testing/playerStateProbe.cjs'), output],
     { cwd: root, env, windowsHide: true, stdio: 'inherit', timeout: 30000 },
   );

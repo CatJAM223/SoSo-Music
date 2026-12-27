@@ -59,13 +59,13 @@ try {
     build: { outDir: path.join(directory, 'built'), target: 'esnext', minify: false },
   });
   const resultFile = path.join(scratch, 'startup-screen-result.json');
-  const main = String.raw`const{app,BrowserWindow,session}=require('electron');const fs=require('node:fs'),path=require('node:path');
- app.setPath('userData',path.join(__dirname,'profile'));const deadline=setTimeout(()=>app.exit(1),45000);
+  const main = String.raw`const {fixture,ChromiumPage,network}=require(${JSON.stringify(require.resolve('./browserFixture.cjs'))});const fs=require('node:fs'),path=require('node:path');
+ const deadline=setTimeout(()=>fixture.exit(1),45000);
  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- app.whenReady().then(async()=>{
- let external=0;session.defaultSession.webRequest.onBeforeRequest((details,reply)=>{const ok=/^(file|blob|data|devtools):/.test(details.url);if(!ok)external++;reply({cancel:!ok});});
- const win=new BrowserWindow({show:false,width:1200,height:800,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
- const evaluate=js=>win.webContents.executeJavaScript(js);
+ fixture.start().then(async()=>{
+ let external=0;network.onBeforeRequest((details,reply)=>{const ok=/^(file|blob|data|devtools):/.test(details.url);if(!ok)external++;reply({cancel:!ok});});
+ const win=new ChromiumPage({width:1200,height:800});
+ const evaluate=js=>win.evaluate(js);
  const assert=(condition,message)=>{if(!condition)throw Error(message);};
  const rows=[];
  for(const [width,height,zoom,preset,mode,accent,weather,background,ring,reduced,fail] of [
@@ -74,12 +74,11 @@ try {
   [650,900,1,'weather','light','red','rain','rgb(9, 14, 20)','rgb(56, 189, 248)',true,false],
   [1200,800,1,'sakura','dark','emerald','clear','rgb(253, 244, 246)','rgb(244, 63, 94)',false,true],
  ]){
- win.setSize(width,height);win.webContents.setZoomFactor(zoom);
+ win.setContentSize(width,height);win.setZoomFactor(zoom);
  if(rows.length)await evaluate('for(const [key,value] of Object.entries('+JSON.stringify({soso_theme_preset:preset,soso_theme_mode:mode,soso_accent_color:accent,soso_weather_mode:weather})+'))localStorage.setItem(key,value)');
  console.log('STARTUP_CASE '+rows.length);
  await win.loadFile(path.join(__dirname,'built/index.html'));
- if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');
- await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]});
+ await win.devtools.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]});
 
  const initial=await evaluate("(() => {\n    const loader = document.getElementById('app-preloader'),\n      box = loader.getBoundingClientRect(),\n      logo = loader.querySelector('img').getBoundingClientRect();\n    window.initialLoader = loader;\n    window.initialRing = loader.querySelector('.startup-ring');\n    return {\n      w: innerWidth,\n      h: innerHeight,\n      box: { x: box.x, y: box.y, w: box.width, h: box.height },\n      logoX: logo.x + logo.width / 2,\n      logoY: logo.y + logo.height / 2,\n      background: getComputedStyle(loader).backgroundColor,\n      animations: loader.getAnimations({ subtree: true }).length,\n    };\n  })()");
  assert(initial.box.x===0 && initial.box.y===0 && Math.abs(initial.box.w-initial.w)<1 && Math.abs(initial.box.h-initial.h)<1,'Static loader must cover the entire viewport');
@@ -108,15 +107,14 @@ try {
  assert(!done.loader && (fail?done.error:done.ready),'Startup screen must release the player or error UI');
  rows.push({width,height,zoom,preset,mode,accent,reduced,fail,initial,pending,fading,done});
  }
- win.destroy();clearTimeout(deadline);fs.writeFileSync(RESULT_FILE,JSON.stringify({ok:true,externalRequests:external,rows},null,2));console.log('STARTUP_SCREEN_OK '+JSON.stringify({cases:rows.length,externalRequests:external}));app.exit(external?1:0);
- }).catch(error=>{clearTimeout(deadline);fs.writeFileSync(RESULT_FILE,JSON.stringify({ok:false,error:String(error),stack:error.stack},null,2));console.error(error);app.exit(1);});`;
+ await win.close();clearTimeout(deadline);fs.writeFileSync(RESULT_FILE,JSON.stringify({ok:true,externalRequests:external,rows},null,2));console.log('STARTUP_SCREEN_OK '+JSON.stringify({cases:rows.length,externalRequests:external}));fixture.exit(external?1:0);
+ }).catch(error=>{clearTimeout(deadline);fs.writeFileSync(RESULT_FILE,JSON.stringify({ok:false,error:String(error),stack:error.stack},null,2));console.error(error);fixture.exit(1);});`;
   fs.writeFileSync(
     path.join(directory, 'main.cjs'),
     main.replaceAll('RESULT_FILE', JSON.stringify(resultFile)),
   );
   const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const result = spawnSync(require('electron'), [path.join(directory, 'main.cjs')], {
+  const result = spawnSync(process.execPath, [path.join(directory, 'main.cjs')], {
     cwd: root,
     env,
     windowsHide: true,

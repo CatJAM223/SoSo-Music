@@ -104,7 +104,11 @@ fn runtime() -> Result<Runtime, String> {
         .build()
         .map_err(|_| "internet_unavailable".into())
 }
-async fn endpoint() -> Result<Endpoint, String> {
+fn relay_only() -> bool {
+    std::env::var("SOSO_ROOMS_RELAY_ONLY").as_deref() == Ok("1")
+}
+
+async fn endpoint(relay_only: bool) -> Result<Endpoint, String> {
     // Embed the relay address in the invitation; no public DNS publication needed.
     let builder = Endpoint::builder(presets::Minimal)
         .transport_config(
@@ -119,8 +123,7 @@ async fn endpoint() -> Result<Endpoint, String> {
         )
         .relay_mode(RelayMode::Default)
         .alpns(vec![ALPN.to_vec()]);
-    // Diagnostics/tests can prohibit direct paths to exercise a real public relay.
-    let builder = if std::env::var("SOSO_ROOMS_RELAY_ONLY").as_deref() == Ok("1") {
+    let builder = if relay_only {
         builder.clear_ip_transports()
     } else {
         builder
@@ -130,6 +133,19 @@ async fn endpoint() -> Result<Endpoint, String> {
         .await
         .map_err(|_| "internet_unavailable".into())
 }
+async fn online_host(relay_only: bool) -> Result<(Endpoint, String), String> {
+    let endpoint = endpoint(relay_only).await?;
+    endpoint.online().await;
+    let addr = endpoint.addr();
+    let relay = addr.relay_urls().next().ok_or("internet_unavailable")?;
+    let mut address =
+        url::Url::parse(&format!("iroh://{}/", addr.id)).map_err(|_| "internet_unavailable")?;
+    address
+        .query_pairs_mut()
+        .append_pair("relay", relay.as_str());
+    Ok((endpoint, address.to_string()))
+}
+
 async fn bridge(
     connection: iroh::endpoint::Connection,
     mut send: iroh::endpoint::SendStream,
@@ -155,18 +171,17 @@ impl Internet {
         let runtime = runtime()?;
         let setup = runtime.block_on(async {
             timeout(SETUP_WAIT, async {
-                let endpoint = endpoint().await?;
-                if timeout(WAIT, endpoint.online()).await.is_err() {
-                    return Err("internet_unavailable".into());
+                // Some networks stall during IP discovery even when the relay works.
+                // Publish only the address of the endpoint that actually came online.
+                if !relay_only() {
+                    if let Ok(Ok(host)) = timeout(Duration::from_secs(6), online_host(false)).await
+                    {
+                        return Ok(host);
+                    }
                 }
-                let addr = endpoint.addr();
-                let relay = addr.relay_urls().next().ok_or("internet_unavailable")?;
-                let mut address = url::Url::parse(&format!("iroh://{}/", addr.id))
-                    .map_err(|_| "internet_unavailable")?;
-                address
-                    .query_pairs_mut()
-                    .append_pair("relay", relay.as_str());
-                Ok::<_, String>((endpoint, address.to_string()))
+                timeout(WAIT, online_host(true))
+                    .await
+                    .map_err(|_| "internet_unavailable")?
             })
             .await
         });
@@ -235,20 +250,22 @@ impl Internet {
         let runtime = runtime()?;
         let setup = runtime.block_on(async {
             timeout(SETUP_WAIT, async {
-                let endpoint = endpoint().await?;
-                let mut connection = None;
-                for _ in 0..2 {
-                    if let Ok(Ok(value)) = timeout(
-                        Duration::from_secs(8),
-                        endpoint.connect(remote.clone(), ALPN),
-                    )
-                    .await
-                    {
-                        connection = Some(value);
+                let mut connected = None;
+                for only_relay in [relay_only(), true] {
+                    let attempt = async {
+                        let endpoint = endpoint(only_relay).await?;
+                        let connection = endpoint
+                            .connect(remote.clone(), ALPN)
+                            .await
+                            .map_err(|_| "internet_peer_unreachable")?;
+                        Ok::<_, String>((endpoint, connection))
+                    };
+                    if let Ok(Ok(pair)) = timeout(Duration::from_secs(8), attempt).await {
+                        connected = Some(pair);
                         break;
                     }
                 }
-                let connection = connection.ok_or("internet_peer_unreachable")?;
+                let (endpoint, connection) = connected.ok_or("internet_peer_unreachable")?;
                 let (mut send, mut recv) = connection
                     .open_bi()
                     .await

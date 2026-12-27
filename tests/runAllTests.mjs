@@ -2,8 +2,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { discoverNodeTests } from './helpers/discoverNodeTests.mjs';
+
+const build = spawnSync(process.execPath, ['scripts/tauri/cli.mjs', 'build-fixture'], {
+  stdio: 'inherit',
+  windowsHide: true,
+});
+if (build.error) throw build.error;
+if (build.status !== 0) throw Error('Native library test binding failed to build');
 
 // Separate files cannot share global mocks, storage or singleton caches.
 const testFiles = await discoverNodeTests(fileURLToPath(new URL('.', import.meta.url)));

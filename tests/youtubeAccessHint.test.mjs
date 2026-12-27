@@ -4,7 +4,7 @@ import * as hints from '../src/shared/utils/youtubeAccessHint.ts';
 function setup(t) {
   const values = new Map(),
     target = new EventTarget();
-  target.electronAPI = {
+  target.desktopAPI = {
     getYouTubeAccountStatus: async () => ({ connected: false }),
     connectYouTubeAccount: async () => ({ connected: true }),
   };
@@ -45,7 +45,7 @@ test('Dismissing age hints persists separately from bot hints and can be undone'
 test('An unsupported platform never offers desktop account settings; storage failure does not break playback', (t) => {
   const f = setup(t),
     issue = { reason: 'verification-required', source: 'track', trackId: 'yt_fixture' };
-  f.target.electronAPI = {};
+  f.target.desktopAPI = {};
   hints.emitYouTubeAccessIssue(issue);
   assert.equal(f.issues.length, 0);
   globalThis.localStorage = {

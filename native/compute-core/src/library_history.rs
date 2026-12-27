@@ -33,6 +33,31 @@ fn flags(data: &Value) -> [u32; 3] {
     FLAGS.map(|name| u32::from(data[name] == true))
 }
 
+// Each boundary is cumulative. Intersect with the unsaved suffix so that retries
+// and out-of-order checkpoints never credit the same interval to two days.
+fn daily_time(plan: &mut Vec<Statement>, data: &Value, mut saved: f64, seconds: f64) {
+    let mut add = |day: Value, delta: f64| {
+        plan.push(sql(
+            "INSERT INTO listening_daily_time (day, played_seconds)
+             VALUES (COALESCE(date(?), date('now', 'localtime')), ?)
+             ON CONFLICT(day) DO UPDATE SET played_seconds = played_seconds + excluded.played_seconds",
+            vec![day, json!(delta)],
+        ));
+    };
+    if let Some(days) = data["dailyProgress"].as_array() {
+        for item in days {
+            let end = number(item, "throughSeconds", 0.0).min(seconds);
+            if end > saved {
+                add(item["day"].clone(), end - saved);
+                saved = end;
+            }
+        }
+    }
+    if seconds > saved {
+        add(Value::Null, seconds - saved);
+    }
+}
+
 fn session_plan(input: &Value, id: &str) -> Option<Vec<Statement>> {
     let data = &input["data"];
     let prior = &input["previous"];
@@ -46,10 +71,18 @@ fn session_plan(input: &Value, id: &str) -> Option<Vec<Statement>> {
         return None;
     }
     let seconds_before = prior["played_seconds"].as_f64().unwrap_or_default();
+    let was_counted = prior["counted"].as_f64() == Some(1.0);
+    let threshold = crate::playback::playback_threshold(number(track, "duration", 0.0));
+    let counted = was_counted || seconds.max(seconds_before) >= threshold;
     let [completed, skipped, repeated] = flags(data);
+    let neutral = u32::from(data["taste_neutral"] == true);
+    let completed = completed * u32::from(counted);
+    let repeated = repeated * u32::from(counted);
     let previous_flags = FLAGS.map(|name| prior[name].as_f64().unwrap_or_default());
     if !prior.is_null()
+        && counted == was_counted
         && seconds <= seconds_before
+        && (neutral == 0 || prior["taste_neutral"].as_f64() == Some(1.0))
         && [completed, skipped, repeated]
             .into_iter()
             .zip(previous_flags)
@@ -59,14 +92,17 @@ fn session_plan(input: &Value, id: &str) -> Option<Vec<Statement>> {
     }
 
     let mut statements = vec![sql(
-        "INSERT INTO playback_sessions (session_id, track_id, played_seconds, completed, skipped, repeated)
-         VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO playback_sessions (session_id, track_id, played_seconds, completed, skipped, repeated, counted, taste_neutral, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(datetime(? / 1000.0, 'unixepoch'), datetime('now')))
          ON CONFLICT(session_id) DO UPDATE SET
+           counted = MAX(playback_sessions.counted, excluded.counted),
+           taste_neutral = MAX(playback_sessions.taste_neutral, excluded.taste_neutral),
            played_seconds = MAX(playback_sessions.played_seconds, excluded.played_seconds),
            completed = MAX(playback_sessions.completed, excluded.completed),
            skipped = MAX(playback_sessions.skipped, excluded.skipped),
            repeated = MAX(playback_sessions.repeated, excluded.repeated)",
-        vec![json!(id), json!(track_id), json!(seconds), json!(completed), json!(skipped), json!(repeated)],
+        vec![json!(id), json!(track_id), json!(seconds), json!(completed), json!(skipped), json!(repeated),
+             json!(u32::from(counted)), json!(neutral), data["startedAtMs"].clone()],
     )];
     if prior.is_null() {
         if let Some(kind) = data["origin"]["kind"].as_str() {
@@ -76,20 +112,13 @@ fn session_plan(input: &Value, id: &str) -> Option<Vec<Statement>> {
             ));
         }
     }
-    if seconds > seconds_before {
-        statements.push(sql(
-            "INSERT INTO listening_daily_time (day, played_seconds)
-             VALUES (date('now', 'localtime'), ?)
-             ON CONFLICT(day) DO UPDATE SET played_seconds = played_seconds + excluded.played_seconds",
-            vec![json!(seconds - seconds_before)],
-        ));
-    }
+    daily_time(&mut statements, data, seconds_before, seconds);
     let [was_completed, was_skipped, was_repeated] = previous_flags;
     statements.push(scrobble(
         track_id,
         track,
         [
-            u32::from(prior.is_null()),
+            u32::from(counted && !was_counted),
             u32::from(completed == 1 && was_completed == 0.0),
             u32::from(skipped == 1 && was_skipped == 0.0),
             u32::from(repeated == 1 && was_repeated == 0.0),
@@ -109,23 +138,34 @@ pub(super) fn command(input: &Value) -> Option<Value> {
             {
                 return Some(Value::Null);
             }
-            sql("SELECT track_id, played_seconds, completed, skipped, repeated FROM playback_sessions WHERE session_id = ?", vec![json!(id)])
+            sql("SELECT track_id, played_seconds, completed, skipped, repeated, counted, taste_neutral FROM playback_sessions WHERE session_id = ?", vec![json!(id)])
         }
         "session_checkpoint" => return Some(json!(session_plan(input, id))),
-        "scrobble" => {
-            if id.is_empty() {
-                return Some(Value::Null);
-            }
-            let [completed, skipped, repeated] = flags(data);
-            scrobble(id, &data["track"], [1, completed, skipped, repeated])
-        }
         "dislike" => {
             if id.is_empty() {
                 return Some(Value::Null);
             }
+            let source = data["source"]
+                .as_str()
+                .filter(|value| matches!(*value, "youtube" | "soundcloud" | "deezer"));
+            let duration = data["duration"].as_f64().filter(|&value| value > 0.0);
+            let album = data["album"]
+                .as_str()
+                .filter(|value| !value.is_empty() && value.len() <= 2048);
+            let cover = data["cover_url"]
+                .as_str()
+                .filter(|value| !value.is_empty() && value.len() <= 8192);
+            let details =
+                (source.is_some() || duration.is_some() || album.is_some() || cover.is_some())
+                    .then(|| {
+                        json!({"album":album,"cover_url":cover,"duration":duration,"source":source})
+                            .to_string()
+                    });
             return Some(json!([
-                sql("INSERT OR REPLACE INTO disliked_tracks (track_id, title, artist, disliked_at) VALUES (?, ?, ?, datetime('now'))",
-                    vec![json!(id), json!(text(data, "title", "Трек")), json!(artist(data))]),
+                sql("INSERT INTO disliked_tracks (track_id,title,artist,disliked_at,details) VALUES (?,?,?,datetime('now'),?)
+                    ON CONFLICT(track_id) DO UPDATE SET title=excluded.title, artist=excluded.artist,
+                    disliked_at=excluded.disliked_at, details=COALESCE(excluded.details,disliked_tracks.details)",
+                    vec![json!(id), json!(text(data, "title", "Трек")), json!(artist(data)), json!(details)]),
                 sql("DELETE FROM liked_tracks WHERE deezer_id = ?", vec![json!(id)]),
             ]));
         }

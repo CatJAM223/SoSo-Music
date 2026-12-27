@@ -6,8 +6,8 @@ type ModelOperation = 'wave_learning' | 'wave_preferences' | 'wave_scheduler' | 
 type JsonOperation =
   | ModelOperation
   | 'library_policy'
+  | 'provider_policy'
   | 'loudness_profile'
-  | 'lyrics'
   | 'queue_policy'
   | 'wave_refresh';
 const encode = new TextEncoder();

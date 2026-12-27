@@ -2,10 +2,8 @@ import { ProviderHttpPolicy } from './providerHttpPolicy.ts';
 import { streamRequestInit } from './streamResolveContext.ts';
 const providerHttpPolicy = new ProviderHttpPolicy();
 
-// Keep catalog resolution and audio downloads on Electron's network stack.
-// A local VPN proxy can give Node fetch and Chromium different exit IPs;
-// media URLs resolved on one connection may then fail on the other.
-let electronFetch: ((url: string, init?: RequestInit) => Promise<Response>) | null = null;
+// Match the native download transport so stream URLs use the same network route.
+let nativeFetch: ((url: string, init?: RequestInit) => Promise<Response>) | null = null;
 let networkRecovery: (() => Promise<void>) | null = null;
 let pendingRecovery: Promise<void> | null = null;
 let youtubeSessionReset: (() => Promise<void>) | null = null;
@@ -17,8 +15,8 @@ export async function resetDesktopYouTubeSession(): Promise<void> {
   if (youtubeSessionReset) await youtubeSessionReset();
 }
 
-export function setDesktopFetch(fetcher: typeof electronFetch): void {
-  electronFetch = fetcher;
+export function setDesktopFetch(fetcher: typeof nativeFetch): void {
+  nativeFetch = fetcher;
   providerHttpPolicy.clear();
 }
 
@@ -32,7 +30,7 @@ export function desktopProviderFetch(
 
 export function desktopFetch(url: string, init?: RequestInit): Promise<Response> {
   return desktopProviderFetch(url, init, (target, options) =>
-    electronFetch ? electronFetch(target, options) : fetch(target, options),
+    nativeFetch ? nativeFetch(target, options) : fetch(target, options),
   );
 }
 

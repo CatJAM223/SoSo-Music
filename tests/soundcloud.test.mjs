@@ -1,14 +1,89 @@
+import {
+  transformSCTrack,
+  toSoundCloudHdCover,
+  extractPlaylistCover,
+  transformSCTracks,
+} from '../src/shared/services/parsers/soundCloudParser.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixMojibake, isMojibake } from '../src/shared/utils/formatters.ts';
 
 import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
-
-const transformSCTrack = SoundCloudService.transformSCTrack.bind(SoundCloudService);
-const toSoundCloudHdCover = SoundCloudService.toSoundCloudHdCover.bind(SoundCloudService);
-const extractPlaylistCover = SoundCloudService.extractPlaylistCover.bind(SoundCloudService);
+import { transformSCTrack as previousSoundCloudTrack } from './fixtures/soundCloudBeforeRust.mjs';
 
 export { transformSCTrack, toSoundCloudHdCover, extractPlaylistCover };
+
+test('Rust SoundCloud conversion preserves the previous track shape in scalar and paged calls', () => {
+  const titles = [
+    'Artist - Track',
+    'Artist - Song - Live Version',
+    'Song - Remix',
+    'Artist - Song (YouTube.mp3)',
+    'Track - YouTube.M4A',
+    'Track – SoundCloud',
+    'Artist - Track.webm',
+    '  \uFEFF ',
+    'Ïðèâåò - Ìèð',
+    Buffer.from('Кино - Группа крови', 'utf8').toString('latin1'),
+    'Live &amp; &#x041A; &#55356;&#57269;',
+    '曲名（ライブ）',
+  ];
+  const profiles = [
+    {},
+    { user: { id: 21, username: 'Artist', avatar_url: 'https://i1.sndcdn.com/avatar-large.jpg' } },
+    {
+      user: { id: '22', username: 'Reposter', avatar_url: 'https://i1.sndcdn.com/other-large.png' },
+    },
+    {
+      publisher_metadata: { artist: 'Artist & Guest', album_title: 'Album &amp; EP' },
+      user: { id: 23, username: 'Guest' },
+    },
+    {
+      publisher_metadata: { artist: 'Кино', release_title: 'Группа крови' },
+      artwork_url: 'https://i1.sndcdn.com/track-small.jpg?size=120#cover',
+    },
+  ];
+  const full = { url: 'https://api-v2.soundcloud.com/media/full', format: { protocol: 'hls' } };
+  const progressive = {
+    ...full,
+    url: 'https://api-v2.soundcloud.com/media/mp3',
+    format: { protocol: 'progressive' },
+  };
+  const formats = [
+    {},
+    { media: { transcodings: [] } },
+    { media: { transcodings: [full, progressive] } },
+    { media: { transcodings: [{ ...progressive, snipped: true }, full] } },
+    { media: { transcodings: [{ ...full, url: full.url + '/encrypted' }] } },
+    { policy: 'SNIP' },
+    { streamable: false },
+    { duration: '30000', full_duration: 180000 },
+  ];
+  const items = [];
+  for (const title of titles) {
+    for (const profile of profiles) {
+      for (const format of formats) {
+        const index = items.length + 1;
+        items.push({
+          id: index % 2 ? index : String(index),
+          title,
+          duration: index % 2 ? 179500 : '180000',
+          genre: 'R&amp;B',
+          tag_list:
+            index % 2 ? 'pop "dream pop" \'post punk\' музыка' : '"" "drum & bass"\u00a0soul',
+          ...profile,
+          ...format,
+        });
+      }
+    }
+  }
+  items.splice(34, 0, null, {}, { id: 0, title: 'No ID', duration: 180000 });
+  const expected = items.map(previousSoundCloudTrack);
+  for (const [index, item] of items.entries()) {
+    assert.deepEqual(transformSCTrack(item), expected[index], `SoundCloud payload ${index}`);
+  }
+  assert.deepEqual(transformSCTracks(items), expected.filter(Boolean));
+});
 
 // ---------------------------------------------------------
 // TESTS
@@ -312,7 +387,7 @@ test('SoundCloud chooses a full rendition over a progressive preview and preserv
 test('SoundCloud refuses a saved subscription track before falling back to its old stream endpoint', async (t) => {
   const urls = [];
   t.mock.method(SoundCloudService, 'getSoundCloudKey', async () => 'fixture');
-  t.mock.method(SoundCloudService, 'fetchWithRelay', async (url) => {
+  t.mock.method(SoundCloudService, 'fetchProviderJson', async (url) => {
     urls.push(url);
     return url.includes('/tracks/')
       ? { id: 910001, duration: 200000, policy: 'SNIP', media: { transcodings: [] } }
