@@ -55,10 +55,15 @@ window.computeResult=(async()=>{
   if(result.length!==25 || result.slice(0,5).some(track=>openingTracks.includes(track)))throw Error('Repeated Flow opening in worker');
   openingTracks.push(...result.slice(0,5).reverse());
  }
- const groups=['library','same','nearby'];
- const candidates=groups.flatMap((group,idx) => fixed.slice(0,20).map((track,i)=>({...track,id:group+i,title:group+' '+i,artist:{name:group+' artist '+i},waveModeGroup:group,waveSeedWeight:idx===0?2:undefined})));
- for(const [mood,expected] of [['default',[10,10,0]],['discover',[4,0,16]],['mix',[7,5,8]]]){
-  const ranked=await resequenceWaveQueueInWorker(candidates,-1,mood,[],new Map(),[],[],{novelty:'balanced',openingTracks:[]});
+ // Match the three familiarity classes in waveListeningBias.test.mjs. A style
+ // match alone does not tell the worker whether the artist has been heard.
+ const groups=['library','familiar','same'];
+ const pool=groups.flatMap((group,idx) => fixed.map((track,i)=>({...track,id:group+i,title:group+' '+i,artist:{name:group+' artist '+i},waveModeGroup:group,waveSeedWeight:idx===0?2:undefined})));
+ const familiar=pool.filter(t=>t.waveModeGroup!=='same').map(t=>t.artist.name);
+ const tasteTracks=pool.filter(t=>t.waveModeGroup==='library');
+ for(const [mood,expected] of [['default',[7,7,6]],['discover',[1,3,16]],['mix',[5,5,10]],['energy',[6,7,7]],['chill',[6,7,7]]]){
+  const candidates=pool.map(t=>({...t,genre:mood==='chill'?'ambient':'metal'}));
+  const ranked=await resequenceWaveQueueInWorker(candidates,-1,mood,familiar,new Map(),[],[],{novelty:'balanced',openingTracks:[],tasteTracks});
   const counts=groups.map(group=>ranked.slice(0,20).filter(t=>t.waveModeGroup===group).length);
   if(counts.join()!==expected.join())throw Error('Incorrect worker shares for '+mood+': '+counts.join());
  }
