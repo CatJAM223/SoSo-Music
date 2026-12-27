@@ -26,6 +26,7 @@ import { offlineCacheService } from '../services/offlineCacheService';
 import { emitToast } from '../context/ToastContext';
 import { logger } from '../utils/logger';
 import { PlaybackLogger } from '../services/playbackLogger';
+import { personalWave } from './wavePersonal';
 import { createPlaybackTransport } from './playbackTransport.ts';
 import { cancelAudioStartupFade } from '../utils/audioVolume';
 import { readAudioBufferedRanges } from '../utils/audioBuffer';
@@ -101,8 +102,10 @@ function createPlaybackRuntime(
     (position) => fail(true, position, 'timeout'),
   );
   const clearStalledRecoveryTimer = stallRecovery.cancel;
+  let returnedTo: Track | undefined;
   engine.onStateChange('currentTrack', () => {
     const { currentTrack } = engine.getSnapshot();
+    if (returnedTo && returnedTo.id !== currentTrack?.id) returnedTo = undefined;
     queue.resetLookahead();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('soso:active-track', { detail: currentTrack }));
@@ -118,10 +121,24 @@ function createPlaybackRuntime(
     observeWavePlayback: (track, seconds) =>
       engine.dependencies.observeWavePlayback(track, seconds),
     observeWaveQuality: (track, event) => engine.dependencies.observeWaveQuality?.(track, event),
-    recordWavePlayback: (...args) =>
-      engine.dependencies.isWaveActiveRef.current && !engine.dependencies.isWaveStartingRef.current
-        ? engine.dependencies.recordWavePlayback(...args)
-        : undefined,
+    recordWavePlayback: (...args) => {
+      const [track, seconds, duration] = args;
+      const active = engine.dependencies.isWaveActiveRef.current;
+      const returning = returnedTo && track.id === returnedTo.id;
+      if (returning) returnedTo = undefined;
+      if (engine.dependencies.isWaveStartingRef.current) return;
+      const reaction = active ? engine.dependencies.recordWavePlayback(...args) : undefined;
+      // The tracker only calls this path for plays without playback errors.
+      if (
+        duration > 0 &&
+        seconds >= 0.85 * duration &&
+        engine.dependencies.isScrobblingRef.current &&
+        !engine.dependencies.roomFollowerRef?.current &&
+        (returning || !active)
+      )
+        engine.dependencies.personalListen?.(track, returning ? 'return' : 'listen');
+      return reaction;
+    },
     persist: (checkpoint) => platformBridge.recordPlaybackSession(checkpoint),
   });
   const { startPlaybackSession, samplePlayback, savePlaybackSession, finishPlaybackSession } =
@@ -224,6 +241,13 @@ function createPlaybackRuntime(
     preview: (track, failed) => playFallback(track, track.preview, 0, failed),
     canAdvance: queue.canSkipUnavailable,
     stop(reason) {
+      const current = currentTrackRef.current;
+      if (
+        current &&
+        engine.dependencies.isWaveActiveRef.current &&
+        current.queueEntryRole === 'wave'
+      )
+        personalWave.markUnavailable(current);
       state.transition('failed');
       diagnostics.failed(reason);
       stopFailedAudio();
@@ -583,6 +607,7 @@ function createPlaybackRuntime(
     }
     const prevTrk = queue.previous();
     if (prevTrk) {
+      returnedTo = prevTrk;
       playTrack(prevTrk, undefined, false, undefined, undefined, { direction: 'previous' });
     }
   };

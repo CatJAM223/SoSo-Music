@@ -38,7 +38,7 @@ export function usePlaylistImport(onSaved: () => void) {
     };
   }, []);
 
-  async function load(url: string, login = false) {
+  async function load(url: string) {
     controller.current?.abort();
     const current = new AbortController();
     controller.current = current;
@@ -52,12 +52,10 @@ export function usePlaylistImport(onSaved: () => void) {
       });
       return;
     }
-    const useVkWindow = isVk && platformBridge.canOpenVkImportWindow;
-    const openLogin = login || useVkWindow;
-    setState({ ...initialState, phase: 'loading', waitingForVk: openLogin });
-    vkLoginActive.current = openLogin;
+    setState({ ...initialState, phase: 'loading', waitingForVk: isVk });
+    vkLoginActive.current = isVk;
     try {
-      const result = await (openLogin
+      const result = await (isVk
         ? platformBridge.readVkPlaylistInWindow(url)
         : platformBridge.readExternalPlaylist(url));
       if (!mounted.current || current.signal.aborted) return;

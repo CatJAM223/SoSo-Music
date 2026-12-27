@@ -17,6 +17,7 @@ function metadata(track: Track): Track {
     queueEntryRole: track.queueEntryRole,
     waveMetadataScope: track.waveMetadataScope,
     waveModeGroup: track.waveModeGroup,
+    waveMeasuredEnergy: track.waveMeasuredEnergy,
     title: track.title,
     artist: { name: track.artist?.name || '' },
     source: track.source,

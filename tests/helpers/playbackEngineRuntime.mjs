@@ -9,6 +9,7 @@ import * as rustCore from '../../src/shared/compute/rustCore.ts';
 export function playbackEngineRuntime(url, bindings, globals = {}) {
   bindings['../compute/queuePolicy.ts'] ??= queuePolicy;
   bindings['../utils/waveFeedback'] ??= waveFeedback;
+  bindings['./wavePersonal'] ??= { personalWave: { markUnavailable() {} } };
   bindings['../compute/rustCore.ts'] ??= rustCore;
   for (const module of [
     'playbackState',

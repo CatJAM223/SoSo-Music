@@ -8,6 +8,7 @@ import {
   getOfflineDownloadProgress,
   setOfflineDownloadProgress,
 } from '../services/offlineDownloadProgress';
+import { getDownloadOnLike } from '../services/offlineDownloadSettings';
 import { emitToast } from '../context/ToastContext';
 import { useLibraryCaches } from './useLibraryCaches';
 import { matchesDislikedWaveTrack } from '../utils/waveQueue';
@@ -45,68 +46,6 @@ export function useLibraryManager({
     refreshFollowedArtists,
     refreshCachedTracks,
   } = useLibraryCaches();
-
-  // Toggle Like
-  const toggleLike = useCallback(
-    async (track: Track): Promise<boolean> => {
-      try {
-        const deezerId = String(track.id);
-        const cleanId = deezerId.replace(/^dz_/, '');
-        const cover = track.album?.cover_xl || resolveTrackCover(track, '');
-        const { liked: isNowLiked } = await platformBridge.toggleLikeTrack({
-          ...track,
-          deezer_id: deezerId,
-          title: track.title,
-          artist:
-            typeof track.artist === 'object'
-              ? track.artist?.name || 'Unknown Artist'
-              : String(track.artist || 'Unknown Artist'),
-          album:
-            typeof track.album === 'object' ? track.album?.title || '' : String(track.album || ''),
-          album_id:
-            typeof track.album === 'object' && track.album?.id ? String(track.album.id) : undefined,
-          cover_url: cover,
-          preview_url: track.preview || '',
-          duration: track.duration || 0,
-          source: detectTrackSource(track),
-        });
-
-        setLikedTrackIds((prev) => {
-          const next = new Set(prev);
-          if (isNowLiked) {
-            next.add(deezerId);
-            next.add(cleanId);
-          } else {
-            next.delete(deezerId);
-            next.delete(cleanId);
-            next.delete(`dz_${cleanId}`);
-          }
-          return next;
-        });
-
-        globalThis.window?.dispatchEvent?.(new Event('soso:favorites-updated'));
-        if (isNowLiked) {
-          onLike?.(track);
-          // Mutual exclusivity: if track is now liked, remove it from disliked
-          setDislikedTrackIds((prev) => {
-            const next = new Set(prev);
-            next.delete(deezerId);
-            next.delete(cleanId);
-            next.delete(`dz_${cleanId}`);
-            return next;
-          });
-          onUndislike?.(track.id);
-        }
-
-        void refreshLikedTracks();
-        return isNowLiked;
-      } catch (e) {
-        console.error('Error toggling like:', e);
-        return false;
-      }
-    },
-    [onLike, onUndislike, setLikedTrackIds, setDislikedTrackIds, refreshLikedTracks],
-  );
 
   // Toggle Save Album
   const toggleSaveAlbum = useCallback(
@@ -329,7 +268,7 @@ export function useLibraryManager({
 
   // Offline caching actions
   const cacheTrackForOffline = useCallback(
-    async (track: Track): Promise<boolean> => {
+    async (track: Track, skipCached = false): Promise<boolean> => {
       if (isYouTubeItemDisabled(track)) return false;
       const source = detectTrackSource(track);
       const key = offlineTrackKey(track.id, source);
@@ -337,6 +276,11 @@ export function useLibraryManager({
       const operation = offlineCacheService.beginDownload(track.id, source);
       setOfflineDownloadProgress(key, 0.03);
       try {
+        if (skipCached) {
+          const cachedUrl = await offlineCacheService.getCachedTrackUrl(track.id, source);
+          operation.signal.throwIfAborted();
+          if (cachedUrl) return true;
+        }
         emitToast(`Загрузка трека для офлайн доступа: ${track.title}`, 'info', 3000);
         const artistName =
           typeof track.artist === 'object' ? track.artist?.name || '' : String(track.artist || '');
@@ -436,6 +380,75 @@ export function useLibraryManager({
       }
     },
     [refreshCachedTracks],
+  );
+
+  const toggleLike = useCallback(
+    async (track: Track): Promise<boolean> => {
+      try {
+        const deezerId = String(track.id);
+        const cleanId = deezerId.replace(/^dz_/, '');
+        const cover = track.album?.cover_xl || resolveTrackCover(track, '');
+        const { liked: isNowLiked } = await platformBridge.toggleLikeTrack({
+          ...track,
+          deezer_id: deezerId,
+          title: track.title,
+          artist:
+            typeof track.artist === 'object'
+              ? track.artist?.name || 'Unknown Artist'
+              : String(track.artist || 'Unknown Artist'),
+          album:
+            typeof track.album === 'object' ? track.album?.title || '' : String(track.album || ''),
+          album_id:
+            typeof track.album === 'object' && track.album?.id ? String(track.album.id) : undefined,
+          cover_url: cover,
+          preview_url: track.preview || '',
+          duration: track.duration || 0,
+          source: detectTrackSource(track),
+        });
+
+        setLikedTrackIds((prev) => {
+          const next = new Set(prev);
+          if (isNowLiked) {
+            next.add(deezerId);
+            next.add(cleanId);
+          } else {
+            next.delete(deezerId);
+            next.delete(cleanId);
+            next.delete(`dz_${cleanId}`);
+          }
+          return next;
+        });
+
+        globalThis.window?.dispatchEvent?.(new Event('soso:favorites-updated'));
+        if (isNowLiked) {
+          onLike?.(track);
+          // Mutual exclusivity: if track is now liked, remove it from disliked
+          setDislikedTrackIds((prev) => {
+            const next = new Set(prev);
+            next.delete(deezerId);
+            next.delete(cleanId);
+            next.delete(`dz_${cleanId}`);
+            return next;
+          });
+          onUndislike?.(track.id);
+          if (getDownloadOnLike()) void cacheTrackForOffline(track, true);
+        }
+
+        void refreshLikedTracks();
+        return isNowLiked;
+      } catch (e) {
+        console.error('Error toggling like:', e);
+        return false;
+      }
+    },
+    [
+      onLike,
+      onUndislike,
+      setLikedTrackIds,
+      setDislikedTrackIds,
+      refreshLikedTracks,
+      cacheTrackForOffline,
+    ],
   );
 
   const isOfflineCached = useCallback(

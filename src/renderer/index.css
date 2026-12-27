@@ -6,6 +6,12 @@
 @source "..";
 @source "../../native/karaoke/src";
 
+@utility transition-ui {
+  transition-property: color, background-color, border-color, opacity, transform, scale;
+  transition-duration: 140ms;
+  transition-timing-function: ease-out;
+}
+
 /* Preserve the previous default border color when no color utility is set. */
 @layer base {
   *,
@@ -52,7 +58,7 @@
     overflow-x: hidden;
     background-color: var(--bg-app);
     color: var(--text-primary);
-    letter-spacing: -0.01em;
+    letter-spacing: normal;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     -webkit-font-smoothing: antialiased;
@@ -79,6 +85,30 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* Keep button labels legible even in WebViews without contrast-color(). */
+:root {
+  --on-accent: #000;
+}
+html:is([data-theme='default'], [data-theme='wallpaper'])[data-accent='blue'],
+html[data-theme='weather'][data-weather='clear'] {
+  --on-accent: #fff;
+}
+@supports (color: contrast-color(red)) {
+  :root {
+    --on-accent: contrast-color(var(--theme-accent));
+  }
+}
+.bg-soso-brand.text-black {
+  color: var(--on-accent);
+}
+.soso-search-input::placeholder,
+input[type='search']::placeholder {
+  color: var(--text-secondary);
+}
+.soso-search-input {
+  caret-color: var(--text-primary);
 }
 
 /* Clear fixed-width numerals for timers, counts, and other numeric UI. */
@@ -854,17 +884,80 @@ html:not(.dark) .soso-search-input:focus {
   border-radius: 0.875rem !important;
 }
 
+.track-table {
+  container: tracks / inline-size;
+}
+.track-album button {
+  text-align: left;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.track-album button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.album-icon,
+.snippet-icon {
+  display: none;
+}
+
 /* Headers and rows share column geometry in search, library and playlists. */
 @media (min-width: 768px) {
   .track-grid {
     display: grid;
     --track-metadata: minmax(0, 1.35fr) minmax(0, 1fr);
-    grid-template-columns: 28px 40px var(--track-metadata) 80px repeat(3, 32px) 48px;
+    grid-template-columns:
+      28px 40px var(--track-metadata) var(--preview-size, 80px) repeat(3, 32px)
+      48px;
     column-gap: clamp(6px, 5vw - 40px, 16px);
   }
-  @media (max-width: 1080px) {
+  @container tracks (max-width: 800px) {
     .track-grid {
+      --preview-size: 32px;
       --track-metadata: minmax(0, 1.8fr) minmax(0, 1fr);
+      column-gap: 8px;
+    }
+    .track-preview,
+    .track-preview .snippet-button {
+      width: 32px;
+    }
+    .track-preview .snippet-button {
+      height: 32px;
+      padding: 0;
+      justify-content: center;
+    }
+    .snippet-icon {
+      display: block;
+    }
+    .snippet-label {
+      display: none;
+    }
+  }
+  @container tracks (max-width: 680px) {
+    .track-grid {
+      --track-metadata: minmax(0, 1fr) 32px;
+      column-gap: 6px;
+    }
+    .track-album button {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+    }
+    .album-icon {
+      display: block;
+    }
+    .track-album-heading span,
+    .track-album button span {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
     }
   }
   .track-grid--no-album {
@@ -877,14 +970,14 @@ html:not(.dark) .soso-search-input:focus {
 }
 
 .snippet-button {
-  color: #a1a1aa;
+  color: var(--text-secondary);
   background: rgba(113, 113, 122, 0.16);
   border: 1px solid rgba(113, 113, 122, 0.25);
 }
 .snippet-button:hover,
 .snippet-button:focus-visible,
 .snippet-button[aria-pressed='true'] {
-  color: #08090b;
+  color: var(--on-accent);
   background: var(--theme-accent, #18c95f);
   border-color: var(--theme-accent, #18c95f);
 }
@@ -1055,22 +1148,10 @@ html:not(.dark) .soso-search-input:focus {
     background-color 140ms ease-out,
     scale 180ms ease-out;
 }
-.soso-nav-item > svg {
-  transition: transform 180ms ease-out;
-}
-.soso-nav-item:hover > svg {
-  transform: translateX(2px);
-}
-.soso-nav-item[aria-current='page'] > svg {
-  transform: scale(1.08);
-}
 .soso-music-card {
   transition:
-    translate 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    background-color 160ms ease-out,
-    border-color 160ms ease-out,
-    box-shadow 220ms ease-out,
-    scale 140ms ease-out;
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
 }
 .soso-music-card[data-active='true'] {
   border-color: rgba(var(--theme-accent-rgb), 0.55);
@@ -1078,8 +1159,6 @@ html:not(.dark) .soso-search-input:focus {
 @media (hover: hover) {
   .soso-music-card:hover:not([aria-disabled='true']),
   .soso-music-card:focus-within {
-    translate: 0 -3px;
-    box-shadow: 0 8px 22px #0002;
     border-color: rgba(var(--theme-accent-rgb), 0.4);
   }
 }

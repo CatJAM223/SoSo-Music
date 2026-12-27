@@ -266,6 +266,25 @@ fixture.start().then(async () => {
                   addresses: ['https://192.168.1.2:8080'],
                 });
                 tab('Данные');
+                const downloadSwitch = () =>
+                  dialog().querySelector('[role="switch"][aria-label="Скачивать треки при лайке"]');
+                await until(downloadSwitch);
+                check(
+                  downloadSwitch().getAttribute('aria-checked') === 'false',
+                  'Auto-download started enabled',
+                );
+                downloadSwitch().click();
+                await until(() => downloadSwitch().getAttribute('aria-checked') === 'true');
+                check(
+                  localStorage.getItem('soso_download_on_like') === 'true',
+                  'Auto-download opt-in was not saved',
+                );
+                downloadSwitch().click();
+                await until(() => downloadSwitch().getAttribute('aria-checked') === 'false');
+                check(
+                  localStorage.getItem('soso_download_on_like') === 'false',
+                  'Auto-download opt-out was not saved',
+                );
                 const action = (label) =>
                   [...dialog().querySelectorAll('button')].find(
                     (button) => button.textContent.trim() === label,
@@ -296,6 +315,46 @@ fixture.start().then(async () => {
                 check(
                   document.activeElement.textContent.trim() === 'Хранилище',
                   'Cache clear lost focus when its trigger became unavailable',
+                );
+                check(
+                  !dialog().querySelector('input[type=file]'),
+                  'Backup must use the native picker only',
+                );
+                const calls = [];
+                let updates = 0;
+                const onUpdate = () => updates++;
+                window.addEventListener('soso:playlists-updated', onUpdate);
+                let finish;
+                window.settingsBridge.importDatabase = (...args) => {
+                  calls.push(args);
+                  return new Promise((resolve) => {
+                    finish = resolve;
+                  });
+                };
+                const status = () => dialog().querySelector('.settings-feedback');
+                async function restore(result) {
+                  action('Импорт JSON').click();
+                  await until(() => action('Загружаем…')?.disabled);
+                  check(action('Экспорт JSON').disabled, 'Export raced with import');
+                  finish(result);
+                  await until(() => action('Импорт JSON') && !action('Импорт JSON').disabled);
+                }
+                await restore({ success: false, canceled: true });
+                check(!status(), 'Cancellation should be silent');
+                await restore({ success: false, error: 'INVALID_JSON', message: 'Bad backup' });
+                check(status()?.textContent.includes('Bad backup'), 'Missing backup error');
+                check(updates === 0, 'Failed import notified playlists');
+                await restore({ success: true, stats: { tracks: 7, albums: 3, playlists: 2 } });
+                check(
+                  status()?.textContent.includes('Медиатека успешно восстановлена!') &&
+                    status().textContent.includes('7'),
+                  'Missing import summary',
+                );
+                check(updates === 1, 'Expected one playlist refresh');
+                window.removeEventListener('soso:playlists-updated', onUpdate);
+                check(
+                  calls.length === 3 && calls.every((args) => args.length === 0),
+                  'Each import should request one native file selection with no arguments',
                 );
                 await until(() => action('Открыть сеанс'));
                 action('Открыть сеанс').click();

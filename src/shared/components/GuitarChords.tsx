@@ -57,7 +57,7 @@ export function GuitarChords({
                 color: showChordDiagrams ? '#000000' : themeHex,
                 borderColor: showChordDiagrams ? themeHex : `rgba(${themeRgb}, 0.35)`,
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-all border ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-ui border ${
                 showChordDiagrams ? 'shadow-md shadow-black/40' : 'bg-white/5 hover:bg-white/10'
               }`}
             >
@@ -113,7 +113,7 @@ export function GuitarChords({
             <button
               onClick={() => onTranspose((prev) => prev - 1)}
               title={t('На полутон ниже')}
-              className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black flex items-center justify-center active:scale-90"
+              className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black flex items-center justify-center active:scale-95"
             >
               -
             </button>
@@ -127,7 +127,7 @@ export function GuitarChords({
             <button
               onClick={() => onTranspose((prev) => prev + 1)}
               title={t('На полутон выше')}
-              className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black flex items-center justify-center active:scale-90"
+              className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-white font-black flex items-center justify-center active:scale-95"
             >
               +
             </button>
@@ -201,7 +201,7 @@ export function GuitarChords({
                 <button
                   type="button"
                   onClick={onShowTabs}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1877F2] hover:bg-[#1877F2]/90 text-white font-bold text-xs shadow-xl hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#1877F2] hover:bg-[#1877F2]/90 text-white font-bold text-xs shadow-xl active:scale-95 transition-ui cursor-pointer"
                 >
                   <Music className="w-4 h-4" />
                   <span>{t('Открыть табы Songsterr для этого трека')}</span>
@@ -275,7 +275,7 @@ export function GuitarChords({
                             color: themeHex,
                             backgroundColor: `rgba(${themeRgb}, 0.18)`,
                           }}
-                          className="font-bold px-0.5 rounded text-[1em] hover:brightness-125 transition-all cursor-pointer"
+                          className="font-bold px-0.5 rounded text-[1em] hover:brightness-125 transition-ui cursor-pointer"
                         >
                           {chord}
                         </span>

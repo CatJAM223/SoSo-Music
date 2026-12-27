@@ -116,11 +116,16 @@ test('Offer attribution records final queue positions and separates the new rank
   const [value] = attributeWaveBatch([track], 'default', [], (event) => events.push(event), [7]);
   assert.equal(value.waveRecommendation.rank, 7);
   assert.equal(events[0].rank, 7);
-  assert.equal(events[0].ranker, 'rust-sequence-v3');
+  assert.equal(events[0].ranker, 'rust-sequence-v5');
 });
 
 test('Stored recommendations keep their original ranker across upgrades', () => {
-  for (const ranker of ['rust-sequence-v1', 'rust-sequence-v2']) {
+  for (const ranker of [
+    'rust-sequence-v1',
+    'rust-sequence-v2',
+    'rust-sequence-v3',
+    'rust-sequence-v4',
+  ]) {
     const stored = { id: 'old:0', ranker, mood: 'default', rank: 0, familiar: true };
     assert.deepEqual(readWaveRecommendation(stored), stored);
   }

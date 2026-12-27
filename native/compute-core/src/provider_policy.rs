@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::sync::LazyLock;
 
 mod soundcloud;
+mod youtube;
 
 static PREVIEW: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[/?&=_-])(?:preview|snip|snipped)(?:$|[/?&=_.-])").unwrap()
@@ -59,7 +60,7 @@ fn full_soundcloud_format(format: &Value, full: f64) -> bool {
         && !preview_format(format, full)
 }
 
-fn best_youtube_audio(formats: &[Value], alternate: bool, excluded: Option<f64>) -> Option<usize> {
+fn compare_youtube_audio(a: &Value, b: &Value, alternate: bool) -> std::cmp::Ordering {
     let preferences = if alternate {
         [251.0, 140.0]
     } else {
@@ -78,15 +79,17 @@ fn best_youtube_audio(formats: &[Value], alternate: bool, excluded: Option<f64>)
             .or_else(|| format["audioBitrate"].as_f64())
             .unwrap_or_default()
     };
+    rank(a)
+        .cmp(&rank(b))
+        .then_with(|| bitrate(b).total_cmp(&bitrate(a)))
+}
+
+fn best_youtube_audio(formats: &[Value], alternate: bool, excluded: Option<f64>) -> Option<usize> {
     formats
         .iter()
         .enumerate()
         .filter(|(_, format)| excluded.is_none() || format["itag"].as_f64() != excluded)
-        .min_by(|(_, a), (_, b)| {
-            rank(a)
-                .cmp(&rank(b))
-                .then_with(|| bitrate(b).total_cmp(&bitrate(a)))
-        })
+        .min_by(|(_, a), (_, b)| compare_youtube_audio(a, b, alternate))
         .map(|(index, _)| index)
 }
 
@@ -117,6 +120,7 @@ fn command(bytes: &[u8]) -> Option<Vec<u8>> {
             Value::Array(value.as_array()?.iter().map(soundcloud::track).collect())
         }
         "youtube_audio_format" => json!(youtube_audio(&input)),
+        "youtube_streams" => youtube::streams(&input),
         _ => return None,
     };
     serde_json::to_vec(&result).ok()

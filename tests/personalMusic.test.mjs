@@ -75,16 +75,18 @@ test('Wave controls survive a restart, stay mode-specific and expire', () => {
   again.toggle(a, 'energy');
   assert.equal(again.allowed(a, 'energy'), true);
 });
-test('Artist rotation preserves quotas, fatigue recovers with time or a like', () => {
+test('Artist rotation spreads artists and repeated skips reduce priority without a ban', () => {
   let now = 10;
   const wave = createPersonalWave(undefined, () => now);
   const saved = { ...d, waveModeGroup: 'library' };
   assert.deepEqual(wave.rotate([a, b, saved, c], 'default'), [a, c, saved, b]);
   for (let i = 0; i < 3; i++) wave.rate(a, 'mix', -0.7);
-  assert.equal(wave.allowed(a, 'mix'), false);
-  assert.equal(wave.allowed(a, 'chill'), true);
-  now += 15 * 86400000;
   assert.equal(wave.allowed(a, 'mix'), true);
+  assert.deepEqual(wave.rotate([a, c], 'mix'), [c, a]);
+  assert.deepEqual(wave.rotate([a, c], 'chill'), [a, c]);
+  assert.equal(wave.allowed(a, 'chill'), true);
+  now += 60 * 86400000;
+  assert.deepEqual(wave.rotate([a, c], 'mix'), [a, c]);
   wave.rate(a, 'mix', 1, 'like');
   assert.equal(wave.read(a).ratings.mix.skips, 0);
   wave.save(b, { features: { energy: 0.15 } });
@@ -217,7 +219,13 @@ test('Linked uploads share Wave feedback after a restart without applying it to 
   const restored = createPersonalWave(storage, () => now);
   now += 7 * 86400000;
   assert.equal(restored.allowed(a, 'default'), true);
-  assert.equal(restored.allowed(a, 'energy'), false);
+  assert.equal(restored.allowed(a, 'energy'), true);
+  assert.equal(restored.read(a).ratings.energy.skips, 3);
+  assert.deepEqual(restored.rotate([alias, c], 'energy'), [c, alias]);
+  assert.equal(
+    restored.read({ ...alias, id: 'sc_46', recordingId: 'rec:soundcloud:46' }).ratings,
+    undefined,
+  );
   assert.equal(restored.allowed(a, 'chill'), false);
   restored.toggle(original, 'chill');
   restored.rate(a, 'energy', 1, 'like');

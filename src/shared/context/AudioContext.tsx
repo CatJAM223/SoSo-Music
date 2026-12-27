@@ -122,6 +122,7 @@ export const AudioProvider: FC<{ children: ReactNode }> = ({ children }) => {
     waveMoodRef: waveEngine.waveMoodRef,
     fetchMoreWaveTracks: waveEngine.fetchMoreWaveTracks,
     recordWavePlayback: waveEngine.recordWavePlayback,
+    personalListen: waveEngine.personalListen,
     observeWavePlayback: waveEngine.observeWavePlayback,
     observeWaveQuality: waveEngine.observeWaveQuality,
     volumeRef: audioSettings.volumeRef,

@@ -55,7 +55,7 @@ test('SoundCloud excludes explicitly unavailable records, retaining metadata-onl
   assert.ok(transformSCTrack(base));
 });
 
-test('Wave fallback verifies the requested artist before accepting unrelated covers', async (t) => {
+test('Wave artist search verifies the requested artist before accepting unrelated covers', async (t) => {
   t.mock.method(SoundCloudService, 'search', async (query) => ({
     data: [
       make(`wrong_${query}`, 'Heart-Shaped Box', 'Cello player'),
@@ -63,7 +63,15 @@ test('Wave fallback verifies the requested artist before accepting unrelated cov
     ],
   }));
   t.mock.method(YouTubeMusicService, 'search', async () => ({ data: [] }));
-  const result = await WaveEngine.getWaveBatch('default', []);
+  const result = await WaveEngine.getWaveBatch(
+    'default',
+    [],
+    [],
+    [{ name: 'Cellar Band' }],
+    [],
+    { source: 'soundcloud' },
+    false,
+  );
   assert.ok(result.length > 0);
   assert.ok(result.every((track) => track.id.startsWith('good_')));
 });

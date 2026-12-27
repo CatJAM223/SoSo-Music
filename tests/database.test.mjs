@@ -369,6 +369,31 @@ test('SQLite DB Export & Import: Full Database round-trip into fresh DB', async 
   assert.equal(targetPlTracks[0].title, 'PL Track 1');
 });
 
+test('Legacy JSON with numeric IDs and nested artists merges with the current library', async (t) => {
+  const db = createTestDb();
+  await db.init();
+  t.after(() => db.getDb().close());
+  db.toggleLikeTrack({ deezer_id: 'sc_10', title: 'Current', artist: 'New artist' });
+  const artist = { id: 17, name: 'Исполнитель' };
+  const album = { id: 23, title: 'Альбом', artist };
+  const legacy = JSON.stringify({
+    liked: [{ id: 42, title: 'Песня', artist, album }],
+    albums: [album],
+    artists: [artist],
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(db.importData(legacy).success, true);
+    const tracks = db.getLikedTracks();
+    assert.equal(tracks.length, 2);
+    assert.ok(db.isTrackLiked('sc_10'));
+    const restored = tracks.find((track) => track.deezer_id === '42');
+    assert.equal(restored.artist, artist.name);
+    assert.equal(restored.album, album.title);
+    assert.ok(db.isAlbumSaved('23'));
+    assert.ok(db.isArtistFollowed('17'));
+  }
+});
+
 test('SQLite DB Import: Invalid JSON returns error', async () => {
   const db = createTestDb();
   await db.init();

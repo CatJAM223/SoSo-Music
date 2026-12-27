@@ -93,7 +93,7 @@ export function TrackVideo({ visible }: { visible: boolean }) {
           data-youtube-disabled={youtubeDisabled ? 'true' : undefined}
           onClick={handleVideoToggle}
           aria-label={showVideo && activeVideoId ? t('Показать обложку') : t('Показать клип')}
-          className="track-clip-button absolute bottom-3.5 right-3.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 shadow-2xl transition-all active:scale-95 z-20 pointer-events-auto"
+          className="track-clip-button absolute bottom-3.5 right-3.5 px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 shadow-2xl transition-ui active:scale-95 z-20 pointer-events-auto"
           data-youtube-access-error={
             clipPlaybackError && clipPlaybackError !== 'unavailable' ? clipPlaybackError : undefined
           }

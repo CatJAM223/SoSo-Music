@@ -93,7 +93,7 @@ export const ChartsView: React.FC<ChartsViewProps> = ({
       {/* Clean Minimalist Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 mb-2">
         <div>
-          <h1 className="text-xl md:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+          <h1 className="text-xl md:text-[28px] font-semibold text-slate-900 dark:text-white tracking-tight">
             {t('Чарты')}
           </h1>
           {isVideoRanking && tracks.length > 0 && (
@@ -127,10 +127,10 @@ export const ChartsView: React.FC<ChartsViewProps> = ({
           {tracks.length > 0 && (
             <button
               onClick={handlePlayAll}
-              className={`flex items-center justify-center gap-2 px-4 py-2 md:px-5 md:py-2.5 rounded-full font-black text-xs md:text-sm transition-all shadow-md active:scale-95 shrink-0 ${
+              className={`flex items-center justify-center gap-2 px-4 py-2 md:px-5 md:py-2.5 rounded-full font-semibold text-xs md:text-sm transition-ui shadow-md active:scale-95 shrink-0 ${
                 isPlayingChart
                   ? 'bg-soso-brand text-black ring-4 ring-soso-brand/20'
-                  : 'bg-soso-brand hover:bg-[#1ed760] text-black hover:scale-105'
+                  : 'bg-soso-brand hover:bg-[#1ed760] text-black'
               }`}
             >
               {isPlayingChart ? (

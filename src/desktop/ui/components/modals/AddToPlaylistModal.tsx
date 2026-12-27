@@ -1,3 +1,4 @@
+import { rememberPlaylistTrack } from '../../../../shared/hooks/useTastePolicy';
 import { emitToast } from '../../../../shared/context/ToastContext';
 import { useLocale } from '../../../../shared/i18n/useLocale';
 import { t } from '../../../../shared/i18n/locale';
@@ -137,6 +138,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
           duration: track.duration || 0,
           source: detectTrackSource(track),
         });
+        if (success) rememberPlaylistTrack(track);
         if (!success || request !== loadRequest.current) return;
         setAddedPlaylists((prev) => {
           const next = new Set(prev);
@@ -192,7 +194,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                 <div
                   key={pl.id}
                   onClick={() => handleToggleTrackInPlaylist(pl)}
-                  className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all ${
+                  className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-ui ${
                     isAdded
                       ? 'bg-soso-brand/15 border border-soso-brand/30 text-slate-900 dark:text-white'
                       : 'hover:bg-slate-100 dark:hover:bg-zinc-800/80 text-slate-700 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white'
@@ -213,7 +215,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                   </div>
 
                   <div
-                    className={`w-6 h-6 rounded-full border flex items-center justify-center transition-all ${
+                    className={`w-6 h-6 rounded-full border flex items-center justify-center transition-ui ${
                       isAdded
                         ? 'bg-soso-brand border-soso-brand text-black'
                         : 'border-slate-300 dark:border-zinc-600 text-transparent'

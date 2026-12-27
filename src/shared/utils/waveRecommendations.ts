@@ -85,6 +85,11 @@ export function normalizeWaveBatchContext(value: unknown): WaveBatchContext {
   }
   return {
     tasteRevision: Number.isSafeInteger(input.tasteRevision) ? input.tasteRevision : undefined,
+    opening: input.opening === true,
+    styleBias: Array.isArray(input.styleBias) ? input.styleBias.slice(0, 64) : undefined,
+    measuredEnergy: Array.isArray(input.measuredEnergy)
+      ? input.measuredEnergy.slice(-256)
+      : undefined,
     source: normalizeWaveSource(input.source),
     mixSeedId:
       typeof input.mixSeedId === 'string' && input.mixSeedId.length <= 128

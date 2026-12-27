@@ -200,7 +200,6 @@ export function createDesktopApi(transport: DesktopTransport): DesktopAPI {
     // Diagnostics & Playback Logger
     logPlaybackEvent: (level, message, meta) =>
       transport.send('logger:logPlaybackEvent', { level, message, meta }),
-    getRecentPlaybackLogs: (limit?: number) => transport.invoke('logger:getRecentLogs', limit),
     openLogFile: () => transport.invoke('app:openLogFile'),
 
     // Lyrics, Chords & Songsterr Tabs API

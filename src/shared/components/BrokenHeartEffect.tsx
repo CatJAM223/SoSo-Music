@@ -43,7 +43,7 @@ export const AnimatedLikeButton: React.FC<AnimatedLikeButtonProps> = ({
         onClick={onToggle}
         title={title || (isLiked ? t('Удалить из любимых') : t('Добавить в Мою музыку'))}
         aria-label={ariaLabel || (isLiked ? t('Удалить из любимых') : t('Добавить в Мою музыку'))}
-        className={`relative z-10 p-1 rounded-full transition-all duration-150 active:scale-95 ${className}`}
+        className={`relative z-10 p-1 rounded-full transition-ui duration-150 active:scale-95 ${className}`}
       >
         {/* Base Heart (Filled rose when liked, grey outline when unliked) */}
         <Heart

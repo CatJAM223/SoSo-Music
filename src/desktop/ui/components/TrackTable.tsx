@@ -49,7 +49,7 @@ export const TrackTable: React.FC<TrackTableProps> = ({
 
   if (tracks.length === 0) {
     return (
-      <div className="py-16 text-center text-slate-500 dark:text-zinc-500">
+      <div className="py-16 text-center text-[color:var(--text-secondary)]">
         <p className="text-sm font-medium">{t('Нет доступных треков')}</p>
       </div>
     );
@@ -64,15 +64,19 @@ export const TrackTable: React.FC<TrackTableProps> = ({
   const visibleTracks = shouldVirtualize ? tracks.slice(startIndex, endIndex) : tracks;
 
   return (
-    <div className="w-full">
+    <div className="track-table w-full">
       {/* Table Header (Desktop only) */}
       <div
-        className={`track-grid ${hideAlbumColumn ? 'track-grid--no-album' : ''} hidden items-center gap-4 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800/80 mb-2`}
+        className={`track-grid ${hideAlbumColumn ? 'track-grid--no-album' : ''} hidden items-center gap-4 px-4 py-2.5 text-xs font-medium text-[color:var(--text-secondary)] border-b border-slate-200 dark:border-zinc-800/80 mb-2`}
       >
         <div className="w-7 text-center">#</div>
         <div className="w-10"></div>
         <div className="min-w-0">{t('Название')}</div>
-        {!hideAlbumColumn && <div className="min-w-0">{t('Альбом')}</div>}
+        {!hideAlbumColumn && (
+          <div className="track-album-heading min-w-0">
+            <span>{t('Альбом')}</span>
+          </div>
+        )}
         <div aria-hidden="true"></div>
         <div className="w-8"></div>
         <div className="w-8"></div>

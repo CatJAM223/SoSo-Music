@@ -20,6 +20,7 @@ export function waveExclusions(
   currentIndex: number,
   recent: readonly Track[],
   seed?: Track,
+  unavailable: readonly string[] = [],
 ): string[] {
   const ids = new Set<string>();
   const add = (track: Track | undefined) => {
@@ -31,6 +32,10 @@ export function waveExclusions(
   const start = Math.max(0, currentIndex);
   const close = Math.min(queue.length, start + NEARBY_WAVE_EXCLUSIONS + 1);
   for (let i = start; i < close; i++) add(queue[i]);
+  for (const id of unavailable) {
+    if (ids.size >= WAVE_EXCLUSION_LIMIT) break;
+    ids.add(id);
+  }
   for (let i = recent.length - 1; i >= 0 && ids.size < WAVE_EXCLUSION_LIMIT; i--) add(recent[i]);
   for (let i = close; i < queue.length && ids.size < WAVE_EXCLUSION_LIMIT; i++) add(queue[i]);
   for (let i = start - 1; i >= 0 && ids.size < WAVE_EXCLUSION_LIMIT; i--) add(queue[i]);

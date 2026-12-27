@@ -75,7 +75,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           onClick={onGoBack}
           disabled={!canGoBack}
           title={t('Назад (Боковая кнопка мыши 4 / Alt+Left)')}
-          className="p-1.5 rounded-full text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 disabled:cursor-not-allowed hover:bg-slate-200/80 dark:hover:bg-zinc-800 transition-all active:scale-90"
+          className="p-1.5 rounded-full text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 disabled:cursor-not-allowed hover:bg-slate-200/80 dark:hover:bg-zinc-800 transition-ui active:scale-95"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -83,7 +83,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           onClick={onGoForward}
           disabled={!canGoForward}
           title={t('Вперёд (Боковая кнопка мыши 5 / Alt+Right)')}
-          className="p-1.5 rounded-full text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 disabled:cursor-not-allowed hover:bg-slate-200/80 dark:hover:bg-zinc-800 transition-all active:scale-90"
+          className="p-1.5 rounded-full text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 disabled:cursor-not-allowed hover:bg-slate-200/80 dark:hover:bg-zinc-800 transition-ui active:scale-95"
         >
           <ChevronRight className="w-4 h-4" />
         </button>

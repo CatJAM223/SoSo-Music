@@ -170,6 +170,39 @@ fixture.start().then(async () => {
     assert.equal(roomLayout.columns, 9);
     assert.equal(roomLayout.aligned, true, JSON.stringify(roomLayout));
     console.log('ROOM_TRACK_DURATION_ALIGNMENT_OK');
+    await win.evaluate('window.showFixture("desktop", "table")');
+    const tablePage = await win.page;
+    await tablePage.locator('.track-table').waitFor();
+    for (const width of [616, 760, 960]) {
+      const layout = await tablePage.evaluate((width) => {
+        document.querySelector('main').style.width = width + 'px';
+        const row = document.querySelector('.soso-track-row');
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        return {
+          preview: rect('.snippet-icon').width > 0,
+          album: rect('.album-icon').width > 0,
+          title: row.children[2].getBoundingClientRect().width,
+          rowHeight: row.offsetHeight,
+          durationAligned:
+            Math.abs(
+              row.lastElementChild.getBoundingClientRect().right -
+                rect('.track-table > .track-grid > :last-child').right,
+            ) < 1,
+        };
+      }, width);
+      assert.equal(layout.preview, width <= 800);
+      assert.equal(layout.album, width <= 680);
+      assert.equal(layout.rowHeight, 56);
+      assert.equal(layout.durationAligned, true);
+      assert.ok(layout.title >= 230, JSON.stringify(layout));
+      if (width === 616) {
+        const album = tablePage.locator('.track-album button').first();
+        await album.focus();
+        await tablePage.keyboard.press('Enter');
+        assert.equal(await tablePage.evaluate(() => window.fixtureAlbum), 'Fixture');
+      }
+    }
+    console.log('TRACK_TABLE_ADAPTIVE_LAYOUT_OK');
 
     await win.devtools.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
@@ -434,7 +467,7 @@ fixture.start().then(async () => {
               !document
                 .querySelector('.wave-control [role="status"]')
                 .textContent.includes('Подбираю трек') ||
-              pending.querySelector('svg') ||
+              !pending.querySelector('.wave-action .lucide-square') ||
               getComputedStyle(pending.querySelector('.wave-record'), '::before')
                 .animationPlayState !== 'paused, running'
             )
@@ -554,7 +587,11 @@ fixture.start().then(async () => {
     const cardMotion = await win.evaluate(
       '(async()=>{await new Promise(r=>setTimeout(r,260));await new Promise(requestAnimationFrame);return getComputedStyle(document.querySelector(".soso-music-card")).translate;})()',
     );
-    assert.equal(cardMotion, '0px -3px');
+    assert.equal(cardMotion, 'none');
+    assert.equal(
+      await win.evaluate('document.querySelector(".soso-music-card").matches(":hover")'),
+      true,
+    );
     fs.writeFileSync(
       path.join(path.dirname(output), 'ui-motion-navigation.png'),
       (await win.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG(),
@@ -675,7 +712,7 @@ fixture.start().then(async () => {
     await page.locator('.wave-control[data-playing=true]').waitFor();
     const deck = page.locator('.wave-deck');
     await deck.hover();
-    assert.equal(await deck.locator('svg').count(), 0);
+    assert.equal(await deck.locator('.wave-action .lucide-pause').isVisible(), true);
     const motor = () =>
       deck
         .locator('.wave-record')
@@ -868,7 +905,7 @@ fixture.start().then(async () => {
     await deck.click();
     await page.locator('.wave-control[data-playing=false]').waitFor();
     assert.equal(await motor(), 'paused, paused');
-    assert.equal(await deck.locator('svg').count(), 0);
+    assert.equal(await deck.locator('.wave-action .lucide-play').isVisible(), true);
     await deck.click();
     await page.locator('.wave-control[data-playing=true]').waitFor();
     for (const source of ['youtube', 'soundcloud', 'all']) {
@@ -1105,6 +1142,46 @@ fixture.start().then(async () => {
     })()`);
     assert.deepEqual(dailyRetry, { requests: 3, sawFailure: true });
     console.log('UI_DAILY_RETRY_OK ' + JSON.stringify(dailyRetry));
+    const chartRequests = await win.evaluate(`(async () => {
+      const api = window.desktopAPI;
+      const previous = { getCharts: api.getCharts, getLikedTracks: api.getLikedTracks };
+      const liked = { deezer_id: 'sc_1', title: 'Saved fixture', artist: 'Fixture Artist', cover_url: window.tracks[0].album.cover };
+      let likes = [liked], requests = 0;
+      const wait = async (check) => {
+        for (let i = 0; i < 100; i++) {
+          if (check()) return;
+          await new Promise(resolve => setTimeout(resolve, 15));
+        }
+        throw Error('Trending did not follow library changes. Requests: ' + requests);
+      };
+      const section = () => document.querySelector('[aria-labelledby="trending-title"]');
+      const setLikes = (rows) => {
+        likes = rows;
+        window.updateFixture({likedTrackIds:new Set(rows.map(row => row.deezer_id))});
+      };
+      api.getLikedTracks = async () => likes;
+      api.getCharts = async () => {
+        requests++;
+        return {tracks:{data:[{...window.tracks[1],id:'yt_chart',source:'youtube',title:'Trending fixture'}]}};
+      };
+      try {
+        window.showFixture('desktop','wave');
+        await wait(() => document.querySelector('img[alt="Saved fixture"]'));
+        if (section() || requests) throw Error('Charts loaded with an existing like');
+        setLikes([]);
+        await wait(() => section()?.textContent.includes('Trending fixture'));
+        setLikes([liked]);
+        await wait(() => !section() && document.querySelector('img[alt="Saved fixture"]'));
+        setLikes([]);
+        await wait(() => requests === 2 && section()?.textContent.includes('Trending fixture'));
+        return requests;
+      } finally {
+        window.showFixture('desktop');
+        Object.assign(api, previous);
+      }
+    })()`);
+    assert.equal(chartRequests, 2);
+    console.log('UI_TRENDING_EMPTY_LIKES_OK');
     await checkSearch();
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);

@@ -58,6 +58,53 @@ function qualitySummary(record: Record<string, unknown>): string {
   );
 }
 
+// Use bounded per-run aliases so reports never need titles or provider identifiers.
+const aliases = new Map<string, string>();
+let aliasIndex = 0;
+const runId = Date.now().toString(36);
+function waveSummary(record: Record<string, unknown>) {
+  const clean: Record<string, unknown> = { schema: 1 };
+  const methods = ['radio', 'similar', 'genre', 'artist', 'liked'];
+  for (const [key, allowed] of Object.entries({
+    event: ['offered', 'selected', 'started', 'outcome', 'liked', 'disliked'],
+    ranker: [
+      'rust-sequence-v1',
+      'rust-sequence-v2',
+      'rust-sequence-v3',
+      'rust-sequence-v4',
+      'rust-sequence-v5',
+    ],
+    mood: ['default', 'energy', 'chill', 'mix', 'discover', 'favorites'],
+    reason: ['skip', 'ended', 'error', 'interrupted'],
+    familiarity: ['heard', 'unheard_known_artist', 'unheard_new_artist'],
+    method: methods,
+    surface: ['daily'],
+  })) {
+    const v = record[key];
+    if (typeof v === 'string' && allowed.includes(v)) clean[key] = v;
+  }
+  if (!clean.event || !clean.ranker || !clean.mood || record.schema !== 1) return '[Wave:Quality]';
+  for (const field of ['recommendationId', 'recordingId', 'episodeId', 'artistKey']) {
+    const v = record[field];
+    if (typeof v !== 'string' || !v || v.length > 1024) continue;
+    const k = field + '|' + v;
+    if (!aliases.has(k)) {
+      if (aliases.size >= 8192) aliases.delete(aliases.keys().next().value!);
+      aliases.set(k, runId + '-' + ++aliasIndex);
+    }
+    clean[field] = aliases.get(k);
+  }
+  for (const field of ['rank', 'playedSeconds', 'durationSeconds', 'firstStartMs']) {
+    const v = record[field];
+    if (typeof v === 'number' && v >= 0 && v <= 86400000)
+      clean[field] = Math.round(v * 1000) / 1000;
+  }
+  for (const field of ['familiar', 'moodMatch'])
+    if (typeof record[field] === 'boolean') clean[field] = record[field];
+  if (Array.isArray(record.methods))
+    clean.methods = record.methods.filter((v) => methods.includes(v)).slice(0, 5);
+  return '[Wave:Quality] | ' + JSON.stringify(clean);
+}
 // Persist diagnostic categories and measurements only. Free text can contain
 // search terms, listening history, local paths and opaque provider credentials.
 function diagnosticSummary(message: string, meta: unknown): string {
@@ -73,7 +120,58 @@ function diagnosticSummary(message: string, meta: unknown): string {
   if (duration) fields.push('elapsedMs=' + duration[1]);
   if (meta && typeof meta === 'object') {
     const record = meta as Record<string, unknown>;
+    if (category?.[0] === '[Wave:Quality]') return waveSummary(record);
     if (category?.[0] === '[Playback:Quality]') return qualitySummary(record);
+    if (
+      category?.[0] === '[YouTubeMusic:AccountTV]' ||
+      category?.[0] === '[YouTubeMusic:Account]'
+    ) {
+      for (const key of ['direct', 'cipher']) {
+        const count = record[key];
+        if (typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= 4096)
+          fields.push(key + '=' + count);
+      }
+      if (
+        typeof record.reason === 'string' &&
+        [
+          'direct-fallback',
+          'no-supported-audio',
+          'no-stream-url',
+          'signature',
+          'cdn-response',
+          'cdn-http-403',
+          'network',
+          'age-restricted',
+          'verification-required',
+          'sign-in-required',
+          'unknown',
+        ].includes(record.reason)
+      )
+        fields.push('reason=' + record.reason);
+    }
+    if (category?.[0] === '[Wave:Batch]') {
+      if (record.source === 'all') fields.push('source=all');
+      if (
+        typeof record.reason === 'string' &&
+        ['station', 'mood', 'mix', 'mixSource', 'refill', 'refresh'].includes(record.reason)
+      )
+        fields.push('reason=' + record.reason);
+      if (
+        typeof record.mood === 'string' &&
+        ['energy', 'chill', 'discover', 'mix', 'default', 'favorites'].includes(record.mood)
+      )
+        fields.push('mood=' + record.mood);
+      if (
+        typeof record.status === 'string' &&
+        ['ready', 'empty', 'filtered', 'failed'].includes(record.status)
+      )
+        fields.push('status=' + record.status);
+      for (const key of ['fetched', 'accepted', 'youtube', 'soundcloud', 'reserve']) {
+        const n = record[key];
+        if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 4096)
+          fields.push(key + '=' + n);
+      }
+    }
     for (const key of ['elapsedMs', 'durationMs', 'latencyMs', 'readyState', 'code']) {
       const value = record[key];
       if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 86400000)
@@ -95,8 +193,6 @@ export class PlaybackLogger {
   private static profile: string | undefined;
   private static logFilePath: string | null = null;
   private static workspaceLogPath: string | null = null;
-  private static recentLogs: string[] = [];
-  private static MAX_RECENT_LOGS = 150;
   private static pendingLines: string[] = [];
   private static pendingBytes = 0;
   private static flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -106,6 +202,7 @@ export class PlaybackLogger {
   private static privateMode = false;
 
   public static useProfile(directory: string, privateMode = false): void {
+    aliases.clear();
     this.profile = directory;
     this.privateMode = privateMode;
   }
@@ -171,8 +268,6 @@ export class PlaybackLogger {
 
   private static writeToFiles(line: string): void {
     this.initPaths();
-    this.recentLogs.push(line);
-    if (this.recentLogs.length > this.MAX_RECENT_LOGS) this.recentLogs.shift();
     this.pendingLines.push(line);
     this.pendingBytes += Buffer.byteLength(line, 'utf8') + 1;
     // One bounded append per batch rather than stat+append for every API event.
@@ -231,13 +326,6 @@ export class PlaybackLogger {
 
   public static debug(message: string, meta?: unknown): void {
     this.log('DEBUG', message, meta);
-  }
-
-  public static getRecentLogs(limit: number = 50): string[] {
-    const count = Number.isFinite(limit)
-      ? Math.max(0, Math.min(Math.floor(limit), this.MAX_RECENT_LOGS))
-      : 50;
-    return count ? this.recentLogs.slice(-count) : [];
   }
 
   public static getLogFilePath(): string {

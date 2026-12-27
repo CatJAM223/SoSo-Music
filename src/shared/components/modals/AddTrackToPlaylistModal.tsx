@@ -1,3 +1,4 @@
+import { rememberPlaylistTrack } from '../../hooks/useTastePolicy';
 import { useLocale } from '../../i18n/useLocale';
 import { t } from '../../i18n/locale';
 import React, { useState, useEffect, useRef } from 'react';
@@ -152,6 +153,7 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
         source: track.source,
       });
       if (added === false) throw new Error('Track was not saved');
+      rememberPlaylistTrack(track);
 
       setAddedIds((prev) => new Set([...prev, String(track.id)]));
       onTrackAdded?.(track);
@@ -190,7 +192,7 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
           <div>
             <h2
               id="add-tracks-title"
-              className="text-lg font-black text-slate-900 dark:text-white tracking-tight"
+              className="text-lg font-semibold text-slate-900 dark:text-white tracking-tight"
             >
               {t('Добавить треки')}
             </h2>
@@ -245,7 +247,7 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
                 : t('Название трека или исполнителя...')
             }
             aria-label={mode === 'library' ? t('Найти в Моей музыке') : t('Найти трек')}
-            className="w-full pl-10 pr-10 py-2.5 bg-slate-100 dark:bg-zinc-900/80 border border-slate-200 dark:border-zinc-700/60 rounded-2xl text-xs sm:text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-hidden focus:ring-2 focus:ring-soso-brand/50 transition-all"
+            className="w-full pl-10 pr-10 py-2.5 bg-slate-100 dark:bg-zinc-900/80 border border-slate-200 dark:border-zinc-700/60 rounded-2xl text-xs sm:text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-hidden focus:ring-2 focus:ring-soso-brand/50 transition-ui"
           />
           {query && (
             <button
@@ -332,10 +334,10 @@ export const AddTrackToPlaylistModal: React.FC<AddTrackToPlaylistModalProps> = (
                       type="button"
                       disabled={isAdded || addingId !== null}
                       onClick={() => handleAddTrack(track)}
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-ui ${
                         isAdded
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 cursor-default'
-                          : 'bg-soso-brand text-black hover:scale-105 active:scale-95 shadow-md shadow-soso-brand/20'
+                          : 'bg-soso-brand text-black active:scale-95 shadow-md'
                       }`}
                       title={isAdded ? t('Уже в плейлисте') : t('Добавить в плейлист')}
                       aria-label={`${isAdded ? t('Уже в плейлисте') : t('Добавить')}: ${track.title}`}

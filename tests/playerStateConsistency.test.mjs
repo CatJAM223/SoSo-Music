@@ -231,18 +231,20 @@ test('Library: an offline snapshot cannot restore a track removed while it was p
   h.unmount();
 });
 
-function managerHarness(bridge) {
+function managerHarness(bridge, { offline, getDownloadOnLike = () => false } = {}) {
+  const progress = new Map();
   return hookRuntime(new URL('../src/shared/hooks/useLibraryManager.ts', import.meta.url), {
-    ...libraryBindings(bridge),
+    ...libraryBindings(bridge, offline),
     './useLibraryCaches': { source: cacheSource },
     '../services/youtubeAvailability.ts': { isYouTubeItemDisabled: () => false },
     '../utils/formatters': { detectTrackSource: () => 'youtube', resolveTrackCover: () => '' },
     '../utils/waveQueue': { matchesDislikedWaveTrack },
     '../types/musicDomain': { recordingKey },
     '../services/offlineDownloadProgress': {
-      getOfflineDownloadProgress: () => null,
-      setOfflineDownloadProgress() {},
+      getOfflineDownloadProgress: (id) => progress.get(id) ?? null,
+      setOfflineDownloadProgress: (id, value) => progress.set(id, value),
     },
+    '../services/offlineDownloadSettings': { getDownloadOnLike },
     '../context/ToastContext': { emitToast() {} },
   });
 }
@@ -309,6 +311,68 @@ test('A like updates both memberships only after a single committed write', asyn
     ['like', song.id],
     ['undo', song.id],
   ]);
+  h.unmount();
+});
+
+test('Download on like runs in the background for newly liked tracks with no offline copy', async () => {
+  const song = track('yt_new'),
+    cached = track('yt_cached');
+  const liked = new Set(),
+    requested = [];
+  const download = deferred();
+  let enabled = false;
+  let rejectWrite = false;
+  const h = managerHarness(
+    {
+      ...readers(),
+      getLikedTrackIds: async () => [...liked],
+      toggleLikeTrack: async ({ id }) => {
+        if (rejectWrite) throw Error('Write rejected');
+        if (liked.delete(id)) return { liked: false };
+        liked.add(id);
+        return { liked: true };
+      },
+      getFullStreamUrl: async ({ id }) => {
+        requested.push(id);
+        return 'https://example.test/fixture';
+      },
+    },
+    {
+      getDownloadOnLike: () => enabled,
+      offline: {
+        getCachedTrackKeys: async () => [],
+        getCachedTrackUrl: async (id) =>
+          id === cached.id ? 'media://offline/already-saved' : null,
+        beginDownload: () => ({ signal: new AbortController().signal, finish() {} }),
+        cacheTrack: () => download.promise,
+      },
+    },
+  );
+  h.render();
+  assert.equal(await h.api().toggleLike(song), true);
+  enabled = true;
+  assert.equal(await h.api().toggleLike(song), false);
+  rejectWrite = true;
+  assert.equal(await h.api().toggleLike(song), false);
+  assert.deepEqual(requested, []);
+  rejectWrite = false;
+
+  let result;
+  const like = h
+    .api()
+    .toggleLike(song)
+    .then((value) => {
+      result = value;
+    });
+  await h.flush();
+  assert.equal(result, true);
+  assert.equal(await h.api().toggleLike(song), false);
+  assert.equal(await h.api().toggleLike(song), true);
+  assert.equal(await h.api().toggleLike(cached), true);
+  assert.deepEqual(requested, [song.id]);
+  download.resolve(true);
+  await like;
+  await h.flush();
   h.unmount();
 });
 

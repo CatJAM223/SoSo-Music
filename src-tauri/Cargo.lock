@@ -3967,6 +3967,7 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-normalization",
+ "url",
 ]
 
 [[package]]
@@ -3995,7 +3996,7 @@ dependencies = [
 
 [[package]]
 name = "soso-music"
-version = "5.1.0"
+version = "5.1.1"
 dependencies = [
  "axum",
  "base64 0.22.1",

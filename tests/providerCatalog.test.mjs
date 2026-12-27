@@ -4,7 +4,7 @@ import { SoundCloudService } from '../src/desktop/main/services/soundcloud.ts';
 import { YouTubeMusicService } from '../src/desktop/main/services/youtubeMusic.ts';
 import { YouTubeMusicTransport } from '../src/desktop/main/services/youtubeMusicTransport.ts';
 import { getGenreSearchConfig } from '../src/shared/utils/genreSearch.ts';
-import { getGenreArtists, loadGenreCatalog } from '../src/shared/services/genreCatalog.ts';
+import { loadGenreCatalog } from '../src/shared/services/genreCatalog.ts';
 
 function dataClip(videoId, title) {
   return { id: { videoId }, snippet: { title, channelTitle: 'Artist' } };
@@ -91,14 +91,14 @@ test('each displayed genre has search terms, tags and artist seeds under the sam
   );
   for (const genre of data) {
     const config = getGenreSearchConfig(genre.id);
-    assert.ok(config.queries.length && config.tags.length && getGenreArtists(genre.id).length);
+    assert.ok(config.queries.length && config.tags.length);
     assert.equal(genre.name, config.name);
     assert.match(genre.picture_big, /^https:\/\/images\.unsplash\.com\/photo-.+\?w=800/);
   }
   data[0].name = 'changed';
   assert.equal((await SoundCloudService.getGenres()).data[0].name, 'Phonk & Drift');
   assert.equal(getGenreSearchConfig('constructor'), undefined);
-  assert.deepEqual(getGenreArtists('__proto__'), []);
+  assert.deepEqual(getGenreSearchConfig('__proto__'), undefined);
   assert.deepEqual(await loadGenreCatalog('constructor', 'soundcloud', {}), { data: [] });
 });
 

@@ -69,7 +69,7 @@ test('The main-process logger connects a real playing event to cached route meta
     'utf8',
   );
   const begin = main.indexOf("  port.handle('logger:logPlaybackEvent'");
-  const end = main.indexOf("  port.handle('logger:getRecentLogs'", begin);
+  const end = main.indexOf('  let warmedYouTube = false;', begin);
   assert.ok(begin >= 0 && end > begin);
   let listener;
   const lines = [],

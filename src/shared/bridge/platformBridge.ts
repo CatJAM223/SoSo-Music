@@ -69,15 +69,9 @@ export const platformBridge = {
     if (nativeDesktop?.readExternalPlaylist) return nativeDesktop.readExternalPlaylist(url);
     throw new Error('Desktop API is unavailable');
   },
-  canOpenVkImportWindow: Boolean(nativeDesktop?.readVkPlaylistInWindow),
   readVkPlaylistInWindow: async (url: string): Promise<PlaylistReadResult> => {
     if (nativeDesktop?.readVkPlaylistInWindow) return nativeDesktop.readVkPlaylistInWindow(url);
-    return {
-      success: false,
-      code: 'access',
-      error:
-        'Для входа в VK выполните импорт на ПК, затем перенесите медиатеку на телефон через синхронизацию.',
-    };
+    throw new Error('Desktop API is unavailable');
   },
   cancelVkPlaylistRead: async (): Promise<void> => {
     await nativeDesktop?.cancelVkPlaylistRead?.();
@@ -616,12 +610,9 @@ export const platformBridge = {
   onLanSyncImported: (callback: () => void): (() => void) =>
     nativeDesktop?.onLanSyncImported?.(callback) ?? (() => {}),
 
-  importDatabase: async (jsonOrPath?: string): Promise<DatabaseImportResult> => {
+  importDatabase: async (): Promise<DatabaseImportResult> => {
     if (nativeDesktop?.importDatabase) {
       return nativeDesktop.importDatabase();
-    }
-    if (!jsonOrPath || !jsonOrPath.trim()) {
-      return { success: false, message: 'Данные для импорта не указаны' };
     }
     throw new Error('Desktop API is unavailable');
   },

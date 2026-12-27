@@ -18,6 +18,7 @@ import React,{createContext,useContext,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import wasm from './public/compute/soso-core.wasm';
 import {initializeRustCompute} from './src/shared/compute/rustCore';
+import {TrackTable} from './src/desktop/ui/components/TrackTable';
 import {TrackRow as DesktopRow} from './src/desktop/ui/components/TrackRow';
 import {PlayerBar as DesktopBar} from './src/desktop/ui/components/PlayerBar';
 import {Sidebar} from './src/desktop/ui/components/Sidebar';
@@ -59,6 +60,9 @@ function Fixture(){
  };
  const Row=DesktopRow,Bar=DesktopBar,Discover=DesktopDiscover;
  const noop=()=>{};
+ if(mode==='table') return <FixtureAudioState.Provider value={state}>
+   <main style={{width:616}}><TrackTable tracks={window.tracks} onNavigateToAlbum={album=>window.fixtureAlbum=album.title} onOpenAddToPlaylist={noop}/></main>
+ </FixtureAudioState.Provider>;
  if(mode==='playlist') return <FixtureAudioState.Provider value={state}>
    <TitleBar currentPageLabel="Fixture playlist"/>
    <PlaylistView playlist={{id:'fixture-playlist',name:'Fixture playlist',cover_url:art('#7b57ce')}} onOpenAddToPlaylist={noop} onPlaylistUpdated={noop} onPlaylistDeleted={noop}/>

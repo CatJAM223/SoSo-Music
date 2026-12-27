@@ -147,7 +147,7 @@ export function createPlaybackAudioEvents(owner: AudioEventsOwner) {
         !tasks.pending &&
         !audio.paused &&
         audio.readyState >= 3 &&
-        audio.currentTime >= 2 &&
+        audio.currentTime >= (engine.dependencies.isWaveActiveRef.current ? 1 : 2) &&
         hasAudioBufferHeadroom(audio)
       ) {
         // The audible track is already buffered by the media element. Reserve the single

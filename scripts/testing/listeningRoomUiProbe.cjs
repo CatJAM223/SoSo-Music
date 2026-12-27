@@ -33,7 +33,7 @@ fixture.start().then(async () => {
     await wait('document.querySelectorAll(".room-choice").length===2');
     assert.equal(
       await js(
-        '(()=>{const nav=[...document.querySelectorAll("aside button")].map(b=>b.textContent);return nav.indexOf("Жанры")<nav.indexOf("Совместное прослушивание")&&nav.indexOf("Совместное прослушивание")<nav.findIndex(t=>t.startsWith("Моя музыка"));})()',
+        '(()=>{const nav=[...document.querySelectorAll("aside button")].map(b=>b.textContent);return nav.indexOf("Жанры")<nav.indexOf("Слушать вместе")&&nav.indexOf("Слушать вместе")<nav.findIndex(t=>t.startsWith("Моя музыка"));})()',
       ),
       true,
     );
@@ -50,7 +50,16 @@ fixture.start().then(async () => {
       }
       throw lastError;
     };
-    assert.equal(await js('!!document.querySelector(".room-orbit")'), true);
+    assert.equal(await js('!!document.querySelector(".room-hero .room-headphones")'), true);
+    await win.setContentSize(920, 620);
+    // Reserve 44px for the window title and 90px for playback controls.
+    assert.equal(
+      await js(
+        '[...document.querySelectorAll(".room-choice")].every(el => el.getBoundingClientRect().bottom <= innerHeight - 134)',
+      ),
+      true,
+    );
+    await win.setContentSize(1280, 900);
     await screenshot('landing.png');
     await js('document.querySelectorAll(".room-choice")[0].click()');
     await wait('!!document.querySelector("input[name=roomName]")');

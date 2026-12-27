@@ -18,12 +18,23 @@ import { identifyCatalogTracks } from '../services/recordingCatalog';
 import { YouTubeMusicService } from '../services/youtubeMusic';
 import { PlaybackLogger } from '../services/playbackLogger';
 import { WaveEngine } from '../services/waveEngine';
+import { waveTasteSnapshot } from '../services/waveTasteSnapshot.ts';
+import type { LibraryTasteService } from '../services/libraryTaste.ts';
 import { registerSearchHandlers } from './searchHandlers';
 
 export function registerCatalogHandlers(
   ipcMain: DesktopCommandRegistry,
   dbManager: LibraryServiceReader,
+  taste?: LibraryTasteService,
 ) {
+  const catalogTaste = (enrich = false) => {
+    const { waveSeeds, artists, disliked } = waveTasteSnapshot(dbManager);
+    return {
+      seeds: enrich && taste ? taste.enrichCached(waveSeeds) : waveSeeds,
+      artists: artists.map((a) => a.name),
+      disliked: new Set(disliked.map(String)),
+    };
+  };
   const streamRequestRegistry = new StreamRequestRegistry();
   // Multi-Source Music API handlers (SoundCloud + YouTube Music / Source-filtered)
   registerSearchHandlers(ipcMain, MusicAggregatorService);
@@ -39,7 +50,7 @@ export function registerCatalogHandlers(
   ipcMain.handle(
     'music:getGenreTracks',
     async (_event, genreId: number | string, source?: MusicSource) => {
-      return await MusicAggregatorService.getGenreTracks(genreId, source);
+      return await MusicAggregatorService.getGenreTracks(genreId, source, catalogTaste(true));
     },
   );
 
@@ -48,6 +59,7 @@ export function registerCatalogHandlers(
     const suggestions = await MusicAggregatorService.getAutocomplete(
       query.trim(),
       source === 'youtube' || source === 'soundcloud' ? source : 'all',
+      catalogTaste(),
     );
     return suggestions.map((item) =>
       item.track ? { ...item, track: identifyCatalogTracks([item.track])[0] } : item,

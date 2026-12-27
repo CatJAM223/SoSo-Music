@@ -10,9 +10,9 @@
 .wave-control-heading {
   text-align: center;
   font-size: clamp(20px, 3cqi, 28px);
-  font-weight: 750;
+  font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.02em;
 }
 
 /* The platter in the original 524 × 396 artwork is 366 × 298.
@@ -225,6 +225,43 @@ html[data-anim-paused] .wave-control .wave-deck .wave-record::before {
   81% {
     rotate: -2deg;
   }
+}
+.wave-action {
+  position: absolute;
+  left: calc(var(--disc-x) * var(--u));
+  top: calc(var(--disc-y) * var(--u));
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: calc(60 * var(--u));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  pointer-events: none;
+}
+.wave-action svg {
+  width: 54%;
+  height: 54%;
+  fill: currentColor;
+}
+.wave-action-hint {
+  position: absolute;
+  left: calc(var(--disc-x) * var(--u));
+  top: calc((var(--disc-y) + 60) * var(--u));
+  translate: -50% 0;
+  width: max-content;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #fafafa;
+  background: #18181b;
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.wave-deck:is(:hover, :focus-visible) .wave-action-hint {
+  opacity: 1;
 }
 .wave-spindle {
   left: calc((var(--disc-x) - 5) * var(--u));

@@ -130,32 +130,49 @@ export async function includeWaveGenreDiscovery(
   );
   signal?.throwIfAborted();
   const targets = genreDiscoveryTargets(replies, selected, options, recent);
-  // A library may have tags even without a Last.fm key. Search the selected providers directly.
-  // Never label a search result as a genre without recording or artist evidence.
-  if (plan && queries?.length) {
-    await mapConcurrentSettled(
-      queries,
-      async (genre) => {
-        signal?.throwIfAborted();
-        const reply = await options.catalog.both(genre, 20);
-        signal?.throwIfAborted();
-        const tracks = (reply.data || []).filter(plan.isNewArtist);
-        options.pool.addRanked(
-          tracks,
-          queries.length === 1 ? 20 : 12,
-          undefined,
-          'genre',
-          (track) => (waveMusicProfile(track).styles.has(genre) ? 1 : 0),
-        );
-      },
-      2,
-    );
-    signal?.throwIfAborted();
-  }
   await mapConcurrentSettled(
     targets,
     (target) => resolveGenreDiscovery(options, target, signal),
     3,
+  );
+  signal?.throwIfAborted();
+}
+
+/** A search result is a possible fallback, never a tag for the recording. */
+export async function searchWaveGenres(
+  options: WaveMoodCandidates,
+  signal?: AbortSignal,
+  extra = false,
+) {
+  const { plan, pool, catalog } = options;
+  if (!plan) return;
+  // A sparse neighbouring style may have only a few classified uploads on
+  // the first page. Look deeper before switching away from the core genre.
+  const queries = extra ? [...plan.queries, ...plan.alternatives] : plan.queries;
+  await mapConcurrentSettled(
+    queries,
+    async (genre) => {
+      signal?.throwIfAborted();
+      const deeper = extra && plan.queries.includes(genre);
+      const reply = await catalog.both(genre, deeper ? 50 : 20);
+      signal?.throwIfAborted();
+      const tracks = reply.data.filter(plan.isNewArtist);
+      const add = (rows: Track[]) =>
+        pool.addRanked(
+          rows,
+          queries.length === 1 || deeper ? 20 : 12,
+          undefined,
+          'genre',
+          (track) =>
+            Number(waveMusicProfile(track).styles.has(genre)) +
+            (plan.directed ? plan.moodConfidence(plan.withMeasurement(track)) : 0),
+        );
+      if (!plan.directed) return add(tracks);
+      plan.target(tracks);
+      for (const source of new Set(tracks.map((track) => track.source)))
+        add(tracks.filter((track) => track.source === source));
+    },
+    2,
   );
   signal?.throwIfAborted();
 }

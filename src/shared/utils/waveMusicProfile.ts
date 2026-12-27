@@ -42,6 +42,8 @@ const STYLE_ALIASES: [string, RegExp][] = [
   ['phonk', /(?:^| )(?:phonk|фонк)(?: |$)/u],
   ['electronic', /(?:^| )(?:electronic|electronica|edm|электроника)(?: |$)/u],
   ['house', /(?:^| )(?:house|хаус)(?: |$)/u],
+  ['electro house', /(?:^| )(?:electro house|электро хаус)(?: |$)/u],
+  ['uplifting trance', /(?:^| )(?:uplifting trance|аплифтинг транс)(?: |$)/u],
   ['techno', /(?:^| )(?:techno|техно)(?: |$)/u],
   ['drum and bass', /(?:^| )(?:drum and bass|drum bass|dnb|d n b|драм н бейс)(?: |$)/u],
   ['dubstep', /(?:^| )(?:dubstep|дабстеп)(?: |$)/u],
@@ -53,15 +55,28 @@ const STYLE_ALIASES: [string, RegExp][] = [
   ['ambient', /(?:^| )(?:ambient|эмбиент|эмбиэнт)(?: |$)/u],
   ['lo fi', /(?:^| )(?:lo fi|lofi|лоуфай)(?: |$)/u],
   ['jazz', /(?:^| )(?:jazz|джаз)(?: |$)/u],
+  ['jazz funk', /(?:^| )(?:jazz funk|джаз фанк)(?: |$)/u],
   ['classical', /(?:^| )(?:classical|классика|классическая)(?: |$)/u],
   ['folk', /(?:^| )(?:folk|фолк)(?: |$)/u],
   ['acoustic', /(?:^| )(?:acoustic|акустика|акустический)(?: |$)/u],
   ['pop', /(?:^| )(?:pop|поп)(?: |$)/u],
+  ['dance pop', /(?:^| )(?:dance pop|данс поп)(?: |$)/u],
+  ['synthpop', /(?:^| )(?:synth ?pop|синти ?поп)(?: |$)/u],
+  ['electropop', /(?:^| )(?:electro ?pop|электропоп)(?: |$)/u],
+  ['acid jazz', /(?:^| )(?:acid jazz|эйсид джаз)(?: |$)/u],
+  ['swing', /(?:^| )(?:swing|свинг)(?: |$)/u],
+  ['progressive house', /(?:^| )(?:progressive house|прогрессив хаус)(?: |$)/u],
+  ['progressive trance', /(?:^| )(?:progressive trance|прогрессив транс)(?: |$)/u],
+  ['hard rock', /(?:^| )(?:hard rock|хард рок)(?: |$)/u],
+  ['punk rock', /(?:^| )(?:punk rock|панк рок)(?: |$)/u],
+  ['trap', /(?:^| )(?:trap|трэп)(?: |$)/u],
   ['rnb', /(?:^| )(?:rnb|r b|r and b)(?: |$)/u],
   ['soul', /(?:^| )(?:soul|соул)(?: |$)/u],
   ['reggae', /(?:^| )(?:reggae|регги)(?: |$)/u],
   ['country', /(?:^| )(?:country|кантри)(?: |$)/u],
 ];
+export const WAVE_STYLES = STYLE_ALIASES.map(([name]) => name);
+
 const CALM =
   /(?:^| )(?:chill|chillout|calm|relax|relaxed|relaxing|sleep|sleepy|meditation|спокойная|спокойное|расслабляющая)(?: |$)/u;
 const CALM_STYLE =
@@ -69,15 +84,16 @@ const CALM_STYLE =
 const ACTIVE =
   /(?:^| )(?:energetic|energy|upbeat|aggressive|workout|dance|бодрая|бодрое|энергичная|энергичное|танцевальная)(?: |$)/u;
 const ACTIVE_STYLE =
-  /(?:^| )(?:hardstyle|hardcore|хардкор|хардстайл|metal|metalcore|numetal|металкор|металл|punk|phonk|dnb|drum and bass|drum bass|фонк|метал|панк)(?: |$)/u;
+  /(?:^| )(?:hardstyle|hardcore|хардкор|хардстайл|metal|metalcore|numetal|металкор|металл|punk|phonk|dnb|drum and bass|drum bass|фонк|метал|панк|electro house|электро хаус|uplifting trance|аплифтинг транс|jazz funk|джаз фанк|данс поп)(?: |$)/u;
 
 export interface WaveMusicProfile {
   styles: ReadonlySet<string>;
   energy: number;
+  conflicting?: boolean;
 }
 
 export function waveMusicProfile(
-  track: Pick<Track, 'genre' | 'tags' | 'waveMetadataScope'>,
+  track: Pick<Track, 'genre' | 'tags' | 'waveMetadataScope' | 'waveMeasuredEnergy'>,
 ): WaveMusicProfile {
   const metadata = waveMusicMetadata(track);
   const labels = [metadata.genre || '', ...(metadata.tags || [])]
@@ -86,6 +102,7 @@ export function waveMusicProfile(
         .normalize('NFKC')
         .toLowerCase()
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .replace(/\bdaft punk\b/g, '')
         .trim(),
     )
     .filter(Boolean);
@@ -95,11 +112,21 @@ export function waveMusicProfile(
   const calm = labels.some((label) => CALM.test(label));
   const active = labels.some((label) => ACTIVE.test(label));
   // Explicit mood labels take precedence over broad genre tendencies.
+  const measured = track.waveMeasuredEnergy;
+  if (typeof measured === 'number' && measured >= 0 && measured <= 1) {
+    if (measured >= 0.72) return { styles, energy: 1 };
+    if (measured <= 0.44) return { styles, energy: -1 };
+  }
+  const energizing =
+    labels.some((label) => ACTIVE_STYLE.test(label)) ||
+    ['hard rock', 'electropop', 'progressive house', 'progressive trance'].some((s) =>
+      styles.has(s),
+    );
+  const calming = labels.some((label) => CALM_STYLE.test(label));
+  if ((calm && active) || (!calm && !active && energizing && calming))
+    return { styles, energy: 0, conflicting: true };
   const energy =
-    calm || active
-      ? Number(active) - Number(calm)
-      : Number(labels.some((label) => ACTIVE_STYLE.test(label))) -
-        Number(labels.some((label) => CALM_STYLE.test(label)));
+    calm || active ? Number(active) - Number(calm) : Number(energizing) - Number(calming);
   return { styles, energy: metadata.waveMetadataScope === 'artist' ? energy * 0.25 : energy };
 }
 

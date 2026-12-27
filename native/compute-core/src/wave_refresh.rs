@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 
 #[derive(Default, Deserialize, Serialize)]
 struct Refresh {
-    skipped: VecDeque<String>,
+    skipped: VecDeque<(String, f64, f64)>,
+    skip_rate: f64,
     last: Option<String>,
     refreshed_at: Option<f64>,
 }
@@ -31,18 +32,33 @@ impl Refresh {
             .map(|duration| (duration * 0.15).min(25.0))
             .unwrap_or(15.0);
         self.last = Some(id.clone());
-        if reason != "skip" || seconds >= threshold {
+        let early = reason == "skip" && seconds < threshold;
+        // A listener who regularly samples tracks needs more evidence for a new
+        // network request. Measure against their habit before learning this visit.
+        let required = 2.0 + 1.5 * self.skip_rate;
+        if !early {
+            self.skip_rate *= 0.9;
             self.skipped.clear();
             return false;
         }
-        if !self.skipped.contains(&id) {
-            self.skipped.push_back(id)
-        }
-        if self.skipped.len() < 3 {
+        if self.skipped.iter().any(|(key, _, _)| *key == id) {
             return false;
         }
-        if self.refreshed_at.is_some_and(|at| now - at < cooldown) {
+        self.skip_rate += 0.1 * (1.0 - self.skip_rate);
+        let weight = 1.0 - (seconds / threshold).powi(2);
+        self.skipped.push_back((id, weight, now));
+        if self.skipped.len() > 32 {
             self.skipped.pop_front();
+        }
+        if self.refreshed_at.is_some_and(|at| now - at < cooldown) {
+            return false;
+        }
+        let pressure: f64 = self
+            .skipped
+            .iter()
+            .map(|(_, weight, at)| weight * (-((now - at).max(0.0)) / 120_000.0).exp())
+            .sum();
+        if pressure < required {
             return false;
         }
         self.refreshed_at = Some(now);

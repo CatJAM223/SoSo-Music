@@ -153,11 +153,14 @@ export class LibraryTasteService {
         if (signal.aborted) break;
         this.failed++;
         consecutiveFailures++;
-        this.error =
-          'Last.fm недоступен для части треков. Сохранённые результаты используются; повторите анализ позже.';
+        const proRequired = error instanceof Error && error.message === 'Last.fm Pro required (33)';
+        this.error = proRequired
+          ? 'Last.fm требует Pro для получения тегов. Используются сохранённые жанры.'
+          : 'Last.fm недоступен для части треков. Сохранённые результаты используются; повторите анализ позже.';
         console.debug('[LibraryTaste] Track tags unavailable:', error);
         // Avoid repeatedly hitting an unavailable API during automatic updates.
-        this.retryAfter = Date.now() + 5 * 60 * 1000;
+        this.retryAfter = Date.now() + (proRequired ? 30 : 5) * 60 * 1000;
+        if (proRequired) break;
       }
       this.progress++;
       if (consecutiveFailures >= 3) break;

@@ -193,7 +193,7 @@ async function serve(profile: string, resources: string) {
     },
     undefined,
     undefined,
-    () => !privateMode && LastFmService.hasApiKey(),
+    () => !privateMode && LastFmService.metadataAvailable(),
     () => database.getLibraryTasteRevision(),
   );
   WaveEngine.setTasteProvider(taste);
@@ -211,7 +211,7 @@ async function serve(profile: string, resources: string) {
   );
   if (!privateMode) taste.start();
 
-  registerCatalogHandlers(port, database);
+  registerCatalogHandlers(port, database, taste);
   registerWaveHandlers(port, database);
   registerTasteProfileHandler(port, sender, database, taste);
   registerGuitarHandlers(port);
@@ -240,7 +240,6 @@ async function serve(profile: string, resources: string) {
     const route = playbackRouteLog(payload.meta, (id) => YouTubeMusicService.getStreamRoute(id));
     if (route) PlaybackLogger.info(route);
   });
-  port.handle('logger:getRecentLogs', (_event, limit) => PlaybackLogger.getRecentLogs(limit));
   let warmedYouTube = false;
   port.handle('music:warmYouTubePlayback', () => {
     if (warmedYouTube) return;

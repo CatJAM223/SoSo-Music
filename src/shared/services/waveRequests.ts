@@ -1,6 +1,6 @@
 import type { MusicSource, Track, WaveMood } from '../types/index.ts';
 
-export type WaveRequestKind = 'station' | 'mix' | 'mood';
+export type WaveRequestKind = 'station' | 'mix' | 'mixSource' | 'mood';
 
 interface Opening {
   kind: WaveRequestKind;

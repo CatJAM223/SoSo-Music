@@ -10,10 +10,16 @@ import { recordingKey } from '../types/musicDomain.ts';
 import { getWaveArtistKeys, normalizeWaveArtist } from '../utils/waveIdentity.ts';
 import { getWavePlaybackFeedback, type WavePlaybackReason } from '../utils/waveFeedback.ts';
 import { PlaybackLogger } from './playbackLogger.ts';
+import { personalWave } from './wavePersonal.ts';
 
 export interface WaveRecommendation {
   id: string;
-  ranker: 'rust-sequence-v1' | 'rust-sequence-v2' | 'rust-sequence-v3';
+  ranker:
+    | 'rust-sequence-v1'
+    | 'rust-sequence-v2'
+    | 'rust-sequence-v3'
+    | 'rust-sequence-v4'
+    | 'rust-sequence-v5';
   mood: WaveMood;
   rank: number;
   familiar: boolean;
@@ -30,7 +36,13 @@ export function readWaveRecommendation(value: unknown): WaveRecommendation | und
     typeof r.id !== 'string' ||
     !r.id ||
     r.id.length > 512 ||
-    !['rust-sequence-v1', 'rust-sequence-v2', 'rust-sequence-v3'].includes(String(r.ranker)) ||
+    ![
+      'rust-sequence-v1',
+      'rust-sequence-v2',
+      'rust-sequence-v3',
+      'rust-sequence-v4',
+      'rust-sequence-v5',
+    ].includes(String(r.ranker)) ||
     !['default', 'energy', 'chill', 'discover', 'mix', 'favorites'].includes(String(r.mood)) ||
     typeof r.rank !== 'number' ||
     !Number.isInteger(r.rank) ||
@@ -94,17 +106,31 @@ export interface WaveQualityEvent {
   playedSeconds?: number;
   durationSeconds?: number;
   reason?: WavePlaybackReason;
+  firstStartMs?: number;
+  artistKey?: string;
+  moodMatch?: boolean;
 }
 type Write = (event: WaveQualityEvent) => void;
 export const logWaveQuality: Write = (event) => PlaybackLogger.info('[Wave:Quality]', event);
 let serial = 0;
+const artistAliases = new Map<string, string>();
+function artistAlias(name: string) {
+  const key = normalizeWaveArtist(name);
+  if (!key) return undefined;
+  if (!artistAliases.has(key)) {
+    if (artistAliases.size >= 1024) artistAliases.delete(artistAliases.keys().next().value!);
+    artistAliases.set(key, globalThis.crypto?.randomUUID?.() ?? 'artist-' + ++serial);
+  }
+  return artistAliases.get(key);
+}
+let opening: { id: string; at: number } | undefined;
 export function attributeWaveBatch(
   tracks: Track[],
   mood: WaveMood,
   familiarArtists: readonly string[],
   emit: Write = logWaveQuality,
   positions?: readonly number[],
-  context?: { source: MusicSource; revision: number; surface?: 'daily' },
+  context?: { source: MusicSource; revision: number; surface?: 'daily'; startedAt?: number },
 ): Track[] {
   const batch = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + ':' + ++serial;
   const familiar = new Set(familiarArtists.map(normalizeWaveArtist));
@@ -112,7 +138,7 @@ export function attributeWaveBatch(
     if (track.waveRecommendation) return track;
     const recommendation = readWaveRecommendation({
       id: batch + ':' + rank,
-      ranker: 'rust-sequence-v3',
+      ranker: 'rust-sequence-v5',
       mood,
       rank: positions?.[rank] ?? rank,
       familiar: track.waveFamiliarity
@@ -125,6 +151,8 @@ export function attributeWaveBatch(
       surface: context?.surface,
     });
     if (!recommendation) return track;
+    if (rank === 0 && context?.startedAt !== undefined)
+      opening = { id: recommendation.id, at: context.startedAt };
     const attributed = { ...track, waveRecommendation: recommendation };
     emit(eventFor(attributed, 'offered'));
     return attributed;
@@ -142,6 +170,9 @@ function eventFor(track: Track, event: WaveQualityEvent['event']): WaveQualityEv
     rank: r.rank,
     familiar: r.familiar,
     recordingId: recordingKey(track),
+    ...(event === 'liked' && !r.familiar
+      ? { artistKey: artistAlias(track.artist?.name || '') }
+      : {}),
     ...(r.familiarity ? { familiarity: r.familiarity } : {}),
     ...(methods.length > 1 ? { methods } : methods.length ? { method: methods[0] } : {}),
     ...(r.selectedSource ? { selectedSource: r.selectedSource } : {}),
@@ -175,12 +206,32 @@ export class WaveQualityEpisode {
   started(): void {
     if (this.began || this.finished) return;
     this.began = true;
-    this.send('started');
+    let firstStartMs;
+    if (opening && opening.id === this.track.waveRecommendation?.id) {
+      const elapsed = Date.now() - opening.at;
+      if (elapsed >= 0 && elapsed < 120000) firstStartMs = elapsed;
+      opening = undefined;
+    }
+    this.send('started', firstStartMs === undefined ? {} : { firstStartMs });
   }
   finish(playedSeconds: number, durationSeconds: number, reason: WavePlaybackReason): void {
     if (this.finished) return;
     this.finished = true;
-    this.send('outcome', { playedSeconds, durationSeconds, reason });
+    const mood = this.track.waveRecommendation?.mood;
+    const features =
+      mood === 'energy' || mood === 'chill' ? personalWave.read(this.track).features : undefined;
+    const moodMatch =
+      features && features.seconds >= 12 && Number.isFinite(features.energy)
+        ? mood === 'energy'
+          ? features.energy >= 0.72
+          : features.energy <= 0.44
+        : undefined;
+    this.send('outcome', {
+      playedSeconds,
+      durationSeconds,
+      reason,
+      ...(moodMatch === undefined ? {} : { moodMatch }),
+    });
   }
 }
 export function summarizeWaveQuality(events: readonly WaveQualityEvent[]) {
@@ -206,6 +257,10 @@ export function summarizeWaveQuality(events: readonly WaveQualityEvent[]) {
     const offered = new Map<string, WaveQualityEvent>(),
       liked = new Set<string>();
     const overlapping = new Set<string>();
+    const discoveredLikes = new Set<string>();
+    const starts: number[] = [];
+    let measured = 0,
+      matched = 0;
     const episodes = new Map<
       string,
       { selected?: WaveQualityEvent; started?: WaveQualityEvent; outcome?: WaveQualityEvent }
@@ -232,6 +287,7 @@ export function summarizeWaveQuality(events: readonly WaveQualityEvent[]) {
       if (event.event === 'offered') offered.set(event.recommendationId, event);
       if (event.event === 'liked' && !liked.has(event.recommendationId)) {
         liked.add(event.recommendationId);
+        if (!event.familiar && event.artistKey) discoveredLikes.add(event.artistKey);
         const stats = methodStats(event.method);
         if (stats) stats.liked++;
       }
@@ -257,6 +313,8 @@ export function summarizeWaveQuality(events: readonly WaveQualityEvent[]) {
         continue;
       }
       started++;
+      const ms = episode.started.firstStartMs;
+      if (typeof ms === 'number' && ms >= 0 && ms < 120000) starts.push(ms);
       const stats = methodStats(episode.selected.method);
       if (stats) stats.started++;
       const category = episode.selected.familiarity;
@@ -287,6 +345,10 @@ export function summarizeWaveQuality(events: readonly WaveQualityEvent[]) {
         continue;
       }
       eligibleOutcomes++;
+      if (typeof outcome.moodMatch === 'boolean') {
+        measured++;
+        if (outcome.moodMatch) matched++;
+      }
       const reaction = getWavePlaybackFeedback(
         outcome.playedSeconds!,
         outcome.durationSeconds || 0,
@@ -306,6 +368,14 @@ export function summarizeWaveQuality(events: readonly WaveQualityEvent[]) {
       cohort,
       offered: offered.size,
       duplicateOffers: offered.size - recordingIds.size,
+      duplicateOfferRate: offered.size ? 1 - recordingIds.size / offered.size : null,
+      likedNewArtists: discoveredLikes.size,
+      measured,
+      measuredMoodMatchRate: measured ? matched / measured : null,
+      firstStarts: starts.length,
+      meanFirstStartMs: starts.length
+        ? Math.round(starts.reduce((a, b) => a + b, 0) / starts.length)
+        : null,
       selected: [...episodes.values()].filter((e) => e.selected).length,
       started,
       novelStarts,

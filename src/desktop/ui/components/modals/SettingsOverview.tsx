@@ -71,41 +71,48 @@ export function SettingsOverview({
 
   return (
     <div className="settings-overview">
-      <div className="settings-overview-hero">
-        <div className="settings-overview-today">
-          <span>{t('Сегодня')}</span>
-          <strong>{formatTime(stats?.todaySeconds || 0)}</strong>
-        </div>
-        <div
-          className="settings-overview-mini-chart"
-          role="img"
-          aria-label={t('{0} прослушиваний за последние 7 дней', weekPlays)}
-        >
-          <span>
-            {weekPlays} {t(' за 7 дней')}
-          </span>
-          <svg viewBox="0 0 480 90" preserveAspectRatio="none" aria-hidden="true">
-            <polyline
-              points={points}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <div>
-            <span>{days[0].label}</span>
-            <span>{days[3].label}</span>
-            <span>{days[6].label}</span>
+      {stats &&
+        (weekPlays > 0 || (stats.todaySeconds ?? 0) > 0 ? (
+          <div className="settings-overview-hero">
+            <div className="settings-overview-today">
+              <span>{t('Сегодня')}</span>
+              <strong>{formatTime(stats?.todaySeconds || 0)}</strong>
+            </div>
+            {days.some((day) => day.plays > 0) && (
+              <div
+                className="settings-overview-mini-chart"
+                role="img"
+                aria-label={t('{0} прослушиваний за последние 7 дней', weekPlays)}
+              >
+                <span>
+                  {weekPlays} {t(' за 7 дней')}
+                </span>
+                <svg viewBox="0 0 480 90" preserveAspectRatio="none" aria-hidden="true">
+                  <polyline
+                    points={points}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <div>
+                  <span>{days[0].label}</span>
+                  <span>{days[3].label}</span>
+                  <span>{days[6].label}</span>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      </div>
+        ) : (
+          <p className="settings-row-note">{t('За последние 7 дней прослушиваний нет')}</p>
+        ))}
       <div className="settings-overview-columns">
         <section aria-label={t('Прослушивание')}>
           <h3>{t('Прослушивание')}</h3>
           <SettingsSummary label={t('Плавный переход')} detail={crossfadeLabel} />
-          <SettingsSummary label={t('За неделю')} detail={String(weekPlays)} />
+          {weekPlays > 0 && <SettingsSummary label={t('За неделю')} detail={String(weekPlays)} />}
           {privacy && (
             <>
               <div className="settings-overview-row">

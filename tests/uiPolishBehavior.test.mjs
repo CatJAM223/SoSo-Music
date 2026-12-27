@@ -77,7 +77,7 @@ test('Crossfade mute and pause stop both sources from leaking outgoing audio', (
   assert.equal(transition.active, false);
 });
 
-test('YouTube genre catalog uses exact curated songs and rejects covers and title-only false matches', async () => {
+test('YouTube genre catalog expands from genre evidence and rejects covers and contradictory tags', async () => {
   const queries = [];
   const result = await loadGenreCatalog(8, 'youtube', {
     soundcloud: async () => {
@@ -96,6 +96,7 @@ test('YouTube genre catalog uses exact curated songs and rejects covers and titl
           },
           {
             id: 'wrong',
+            genre: 'jazz',
             source: 'youtube',
             title: 'Creep',
             artist: { name: 'Wrong artist' },
@@ -103,6 +104,7 @@ test('YouTube genre catalog uses exact curated songs and rejects covers and titl
           },
           {
             id: 'yt_nirvana',
+            genre: 'alternative rock',
             source: 'youtube',
             title: 'Smells Like Teen Spirit',
             artist: { name: 'Nirvana' },
@@ -110,6 +112,7 @@ test('YouTube genre catalog uses exact curated songs and rejects covers and titl
           },
           {
             id: 'yt_radiohead',
+            genre: 'alternative rock',
             source: 'youtube',
             title: 'Creep',
             artist: { name: 'Radiohead' },
@@ -123,9 +126,10 @@ test('YouTube genre catalog uses exact curated songs and rejects covers and titl
     result.data.map((track) => track.id),
     ['yt_nirvana', 'yt_radiohead'],
   );
-  assert.ok(queries.includes('Nirvana - Smells Like Teen Spirit'));
-  assert.ok(queries.includes('Radiohead - Creep'));
-  assert.ok(queries.includes('Deftones') && queries.includes('Muse'));
+  assert.ok(queries.includes('alternative rock'));
+  assert.ok(queries.includes('Radiohead alternative rock'));
+  assert.ok(queries.includes('Nirvana alternative rock'));
+  assert.ok(!queries.some((q) => q.includes('Wrong artist')));
 });
 
 test('Genre catalog survives either provider failing and preserves SoundCloud-only selection', async () => {

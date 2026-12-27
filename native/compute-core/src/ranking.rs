@@ -34,6 +34,8 @@ pub(super) struct Job {
     pub(super) previous_liked: bool,
     pub(super) novelty: f64,
     pub(super) familiarity_targets: Option<[f64; 3]>,
+    pub(super) novelty_setting: Option<usize>,
+    pub(super) adjustment: f64,
     pub(super) phase: f64,
     pub(super) offset: f64,
     pub(super) counts: Vec<f64>,
@@ -75,29 +77,49 @@ pub(super) fn transition(a: &Profile, b: Option<&Profile>, mood: usize) -> f64 {
         similarity * 1.5 - opposition
     }
 }
-// Slots count library recordings, new artists in familiar styles and neighbouring styles.
-fn station_slot(mood: usize, position: usize, used: &mut [usize; 3]) -> usize {
-    let weights = match mood {
-        3 => [20, 0, 80],
-        4 => [35, 25, 40],
-        _ => [50, 50, 0],
+// Separate song familiarity from genre proximity. A new artist in the
+// listener's favourite genre is still a discovery.
+fn station_targets(
+    mood: usize,
+    setting: usize,
+    adjustment: f64,
+    candidates: &[Candidate],
+) -> [f64; 3] {
+    let mut weights = match mood {
+        1 | 2 => [0.30, 0.35, 0.35],
+        3 => [0.05, 0.15, 0.80],
+        4 => [0.25, 0.25, 0.50],
+        _ => [0.35, 0.35, 0.30],
     };
-    let slot = (0..3)
-        .filter(|&i| weights[i] > 0)
-        .max_by_key(|&i| weights[i] * (position as i64 + 1) - 100 * used[i] as i64)
-        .unwrap();
-    used[slot] += 1;
-    slot
-}
-
-// Group 0 is an unclassified legacy queue. Unknown tags are a fallback, not genre evidence.
-fn station_penalty(slot: usize, group: usize) -> f64 {
-    const PENALTY: [[f64; 7]; 3] = [
-        [0., 0., 22., 28., 30., 27., 45.],
-        [0., 40., 0., 31., 20., 32., 48.],
-        [0., 40., 29., 0., 20., 35., 48.],
-    ];
-    PENALTY[slot][group]
+    // Priors express the selected mode. Learn from actual feedback and the
+    // requested novelty, then redistribute missing classes among available ones.
+    let learned = if adjustment.is_finite() {
+        adjustment.clamp(-0.2, 0.2)
+    } else {
+        0.0
+    };
+    let shift = (learned + [-0.16, 0.0, 0.16][setting]).clamp(-0.3, 0.3);
+    let mut support = [0usize; 3];
+    let mut feedback = [0.0; 3];
+    for c in candidates {
+        support[c.familiarity] += 1;
+        feedback[c.familiarity] += (c.feedback / 12.0).clamp(-1.0, 1.0);
+    }
+    for i in 0..3 {
+        let signal = feedback[i] / (support[i] as f64 + 3.0);
+        weights[i] *= (signal + (i as f64 - 1.0) * 3.0 * shift).exp();
+    }
+    if support[1] == 0 {
+        weights[2] += weights[1];
+        weights[1] = 0.0;
+    }
+    for i in 0..3 {
+        if support[i] == 0 {
+            weights[i] = 0.0;
+        }
+    }
+    let mass = weights.iter().sum::<f64>().max(f64::EPSILON);
+    weights.map(|w| w / mass)
 }
 
 pub(super) fn calculate(mut job: Job) -> Vec<u8> {
@@ -105,13 +127,17 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
     let mut remaining: Vec<usize> = (0..job.candidates.len()).collect();
     let mut selected: Vec<usize> = Vec::with_capacity(job.limit);
     let mut previous_source = 0;
+    let mut source_run = 0;
     let mut previous_music = job.previous.as_ref();
     let mut familiarity_counts = [0.0; 3];
     let station = job.candidates.iter().any(|entry| entry.mode_group != 0);
-    let mut used = [0; 3];
+    let targets = job
+        .novelty_setting
+        .filter(|_| station && job.mood != 5)
+        .map(|setting| station_targets(job.mood, setting, job.adjustment, &job.candidates));
+    let spacing = if job.candidates.len() >= 30 { 9 } else { 6 };
     while !remaining.is_empty() && selected.len() < job.limit {
         let position = job.offset + selected.len() as f64;
-        let slot = station.then(|| station_slot(job.mood, selected.len(), &mut used));
         let mood_confidence = |i: usize| {
             let directed = if job.mood == 1 {
                 job.candidates[i].profile.energy
@@ -135,7 +161,22 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
         } else {
             0
         };
-        let eligible = |i| opening_confidence == 0 || mood_confidence(i) == opening_confidence;
+        // A provider without tags may only contribute screened, targeted results.
+        // Keep the strongest opening, then allow an occasional alternative to a long run.
+        let balance = station && source_run >= 2;
+        let alternative = |i: usize| {
+            let c = &job.candidates[i];
+            balance
+                && c.source != 0
+                && c.source != previous_source
+                && c.mode_group != 6
+                && (opening_confidence == 0
+                    || c.mode_group == 4
+                    || mood_confidence(i) == opening_confidence)
+        };
+        let eligible = |i| {
+            opening_confidence == 0 || mood_confidence(i) == opening_confidence || alternative(i)
+        };
         let space_likes = job.mood != 5
             && job.previous_liked
             && remaining
@@ -147,8 +188,12 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
             && remaining
                 .iter()
                 .any(|&i| playable(i) && job.candidates[i].opening_age != Some(0));
-        let wants_familiar = ((position + 1.0) * job.novelty + job.phase + 1e-9).floor()
-            == (position * job.novelty + job.phase + 1e-9).floor();
+        // Legacy v3 packets lack recording familiarity. Keep their ABI ordering
+        // separate from the current station and Favorites scores.
+        let legacy_preference = job.novelty_setting.is_none().then(|| {
+            ((position + 1.0) * job.novelty + job.phase + 1e-9).floor()
+                == (position * job.novelty + job.phase + 1e-9).floor()
+        });
         let mut best_index = 0;
         let mut best_score = f64::NEG_INFINITY;
         for (index, &id) in remaining.iter().enumerate() {
@@ -156,13 +201,32 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
             if !playable(id) || (change_lead && c.opening_age == Some(0)) {
                 continue;
             }
-            let mut score = if let Some(slot) = slot {
-                -station_penalty(slot, c.mode_group)
+            let mut score = if let Some(targets) = targets {
+                let deficit = (selected.len() as f64 + 1.0) * targets[c.familiarity]
+                    - familiarity_counts[c.familiarity];
+                let genre_cost = match c.mode_group {
+                    6 => 15.0,
+                    4 => 2.0,
+                    3 if job.mood != 3 && job.mood != 4 => 3.0,
+                    2 if job.mood == 3 => 3.0,
+                    _ => 0.0,
+                };
+                deficit.clamp(-1.5, 1.5) * 12.0 - genre_cost
             } else if let Some(targets) = job.familiarity_targets {
                 let deficit = (selected.len() as f64 + 1.0) * targets[c.familiarity]
                     - familiarity_counts[c.familiarity];
                 deficit.clamp(-2.0, 2.0) * if job.mood == 3 { 7.0 } else { 4.0 }
-            } else if c.known == wants_familiar {
+            } else if job.novelty_setting.is_some() && job.mood == 5 {
+                // In Favorites, follow actual saves and familiar artists regardless
+                // of where the listener entered the queue.
+                if c.liked {
+                    4.0
+                } else if c.known {
+                    2.0
+                } else {
+                    0.0
+                }
+            } else if legacy_preference == Some(c.known) {
                 if job.mood == 3 {
                     12.0
                 } else if job.mood == 4 {
@@ -174,6 +238,15 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
                 0.0
             };
             score += if c.known { 0.5 } else { 0.0 };
+            if alternative(id) {
+                score += if targets.is_some() {
+                    8.0 + 5.0 * (source_run - 2).min(3) as f64
+                } else if c.mode_group == 4 {
+                    25.0
+                } else {
+                    8.0
+                };
+            }
             score -= c.exposure;
             if position < 5.0 {
                 // Prefer a different opening, falling back to the least recent entries.
@@ -200,6 +273,16 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
                 }
             }
             score -= distance;
+            if station
+                && job
+                    .recent
+                    .iter()
+                    .rev()
+                    .take(spacing - 1)
+                    .any(|a| overlap(&c.artists, a))
+            {
+                score -= 20.0;
+            }
             score -= if density >= 2 {
                 (density - 1) as f64 * 24.0
             } else {
@@ -235,6 +318,11 @@ pub(super) fn calculate(mut job: Job) -> Vec<u8> {
         familiarity_counts[chosen.familiarity] += 1.0;
         selected.push(id);
         job.previous_liked = chosen.liked;
+        source_run = if chosen.source == previous_source {
+            source_run + 1
+        } else {
+            1
+        };
         previous_source = chosen.source;
         previous_music = Some(&chosen.profile);
         job.recent.push(chosen.artists.clone());

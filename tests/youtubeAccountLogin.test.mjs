@@ -339,6 +339,74 @@ test('A signed SABR-only response can recover verified audio from the TV API for
   assert.equal(signatures, 3);
 });
 
+test('TV delivery checks a direct audio URL when player processing fails and rejects a bad response', async (t) => {
+  const f = fixture(t);
+  const id = 'W0LiTBNjJ_o';
+  const url = 'https://rr1.googlevideo.com/videoplayback?itag=140&c=TVHTML5&n=fixture';
+  const client = await realAccountClient(f);
+  let processed = 0;
+  client.session.player = {
+    player_id: 'fixture1',
+    signature_timestamp: 12345,
+    decipher: async () => {
+      processed++;
+      throw new Error('Player processing failed');
+    },
+  };
+  f.setTransport(async (_, init) => {
+    const tv = JSON.parse(init.body).context.client.clientName === 'TVHTML5';
+    return Response.json({
+      playabilityStatus: { status: 'OK' },
+      videoDetails: { videoId: id },
+      streamingData: tv
+        ? { adaptiveFormats: [{ itag: 140, mimeType: 'audio/mp4', bitrate: 128000, url }] }
+        : { serverAbrStreamingUrl: 'https://rr1.googlevideo.com/sabr' },
+    });
+  });
+  const probes = [];
+  f.setMediaTransport(async (target) => {
+    probes.push(target);
+    return probes.length === 1
+      ? new Response(Uint8Array.of(1), { status: 206, headers: { 'content-type': 'audio/mp4' } })
+      : new Response('Forbidden', { status: 403 });
+  });
+  const stream = await f.account.resolve(id, { allowSessionRecovery: true });
+  assert.equal(stream.url, url);
+  assert.equal(stream.deliveryVerified, true);
+  await assert.rejects(
+    f.account.resolve(id, { allowSessionRecovery: true }),
+    /Не удалось получить аудио/,
+  );
+  assert.equal(processed, 2);
+  assert.deepEqual(probes, [url, url]);
+  assert.ok(!f.logs.join(' ').includes('n=fixture'));
+});
+
+test('Unaddressed formats can use TV without a SABR marker only for a confirmed recording', async (t) => {
+  const f = fixture(t);
+  const id = 'W0LiTBNjJ_o';
+  const calls = [];
+  const web = validAudioInfo();
+  web.streaming_data.adaptive_formats = [{ itag: 140, mime_type: 'audio/mp4' }];
+  accountClient(f, async (requested, { client }) => {
+    calls.push([requested, client]);
+    return client === 'TV' ? validAudioInfo() : web;
+  });
+  const stream = await f.account.resolve(id, { allowSessionRecovery: true });
+  assert.equal(stream.client, 'TVHTML5');
+  assert.equal(stream.deliveryVerified, true);
+  assert.deepEqual(calls, [
+    [id, 'WEB'],
+    [id, 'TV'],
+  ]);
+  web.basic_info.id = 'tRAmPLYjbGg';
+  await assert.rejects(f.account.resolve(id, { allowSessionRecovery: true }));
+  web.basic_info.id = id;
+  web.playability_status.status = 'LOGIN_REQUIRED';
+  await assert.rejects(f.account.resolve(id, { allowSessionRecovery: true }), /LOGIN_REQUIRED/);
+  assert.equal(calls.filter(([, client]) => client === 'TV').length, 1);
+});
+
 test('Real signed account player handles the reported 23 descriptions with only progressive itag 18 addressed', async (t) => {
   const f = fixture(t);
   f.setTransport(async () =>

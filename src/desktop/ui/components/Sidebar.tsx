@@ -166,7 +166,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'search', label: t('Поиск'), icon: Search },
     { id: 'charts', label: t('Топ чарты'), icon: TrendingUp },
     { id: 'genres', label: t('Жанры'), icon: Disc3 },
-    { id: 'listening-room', label: t('Совместное прослушивание'), icon: UsersRound },
+    { id: 'listening-room', label: t('Слушать вместе'), icon: UsersRound },
     { id: 'liked', label: t('Моя музыка'), icon: Heart },
   ];
 
@@ -176,7 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         className="sidebar-brand flex items-center gap-2.5 border-b border-slate-200/70 dark:border-white/[0.05] cursor-grab active:cursor-grabbing shrink-0"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
-        <div className="w-6 h-6 rounded-lg overflow-hidden shadow-xs ring-1 ring-black/5 dark:ring-white/10 shrink-0 transition-transform duration-300 hover:scale-105">
+        <div className="w-6 h-6 rounded-lg overflow-hidden shadow-xs ring-1 ring-black/5 dark:ring-white/10 shrink-0 transition-transform duration-300">
           <img src={appLogo} alt="SoSo Music" className="w-full h-full object-cover" />
         </div>
         <div>
@@ -208,29 +208,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className={`soso-nav-item relative w-full flex items-center gap-3 px-3 rounded-lg group ${
                 isActive
                   ? 'text-soso-brand font-semibold'
-                  : 'hover:bg-slate-100 dark:hover:bg-white/[0.04] text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white font-medium'
+                  : 'hover:bg-slate-100 dark:hover:bg-white/[0.04] text-[color:var(--text-secondary)] hover:text-slate-900 dark:hover:text-white font-medium'
               }`}
             >
               <Icon
-                className={`w-[18px] h-[18px] shrink-0 transition-transform duration-150 group-hover:scale-105 ${
+                className={`w-[18px] h-[18px] shrink-0 transition-transform duration-150 ${
                   isActive
                     ? 'text-soso-brand'
-                    : 'text-slate-400 dark:text-zinc-500 group-hover:text-slate-700 dark:group-hover:text-zinc-300'
+                    : 'text-[color:var(--text-secondary)] group-hover:text-slate-700 dark:group-hover:text-zinc-300'
                 }`}
                 size={18}
               />
               <span className="flex flex-1 min-w-0 items-baseline gap-2 text-left">
-                <span
-                  className={
-                    item.id === 'listening-room'
-                      ? 'text-[12px] leading-snug whitespace-normal'
-                      : 'truncate'
-                  }
-                >
-                  {item.label}
-                </span>
+                <span className="truncate">{item.label}</span>
                 {item.id === 'liked' && libraryTrackCount !== null && (
-                  <span className="shrink-0 text-[11px] font-medium tabular-nums text-slate-400 dark:text-zinc-500">
+                  <span className="shrink-0 text-[11px] font-medium tabular-nums text-[color:var(--text-secondary)]">
                     {libraryTrackCount}
                   </span>
                 )}
@@ -243,13 +235,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Playlists Section */}
       <div className="sidebar-playlists flex-1 flex flex-col min-h-0 px-2">
         <div className="sidebar-playlist-tools flex items-center justify-between px-2">
-          <span className="flex min-w-0 items-baseline gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+          <span className="flex min-w-0 items-baseline gap-2 text-xs font-medium text-[color:var(--text-secondary)]">
             <span className="truncate">{t('Плейлисты')}</span>
-            <span className="text-[10px] font-medium tracking-normal tabular-nums opacity-70">
+            <span className="text-xs font-medium tabular-nums">
               {query.trim() ? `${visiblePlaylists.length}/${playlists.length}` : playlists.length}
             </span>
           </span>
-          <div className="flex items-center gap-0.5 text-slate-500 dark:text-zinc-400">
+          <div className="flex items-center gap-0.5 text-[color:var(--text-secondary)]">
             <button
               ref={searchButton}
               className={toolClass}
@@ -353,16 +345,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Playlist List (Scrollable) */}
         <div className="sidebar-list flex-1 overflow-y-auto space-y-1">
           {playlists.length === 0 ? (
-            <div className="px-3 py-6 text-center text-xs text-slate-400 dark:text-zinc-500">
+            <div className="px-3 py-6 text-center text-xs text-[color:var(--text-secondary)]">
               <ListMusic className="w-8 h-8 mx-auto mb-2 opacity-30" />
-              {t('Плейлистов пока нет.')}
+              {t('Плейлистов пока нет')}
               <br />
-              {t('Нажмите + чтобы создать.')}
+              {t('Нажмите «+», чтобы создать')}
             </div>
           ) : visiblePlaylists.length === 0 ? (
             <div
               role="status"
-              className="px-3 py-6 text-center text-xs text-slate-500 dark:text-zinc-400"
+              className="px-3 py-6 text-center text-xs text-[color:var(--text-secondary)]"
             >
               {t('Плейлисты не найдены')}
             </div>
@@ -379,7 +371,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   } ${
                     isActive
                       ? 'bg-soso-brand/10 text-soso-brand font-semibold'
-                      : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.04]'
+                      : 'text-[color:var(--text-secondary)] hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.04]'
                   }`}
                 >
                   <button
@@ -410,7 +402,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span className="truncate" title={pl.name}>
                         {pl.name}
                       </span>
-                      <span className="shrink-0 text-xs font-medium tabular-nums text-slate-400 dark:text-zinc-500 group-hover:hidden group-focus-within:hidden">
+                      <span className="shrink-0 text-xs font-medium tabular-nums text-[color:var(--text-secondary)] group-hover:hidden group-focus-within:hidden">
                         {pl.track_count ?? 0}
                       </span>
                     </span>
@@ -455,9 +447,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           data-tour="settings-nav"
           onClick={onOpenSettings}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[14px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.04] transition-all duration-150 group"
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[14px] font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.04] transition-ui duration-150 group"
         >
-          <Settings className="w-5 h-5 shrink-0 text-slate-400 dark:text-zinc-500 group-hover:text-slate-700 dark:group-hover:text-zinc-300 transition-transform duration-300 group-hover:rotate-45" />
+          <Settings className="w-5 h-5 shrink-0 text-[color:var(--text-secondary)] group-hover:text-slate-700 dark:group-hover:text-zinc-300 transition-colors" />
           <span className="flex-1 text-left">{t('Настройки')}</span>
         </button>
       </div>

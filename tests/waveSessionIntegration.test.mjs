@@ -343,6 +343,39 @@ test('A mix from the playing recording keeps its occurrence and replaces its aut
   );
 });
 
+test('Switching sources mid-mix keeps the original seed without replaying it', async (t) => {
+  const seed = createQueueEntry(song('seed', 'Aster', 'Paper Lantern'));
+  const second = song('second', 'Birch', 'After Hours');
+  const manual = createQueueEntry({
+    ...song('manual', 'Hazel', 'Frost'),
+    queueEntryRole: 'manual',
+  });
+  const h = waveHarness([[second], [song('next', 'Fir', 'Snowfall')], [], []]);
+  t.after(h.unmount);
+  h.playback.currentTrackRef.current = seed;
+  h.queueRef.current = [seed];
+  h.queueIndexRef.current = 0;
+  await h.api.startTrackMix(seed);
+  const playing = h.queueRef.current[1];
+  h.playback.currentTrackRef.current = playing;
+  h.queueIndexRef.current = 1;
+  h.queueRef.current.push(manual);
+  h.api.setWaveSource('soundcloud');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.calls[1][3].mixSeedId, seed.id);
+  assert.equal(h.calls[1][3].source, 'soundcloud');
+  assert.equal(h.plays.length, 0);
+  assert.equal(h.queueRef.current[h.queueIndexRef.current], playing);
+  assert.ok(h.queueRef.current.includes(manual));
+  assert.ok(h.queueRef.current.some((track) => track.id === 'next'));
+  h.api.setWaveSource('youtube');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.calls[2][3].mixSeedId, seed.id);
+  await h.api.fetchMoreWaveTracks();
+  assert.equal(h.calls[3][3].source, 'soundcloud');
+  assert.equal(h.calls[3][3].mixSeedId, seed.id);
+});
+
 test('Disliking the mix seed allows the next refill to continue without it', async (t) => {
   const seed = createQueueEntry(song('now', 'Aster', 'Paper Lantern'));
   const h = waveHarness([[song('new', 'Fir', 'Snowfall')], [song('later', 'Olive', 'Clouds')]]);

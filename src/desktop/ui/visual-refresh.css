@@ -51,9 +51,6 @@ html.dark[data-theme='default'] {
 .app-sidebar .soso-sidebar-nav .soso-nav-item > span > span {
   font-size: 14px;
 }
-.app-sidebar .soso-nav-item:hover > svg {
-  transform: none;
-}
 /* Leave room for playlist search, sort and at least one full result. */
 .app-sidebar .soso-sidebar-nav {
   padding-block: calc(4px + var(--extra-space));
@@ -96,7 +93,8 @@ html.dark[data-theme='default'] {
   margin-top: 22px;
 }
 .discover-view h2 {
-  font-size: 21px;
+  font-size: 20px;
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.3;
 }
@@ -198,7 +196,7 @@ html.dark[data-theme='default'] {
   }
   .soso-player-bar .soso-transport .soso-transport-play {
     background: var(--theme-accent);
-    color: #09110c;
+    color: var(--on-accent);
     box-shadow: none;
   }
   .soso-player-bar [data-tour='lyrics-guitar'] {
@@ -256,4 +254,27 @@ html.dark[data-theme='default'] {
 
 .soso-transport-play:is(:hover, :focus-visible) .soso-transport-hint {
   display: block;
+}
+
+.search-sources button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding-inline: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.search-sources button:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+.search-sources [aria-pressed='true'] {
+  background: rgba(var(--theme-accent-rgb), 0.13);
+  border-color: var(--theme-label-accent);
+  color: var(--text-primary);
+  font-weight: 600;
 }

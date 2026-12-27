@@ -1,7 +1,7 @@
 {
   "name": "soso-music",
   "productName": "SoSo Music",
-  "version": "5.1.0",
+  "version": "5.1.1",
   "description": "Desktop Music Player with SoundCloud, YouTube Music and SQLite",
   "scripts": {
     "dev": "node scripts/tauri/cli.mjs dev",

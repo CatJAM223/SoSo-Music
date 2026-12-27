@@ -288,6 +288,7 @@ test('Generated Rust artifact matches the current source and build settings', ()
     'src/playback.rs',
     'src/provider_policy.rs',
     'src/provider_policy/soundcloud.rs',
+    'src/provider_policy/youtube.rs',
     'src/text.rs',
     'src/library.rs',
     'src/library_schema.sql',

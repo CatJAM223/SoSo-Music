@@ -1,40 +1,23 @@
 import type { Track, WaveMood } from '../../../shared/types/index.ts';
+import { recordingKey } from '../../../shared/types/musicDomain.ts';
+import { waveExclusionKey } from '../../../shared/utils/waveHistoryLimits.ts';
 import {
   createWaveShowMatcher,
   createWaveSongIdentifier,
   normalizeWaveArtist,
 } from '../../../shared/utils/waveIdentity.ts';
 import { waveMusicProfile } from '../../../shared/utils/waveMusicProfile.ts';
-import { shuffled } from '../../../shared/utils/concurrentTasks.ts';
-
-// Only direct neighbours are eligible. Never walk from a neighbour to an unrelated style.
-const families = [
-  ['ambient', 'downtempo', 'lo fi', 'chillout'],
-  ['ambient', 'shoegaze', 'dream pop'],
-  ['lo fi', 'jazz', 'soul', 'rnb'],
-  ['hip hop', 'phonk'],
-  ['hip hop', 'lo fi', 'rnb'],
-  ['phonk', 'hardstyle', 'drum and bass'],
-  ['electronic', 'techno', 'house', 'downtempo'],
-  ['electronic', 'drum and bass', 'dubstep'],
-  ['hardstyle', 'hardcore', 'techno'],
-  ['rock', 'alternative rock', 'grunge', 'indie rock'],
-  ['post punk', 'indie rock', 'shoegaze'],
-  ['metal', 'metalcore', 'nu metal', 'hardcore'],
-  ['alternative rock', 'nu metal', 'emo'],
-  ['punk', 'post punk', 'emo', 'hardcore'],
-  ['pop', 'dream pop', 'indie rock'],
-  ['pop', 'soul', 'rnb'],
-  ['folk', 'acoustic', 'country'],
-  ['classical', 'acoustic', 'ambient'],
-  ['reggae', 'soul', 'hip hop'],
-];
+import { isWaveRework } from '../../../shared/utils/waveTrackMetadata.ts';
+import { selectStyles } from './waveStyleSelection.ts';
 
 export function waveModePlan(
   mood: WaveMood,
   genres: readonly string[],
   seeds: readonly Track[],
   artists: readonly string[],
+  measurements: readonly [string, number][] = [],
+  styleBias: readonly [string, number][] = [],
+  exposed: readonly Track[] = [],
 ) {
   const personal = seeds.filter(
     (track) => track.waveSeedWeight === 2 || track.waveSeedWeight === 0.25,
@@ -43,50 +26,57 @@ export function waveModePlan(
   const familiar = new Set(artists.map(normalizeWaveArtist));
   const identify = createWaveSongIdentifier(artists);
   const isNewArtist = (track: Track) => !identify(track).artists.some((key) => familiar.has(key));
-  const styles = new Set([
-    ...genres,
-    ...personal.flatMap((track) => [...waveMusicProfile(track).styles]),
-  ]);
-  // Use successful listening as a fallback for a library without classified saves.
-  if (!styles.size)
-    for (const track of seeds)
-      for (const style of waveMusicProfile(track).styles) styles.add(style);
-  const nearby = new Set<string>();
-  for (const style of styles) {
-    for (const family of families) {
-      if (family.includes(style))
-        for (const next of family) if (!styles.has(next)) nearby.add(next);
-    }
-  }
+  const {
+    styles,
+    nearby,
+    queries,
+    preferred,
+    reserve: additional,
+  } = selectStyles(mood, genres, seeds, styleBias, exposed);
+  const alternatives =
+    mood === 'energy' || mood === 'chill'
+      ? additional.filter((key) => !styles.size || nearby.has(key) || styles.has(key)).slice(0, 1)
+      : [];
   const directed = mood === 'chill' || mood === 'energy';
+  const savedRecordings = new Set(personal.map(recordingKey));
+  const measured = new Map(measurements);
+  const withMeasurement = (track: Track): Track => {
+    const energy = measured.get(waveExclusionKey(track.id));
+    return energy === track.waveMeasuredEnergy ? track : { ...track, waveMeasuredEnergy: energy };
+  };
+  // Keep the search intent separate from tags, including when a radio found the same ID.
+  const targeted = new Set<string>();
+  const target = (tracks: readonly Track[]) => {
+    if (directed) for (const track of tracks) targeted.add(String(track.id));
+  };
   const matches = (energy: number) => (mood === 'chill' ? energy < 0 : energy > 0);
-  const preferred = [...styles].filter(
-    (style) => !directed || matches(waveMusicProfile({ genre: style }).energy),
-  );
-  const base = shuffled(preferred.slice(0, 8));
-  if (mood === 'energy' && !base.length) {
-    // When the profile contains no active style, prefer its nearest energetic neighbours.
-    base.push(
-      ...shuffled([...nearby].filter((style) => waveMusicProfile({ genre: style }).energy > 0)),
+  function unrelatedStyle(track: Track) {
+    if (!directed || !styles.size || savedRecordings.has(recordingKey(track))) return false;
+    const tags = [...waveMusicProfile(track).styles];
+    // An uploader's rework must have its own genre evidence. Keep original
+    // songs by genre-spanning artists available for scoring.
+    return (
+      isWaveRework(track) &&
+      !isNewArtist(track) &&
+      tags.length > 0 &&
+      !tags.some((key) => styles.has(key) || nearby.has(key))
     );
-    if (!base.length) base.push('phonk', 'metal');
   }
-  const related = shuffled([...nearby].slice(0, 12));
-  const queries =
-    mood === 'discover' && related.length
-      ? related.slice(0, 2)
-      : mood === 'mix' && related.length
-        ? [base[0], related[0]].filter(Boolean)
-        : base.slice(0, 2);
   function group(track: Track): NonNullable<Track['waveModeGroup']> {
-    if (own(track, undefined, true) >= 0) return 'library';
+    if (directed && moodConfidence(track) < 2) return 'unknown';
+    if (directed ? savedRecordings.has(recordingKey(track)) : own(track, undefined, true) >= 0)
+      return 'library';
     const profile = waveMusicProfile(track);
     const tags = [...profile.styles];
     if (directed) {
       if (!matches(profile.energy)) return 'unknown';
-      return !preferred.length || tags.some((style) => preferred.includes(style))
-        ? 'same'
-        : 'nearby';
+      if (tags.some((style) => preferred.includes(style) || queries.includes(style))) return 'same';
+      if (unrelatedStyle(track)) return 'outside';
+      if (
+        tags.some((style) => styles.has(style) || nearby.has(style) || alternatives.includes(style))
+      )
+        return 'nearby';
+      return tags.length && styles.size ? 'outside' : 'nearby';
     }
     if (!isNewArtist(track)) return 'familiar';
     if (!styles.size || !tags.length) return 'unknown';
@@ -103,9 +93,15 @@ export function waveModePlan(
     if (tags.some((style) => nearby.has(style))) return 'nearby';
     return 'outside';
   }
-  function energyConfidence(track: Track): number {
+  function moodConfidence(track: Track): number {
     const profile = waveMusicProfile(track);
-    if (profile.energy <= 0) return 0;
+    if (!matches(profile.energy)) return 0;
+    if (
+      track.waveMeasuredEnergy !== undefined &&
+      (track.waveMeasuredEnergy >= 0.72 || track.waveMeasuredEnergy <= 0.44)
+    )
+      return 2;
+    if (mood === 'chill') return track.waveMetadataScope === 'artist' ? 1 : 2;
     const metadata = [track.genre, ...(track.tags || [])].join(' ').toLowerCase();
     if (
       /(?:^|[^\p{L}])(?:ballad|ballads|soft|mellow|slow|sleep|calm|acoustic|chill|ambient|downtempo|lo[ -]?fi|relax|melancholic|баллада|баллады|акустика|спокойное|эмбиент)(?=$|[^\p{L}])/u.test(
@@ -122,6 +118,33 @@ export function waveModePlan(
     if (track.waveMetadataScope === 'artist') return 1;
     return 2;
   }
-  return { personal, queries, group, directed, matches, isNewArtist, energyConfidence };
+  function reserve(track: Track): boolean {
+    if (!targeted.has(String(track.id))) return false;
+    const profile = waveMusicProfile(track);
+    if (profile.conflicting) return false;
+    if (profile.energy !== 0) return moodConfidence(track) === 1;
+    // Conflicting classifications are not missing metadata.
+    const labels = [track.genre, ...(track.tags ?? [])].filter(Boolean);
+    return (
+      mood !== 'energy' ||
+      !/\b(ballads?|soft|mellow|slow|acoustic|melancholic)\b|баллад|акустик/i.test(labels.join(' '))
+    );
+  }
+  return {
+    personal,
+    queries,
+    additional,
+    unclassified: styles.size === 0,
+    unrelatedStyle,
+    alternatives,
+    group,
+    directed,
+    matches,
+    isNewArtist,
+    moodConfidence,
+    target,
+    reserve,
+    withMeasurement,
+  };
 }
 export type WaveModePlan = ReturnType<typeof waveModePlan>;

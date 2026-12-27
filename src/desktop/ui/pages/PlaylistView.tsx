@@ -290,7 +290,7 @@ function PlaylistContent({
           </span>
           <h1
             title={playlistName}
-            className="text-xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight truncate"
+            className="text-xl sm:text-[28px] font-semibold text-slate-900 dark:text-white tracking-tight truncate"
           >
             {playlistName}
           </h1>
@@ -303,7 +303,7 @@ function PlaylistContent({
             <button
               onClick={handlePlayAll}
               disabled={filteredTracks.length === 0}
-              className="flex items-center gap-2 px-4 py-2.5 sm:px-6 sm:py-3 rounded-full bg-soso-brand hover:bg-soso-brand-light text-black font-bold text-xs sm:text-sm shadow-xl shadow-soso-brand/20 transition-all hover:scale-105 active:scale-95 disabled:opacity-40"
+              className="flex items-center gap-2 px-4 py-2.5 sm:px-6 sm:py-3 rounded-full bg-soso-brand hover:bg-soso-brand-light text-black font-bold text-xs sm:text-sm shadow-xl transition-ui active:scale-95 disabled:opacity-40"
             >
               <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
               <span>{t('Воспроизвести')}</span>
@@ -314,7 +314,7 @@ function PlaylistContent({
                 <button
                   type="button"
                   onClick={() => setIsAddTrackModalOpen(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-full bg-slate-200/80 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-semibold border border-slate-300 dark:border-zinc-700 transition-all hover:scale-105 active:scale-95 shadow-xs"
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-full bg-slate-200/80 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-semibold border border-slate-300 dark:border-zinc-700 transition-ui active:scale-95 shadow-xs"
                   title={t('Найти и добавить треки в этот плейлист')}
                 >
                   <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-soso-brand" />
@@ -471,7 +471,7 @@ function PlaylistContent({
                 <button
                   type="button"
                   onClick={() => setIsAddTrackModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-soso-brand text-black font-bold text-xs shadow-lg shadow-soso-brand/20 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-soso-brand text-black font-bold text-xs shadow-lg transition-ui active:scale-95 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{t('Найти и добавить треки')}</span>

@@ -1,3 +1,4 @@
+import { rankSuggestions } from '../../../shared/utils/catalogRanking';
 import { useLocale } from '../../../shared/i18n/useLocale';
 import { t } from '../../../shared/i18n/locale';
 import React, { useState, useEffect, useRef, useMemo, useId } from 'react';
@@ -123,6 +124,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       add({ kind: 'track', item, hasQueueAction: Boolean(item.track && onPlayNext) });
       if (item.track && onPlayNext) add({ kind: 'next', item });
     };
+    const local = new Set<AutocompleteSuggestion>();
     if (localQuery.length >= 2) {
       const lowerQuery = localQuery.toLocaleLowerCase();
       const fromHistory: Track[] = recentTracks
@@ -142,7 +144,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
       for (const track of [...fromLibrary, ...fromHistory]) {
         const trackSource = detectTrackSource(track);
         if (source !== 'all' && source !== trackSource) continue;
-        addTrack({
+        local.add({
           id: track.id,
           title: track.title,
           artist: track.artist.name,
@@ -152,7 +154,14 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         });
       }
     }
-    for (const item of suggestions) {
+    const ranked = local.size
+      ? rankSuggestions(localQuery, [...local, ...suggestions], {}, local)
+      : suggestions;
+    for (const item of ranked) {
+      if (local.has(item)) {
+        addTrack(item);
+        continue;
+      }
       if (item.type === 'album') {
         const album = albumSuggestions.find(
           (candidate) => candidate.id === item.id && candidate.source === item.source,
@@ -440,7 +449,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
             setIsPopupOpen(true);
             loadHistory();
           }}
-          placeholder={t('Что хотите послушать? (трек, артист, альбом...)')}
+          placeholder={t('Трек, исполнитель или альбом')}
           className="w-full pl-10 pr-10 py-2.5 soso-search-input text-sm placeholder-slate-400 dark:placeholder-zinc-400 shadow-xs"
         />
 
@@ -467,7 +476,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           {/* Autocomplete Suggestions */}
           {suggestionsOpen && (
             <div className="p-2">
-              <div className="px-3 py-1 text-[11px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">
+              <div className="px-3 py-1 text-[11px] font-bold text-slate-400 dark:text-zinc-500">
                 {t('Подсказки')}
               </div>
               <SearchSuggestionsList
@@ -483,7 +492,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           {historyOpen && (
             <div className="p-2">
               <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-100 dark:border-zinc-800">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-400 dark:text-zinc-500">
                   <History className="w-3.5 h-3.5" />
                   <span>{t('История поиска')}</span>
                 </div>

@@ -91,7 +91,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
         <div className="space-y-2 max-w-sm">
           <h3
             id={titleId}
-            className="text-lg font-black text-slate-900 dark:text-white tracking-tight"
+            className="text-lg font-semibold text-slate-900 dark:text-white tracking-tight"
           >
             {title}
           </h3>
@@ -126,7 +126,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
             type="button"
             disabled={isConfirming}
             onClick={handleConfirm}
-            className="flex-1 py-2.5 px-4 rounded-xl text-sm font-bold text-white bg-rose-600 hover:bg-rose-500 shadow-lg shadow-rose-600/25 transition-all hover:scale-102 disabled:opacity-50"
+            className="flex-1 py-2.5 px-4 rounded-xl text-sm font-bold text-white bg-rose-600 hover:bg-rose-500 shadow-lg transition-ui disabled:opacity-50"
           >
             {isConfirming ? t('Удаление...') : confirmText}
           </button>

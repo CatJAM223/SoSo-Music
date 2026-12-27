@@ -53,8 +53,8 @@ test('Playback logs redact credentials in messages, nested metadata and signed U
       trackId: 'yt_recording',
     },
   );
-  const emitted = JSON.stringify(forwarded),
-    recent = RendererLogger.getRecentLogs().at(-1);
+  const emitted = JSON.stringify(forwarded);
+  const recent = JSON.stringify(console.warn.mock.calls.at(-1).arguments);
   for (const secret of [
     'url-secret',
     'cookie-secret',
@@ -105,15 +105,13 @@ test('Main logging batches 100 provider events into one append and flushes error
   assert.match(fs.readFileSync(logPath, 'utf8'), /Wave:Failure/);
 });
 
-test('Main log batches have a byte cap and retain the newest bounded recent history', (t) => {
+test('Main log batches have a byte cap and release pending lines after flush', (t) => {
   const logPath = mainFixture(t);
   for (let i = 0; i < 500; i++) MainLogger.debug('[Wave:Candidate] ' + i + ' ' + 'x'.repeat(1990));
   assert.ok(MainLogger.pendingBytes < 64 * 1024);
-  assert.equal(MainLogger.getRecentLogs(500).length, 150);
-  assert.deepEqual(MainLogger.getRecentLogs(0), []);
-  assert.deepEqual(MainLogger.getRecentLogs(-1), []);
-  assert.equal(MainLogger.getRecentLogs(NaN).length, 50);
   MainLogger.flush();
+  assert.deepEqual(MainLogger.pendingLines, []);
+  assert.equal(MainLogger.pendingBytes, 0);
   assert.ok(fs.statSync(logPath).size < 1100000);
 });
 
@@ -161,12 +159,49 @@ test('Packaged logger writes only to user data and flushes remaining events on p
   };
   const logger = vm.runInNewContext(source + '\nPlaybackLogger;', context);
   logger.useProfile(userData);
+  logger.debug('[YouTubeMusic:AccountTV] private-id', { direct: 23, cipher: 0 });
+  logger.debug('[YouTubeMusic:AccountTV]', { reason: 'direct-fallback' });
+  logger.warn('[YouTubeMusic:Account]', { reason: 'no-supported-audio' });
+  logger.debug('[YouTubeMusic:AccountTV]', {
+    direct: -1,
+    cipher: 'private-key',
+    reason: 'private-id',
+  });
   logger.info('[Wave:Start] private-title HTTP 403 after 525ms', {
     artist: 'private-artist',
     trackId: 'private-id',
     arbitrary: 'private-value',
     delivery: 'hls',
   });
+  logger.info('[Wave:Batch]', {
+    mood: 'chill',
+    reason: 'refill',
+    status: 'ready',
+    source: 'all',
+    fetched: 6,
+    accepted: 5,
+    youtube: 2,
+    soundcloud: 3,
+    reserve: 2,
+    elapsedMs: 456,
+    artist: 'private-artist',
+  });
+  logger.info('[Wave:Batch]', { mood: 'private-input', reason: 'private-input', reserve: -1 });
+  for (const event of ['selected', 'started'])
+    logger.info('[Wave:Quality]', {
+      event,
+      schema: 1,
+      ranker: 'rust-sequence-v5',
+      mood: 'chill',
+      method: 'genre',
+      recommendationId: 'private-recommendation',
+      recordingId: 'private-recording',
+      episodeId: 'private-episode',
+      artistKey: 'private-name',
+      firstStartMs: 1234,
+      artist: 'private-credit',
+      extra: 'private-extra',
+    });
   logger.info('[Playback:Quality]', {
     event: 'playback-outcome',
     outcome: 'started',
@@ -179,8 +214,25 @@ test('Packaged logger writes only to user data and flushes remaining events on p
   onQuit();
   const file = path.join(userData, 'logs', 'playback.log');
   const saved = fs.readFileSync(file, 'utf8');
+  assert.match(saved, /\[YouTubeMusic:AccountTV\] direct=23 cipher=0/);
+  assert.match(saved, /\[YouTubeMusic:AccountTV\] reason=direct-fallback/);
+  assert.match(saved, /\[YouTubeMusic:Account\] reason=no-supported-audio/);
+  assert.doesNotMatch(saved, /direct=-1/);
   assert.match(saved, /\[Wave:Start\] http=403 elapsedMs=525 delivery=hls/);
-  assert.doesNotMatch(saved + logger.getRecentLogs().join(''), /private-/);
+  assert.match(
+    saved,
+    /\[Wave:Batch\] source=all reason=refill mood=chill status=ready fetched=6 accepted=5 youtube=2 soundcloud=3 reserve=2 elapsedMs=456/,
+  );
+  assert.doesNotMatch(saved, /reserve=-1/);
+  assert.doesNotMatch(saved, /private-/);
+  const waveRows = saved
+    .split('\n')
+    .filter((line) => line.includes('[Wave:Quality] | '))
+    .map((line) => JSON.parse(line.split(' | ')[1]));
+  assert.equal(waveRows.length, 2);
+  assert.ok(waveRows[0].episodeId);
+  assert.equal(waveRows[0].episodeId, waveRows[1].episodeId);
+  assert.equal(waveRows[1].firstStartMs, 1234);
   const quality = JSON.parse(saved.split('[Playback:Quality] | ')[1]);
   assert.equal(quality.event, 'playback-outcome');
   assert.equal(quality.elapsedMs, 503);

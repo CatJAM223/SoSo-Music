@@ -1,5 +1,15 @@
 # Changelog
 
+### [5.1.1] — 2026-12-27
+
+[Подробное описание на русском](docs/releases/v5.1.1.md) · [Compare with v5.1.0](https://github.com/CatJAM223/SoSo-Music/compare/v5.1.0...v5.1.1)
+
+- My Wave adjusts the balance between familiar recordings, new songs by familiar artists and new artists. Recent skips influence each mode separately. Refreshing recommendations preserves manually queued tracks.
+- Energy and Chill check whether tracks match the selected mood and look for additional candidates when genre tags are missing.
+- Search suggestions and the home page use local listening preferences. Genre pages draw on more YouTube Music results.
+- Enable **Download tracks when liked** in Settings → Data to save newly liked songs for offline listening. The option is off by default.
+- Retry failed library and genre requests from the page. Empty collections and loading errors now have separate messages.
+
 ### [5.1.0] — 2026-12-18
 
 [Подробное описание на русском](docs/releases/v5.1.0.md) · [Compare with v5.0.0](https://github.com/CatJAM223/SoSo-Music/compare/v5.0.0...v5.1.0)

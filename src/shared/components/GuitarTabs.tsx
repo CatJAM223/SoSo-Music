@@ -41,7 +41,7 @@ export function GuitarTabs({
             <button
               type="button"
               onClick={onBack}
-              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 hover:text-white font-bold text-xs transition-all mr-1 border border-white/15"
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 hover:text-white font-bold text-xs transition-ui mr-1 border border-white/15"
             >
               {t('← К аккордам')}
             </button>
@@ -51,7 +51,7 @@ export function GuitarTabs({
               <button
                 type="button"
                 onClick={() => onPreference('chords')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-ui ${
                   guitarPreference === 'chords'
                     ? 'bg-white/20 text-white shadow-xs'
                     : 'text-zinc-400 hover:text-white'
@@ -62,7 +62,7 @@ export function GuitarTabs({
               <button
                 type="button"
                 onClick={() => onPreference('tabs')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-ui ${
                   guitarPreference === 'tabs'
                     ? 'bg-[#1877F2] text-white shadow-xs'
                     : 'text-zinc-400 hover:text-white'
@@ -83,7 +83,7 @@ export function GuitarTabs({
                     setSelectedTrackIndex(idx);
                     setIsTabIframeLoading(true);
                   }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all border ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-ui border ${
                     idx === selectedTrackIndex
                       ? 'bg-[#1877F2] text-white border-[#1877F2] shadow-xs'
                       : 'bg-white/5 hover:bg-white/10 text-zinc-300 border-white/5'
@@ -108,7 +108,7 @@ export function GuitarTabs({
             <button
               type="button"
               onClick={() => setTabDisplayMode('player')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-ui ${
                 tabDisplayMode === 'player'
                   ? 'bg-[#1877F2] text-white shadow-xs'
                   : 'text-zinc-400 hover:text-white'
@@ -119,7 +119,7 @@ export function GuitarTabs({
             <button
               type="button"
               onClick={() => setTabDisplayMode('tracks')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-ui ${
                 tabDisplayMode === 'tracks'
                   ? 'bg-[#1877F2] text-white shadow-xs'
                   : 'text-zinc-400 hover:text-white'
@@ -141,7 +141,7 @@ export function GuitarTabs({
                 }
               }}
               title={t('Открыть на сайте Songsterr в отдельном окне браузера')}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white font-bold transition-all border border-white/10 active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white font-bold transition-ui border border-white/10 active:scale-95"
             >
               <span>{t('В браузере')}</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -177,7 +177,7 @@ export function GuitarTabs({
             {/* Track Header Card */}
             <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 shadow-xl flex items-center justify-between">
               <div>
-                <h3 className="text-lg font-black text-white">{songsterrData?.title}</h3>
+                <h3 className="text-lg font-semibold text-white">{songsterrData?.title}</h3>
                 <p className="text-sm text-zinc-400">{songsterrData?.artist}</p>
               </div>
               {songsterrData?.hasPlayer && (
@@ -205,7 +205,7 @@ export function GuitarTabs({
                         setTabDisplayMode('player');
                         setIsTabIframeLoading(true);
                       }}
-                      className={`p-3.5 rounded-xl text-left transition-all border flex flex-col justify-between gap-1.5 ${
+                      className={`p-3.5 rounded-xl text-left transition-ui border flex flex-col justify-between gap-1.5 ${
                         isSelected
                           ? 'bg-[#1877F2]/20 border-[#1877F2]/50 shadow-lg shadow-[#1877F2]/10 ring-1 ring-[#1877F2]/40'
                           : 'bg-white/[0.02] hover:bg-white/[0.05] border-white/5 text-zinc-300'
@@ -247,7 +247,7 @@ export function GuitarTabs({
                     setTabDisplayMode('player');
                     setIsTabIframeLoading(true);
                   }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs transition-all shadow-lg shadow-blue-600/40 active:scale-95"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs transition-ui shadow-lg active:scale-95"
                 >
                   <Guitar className="w-4 h-4" />
                   <span>{t('Открыть интерактивный плеер')}</span>
@@ -262,7 +262,7 @@ export function GuitarTabs({
                         window.open(songsterrData.songsterrUrl, '_blank');
                       }
                     }}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-all border border-white/10 active:scale-95"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-ui border border-white/10 active:scale-95"
                   >
                     <ExternalLink className="w-4 h-4" />
                     <span>{t('В браузере')}</span>

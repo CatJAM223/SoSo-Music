@@ -17,6 +17,43 @@ export function validateWaveContext(value: unknown): void {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new TypeError('Invalid wave context');
   const context = value as Record<string, unknown>;
+  if (context.opening !== undefined && typeof context.opening !== 'boolean')
+    throw new TypeError('Invalid wave opening');
+  const energy = context.measuredEnergy;
+  const styles = context.styleBias;
+  if (
+    styles !== undefined &&
+    (!Array.isArray(styles) ||
+      styles.length > 64 ||
+      styles.some(
+        (row) =>
+          !Array.isArray(row) ||
+          row.length !== 2 ||
+          typeof row[0] !== 'string' ||
+          !/^[a-z ]{1,40}$/.test(row[0]) ||
+          !Number.isFinite(row[1]) ||
+          row[1] < -2 ||
+          row[1] > 1.001,
+      ))
+  )
+    throw new TypeError('Invalid wave style bias');
+  if (
+    energy !== undefined &&
+    (!Array.isArray(energy) ||
+      energy.length > 256 ||
+      energy.some(
+        (row) =>
+          !Array.isArray(row) ||
+          row.length !== 2 ||
+          typeof row[0] !== 'string' ||
+          !row[0].length ||
+          row[0].length > 128 ||
+          !Number.isFinite(row[1]) ||
+          row[1] < 0 ||
+          row[1] > 1,
+      ))
+  )
+    throw new TypeError('Invalid wave measurements');
   const mixSeed = context.mixSeedId;
   if (
     mixSeed !== undefined &&

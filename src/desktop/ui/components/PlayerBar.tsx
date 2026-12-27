@@ -373,7 +373,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                     {activeTrack.title}
                   </p>
                   {isSnippetPlaying && (
-                    <span className="bg-purple-600/90 text-[10px] text-white font-bold px-2 py-0.5 rounded-full tracking-wider shrink-0 shadow-xs">
+                    <span className="bg-soso-brand/10 text-xs text-soso-brand font-medium px-2 py-0.5 rounded-md shrink-0">
                       {t('СНИППЕТ')}
                     </span>
                   )}
@@ -432,7 +432,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                     ? t('Убрать отметку «Не нравится»')
                     : t('Не нравится (Пропустить и не рекомендовать)')
                 }
-                className={`p-2 rounded-xl transition-all duration-150 active:scale-95 shrink-0 ${
+                className={`p-2 rounded-xl transition-ui duration-150 active:scale-95 shrink-0 ${
                   isDisliked
                     ? 'text-amber-500 hover:text-amber-400'
                     : 'text-slate-400/70 dark:text-zinc-500 hover:text-rose-500 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-zinc-800/60'
@@ -446,7 +446,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                   onClick={() => activeTrack && onOpenAddToPlaylist(activeTrack)}
                   aria-label={t('Добавить в плейлист')}
                   title={t('Добавить в плейлист')}
-                  className="p-2 rounded-xl transition-all duration-150 active:scale-95 shrink-0 text-slate-400 dark:text-zinc-400 hover:text-soso-brand hover:bg-slate-100 dark:hover:bg-zinc-800/60"
+                  className="p-2 rounded-xl transition-ui duration-150 active:scale-95 shrink-0 text-slate-400 dark:text-zinc-400 hover:text-soso-brand hover:bg-slate-100 dark:hover:bg-zinc-800/60"
                 >
                   <Plus className="w-5 h-5" />
                 </button>
@@ -463,7 +463,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             </div>
           </>
         ) : (
-          <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-zinc-500">
+          <div className="flex items-center gap-3 text-xs text-[color:var(--text-secondary)]">
             <div className="w-14 h-14 rounded-xl overflow-hidden bg-slate-100 dark:bg-zinc-800/40 flex items-center justify-center shrink-0 border border-slate-200/50 dark:border-zinc-800/50">
               <img
                 src={appLogo}
@@ -471,7 +471,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 className="w-8 h-8 object-cover opacity-40 grayscale"
               />
             </div>
-            <span>{t('Выберите трек для воспроизведения')}</span>
+            <span>{t('Выберите трек')}</span>
           </div>
         )}
       </div>
@@ -516,9 +516,9 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             }
             className={`soso-transport-play group relative w-11 h-11 rounded-full flex items-center justify-center shadow-md ${
               isPlaying || isSnippetPlaying
-                ? 'bg-soso-brand text-black hover:bg-soso-brand-light shadow-soso-brand/30'
+                ? 'bg-soso-brand text-black hover:bg-soso-brand-light'
                 : 'bg-slate-900 dark:bg-white text-white dark:text-black hover:bg-slate-800 dark:hover:bg-zinc-200'
-            } disabled:opacity-40 disabled:hover:scale-100`}
+            } disabled:opacity-40`}
           >
             <span
               key={isLoadingTrack ? 'loading' : isPlaying || isSnippetPlaying ? 'pause' : 'play'}
@@ -611,17 +611,17 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                         ? t('Поиск текста песни...')
                         : t('Текст песни (Караоке недоступно)')
               }
-              className={`p-2 rounded-xl transition-all duration-200 ${
+              className={`p-2 rounded-xl transition-ui duration-200 ${
                 isLyricsOpen
                   ? hasChords && !hasLyrics
                     ? 'bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/40 shadow-xs'
                     : hasLyrics
-                      ? 'bg-soso-brand/20 text-soso-brand ring-1 ring-soso-brand/40 shadow-xs drop-shadow-[0_0_8px_rgba(245,158,11,0.4)]'
+                      ? 'bg-soso-brand/20 text-soso-brand ring-1 ring-soso-brand/40 shadow-xs'
                       : 'bg-slate-200/80 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                   : hasLyrics || hasChords
                     ? hasChords && !hasLyrics
-                      ? 'text-amber-400 hover:bg-slate-100 dark:hover:bg-zinc-800 drop-shadow-[0_0_6px_rgba(245,158,11,0.35)]'
-                      : 'text-soso-brand hover:text-soso-brand-light hover:bg-slate-100 dark:hover:bg-zinc-800 drop-shadow-[0_0_8px_rgba(245,158,11,0.4)]'
+                      ? 'text-amber-400 hover:bg-slate-100 dark:hover:bg-zinc-800'
+                      : 'text-soso-brand hover:text-soso-brand-light hover:bg-slate-100 dark:hover:bg-zinc-800'
                     : 'text-slate-400/40 dark:text-zinc-600 hover:text-slate-600 dark:hover:text-zinc-400 hover:bg-slate-100/60 dark:hover:bg-zinc-800/40'
               }`}
             >
@@ -705,7 +705,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                 %
               </output>
             )}
-            <div className="relative w-full h-1.5 bg-slate-200 dark:bg-zinc-700 rounded-full overflow-hidden group-hover/vol:h-2 transition-all shadow-inner pointer-events-none">
+            <div className="relative w-full h-1.5 bg-slate-200 dark:bg-zinc-700 rounded-full overflow-hidden group-hover/vol:scale-y-125 transition-transform shadow-inner pointer-events-none">
               <div
                 className="h-full bg-soso-brand rounded-full shadow-xs"
                 style={{ width: `${volumePercent}%` }}

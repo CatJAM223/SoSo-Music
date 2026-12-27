@@ -65,6 +65,8 @@ export interface Track {
   waveSeedWeight?: number;
   /** Artist-wide tags are weaker evidence than track classification. */
   waveMetadataScope?: 'track' | 'artist';
+  /** Local measurement for this upload. Never inferred from search terms. */
+  waveMeasuredEnergy?: number;
   /** Ephemeral relevance within a provider song radio, normalized to 0..1. */
   waveRadioScore?: number;
   /** Library genre affinity carried to renderer queue refinement, bounded to -2..6. */
@@ -88,6 +90,9 @@ export interface StreamResolveOptions {
 
 /** Small, serializable listening context for recommendation retrieval. */
 export interface WaveBatchContext extends WaveSearchOptions {
+  opening?: boolean;
+  measuredEnergy?: [string, number][];
+  styleBias?: [string, number][];
   tasteTracks?: Track[];
   /** Providers allowed for this wave, independent of its mood. */
   source?: MusicSource;
@@ -562,7 +567,7 @@ export interface DesktopAPI {
   onYouTubeAccountConnected?: (callback: () => void) => () => void;
   onYouTubeAccountChanged?: (callback: (status: YouTubeAccountStatus) => void) => () => void;
   readExternalPlaylist: (url: string) => Promise<PlaylistReadResult>;
-  readVkPlaylistInWindow?: (url: string) => Promise<PlaylistReadResult>;
+  readVkPlaylistInWindow: (url: string) => Promise<PlaylistReadResult>;
   cancelVkPlaylistRead?: () => Promise<void>;
   // Window controls
   minimizeWindow: () => Promise<void>;
@@ -659,7 +664,6 @@ export interface DesktopAPI {
 
   // Diagnostics & Playback Logger
   logPlaybackEvent?: (level: string, message: string, meta?: unknown) => void;
-  getRecentPlaybackLogs?: (limit?: number) => Promise<string[]>;
   openLogFile?: () => Promise<{ success: boolean; filePath?: string; error?: string }>;
 
   // Lyrics, Chords & Songsterr Tabs API
@@ -750,7 +754,7 @@ export interface DesktopAPI {
   respondLanImport?: (id: string, accepted: boolean) => Promise<boolean>;
   onLanImportRequest?: (callback: (request: LanImportRequest | null) => void) => () => void;
   onLanSyncImported?: (callback: () => void) => () => void;
-  importDatabase: (jsonText?: string) => Promise<DatabaseImportResult>;
+  importDatabase: () => Promise<DatabaseImportResult>;
 
   // Video Wallpaper (Desktop custom themes)
   selectWallpaperVideo?: () => Promise<{

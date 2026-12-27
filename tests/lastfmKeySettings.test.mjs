@@ -11,6 +11,32 @@ import { registerLibraryTasteHandlers } from '../src/desktop/main/ipc/libraryTas
 import { setDesktopFetch } from '../src/desktop/main/services/desktopFetch.ts';
 const key = 'a'.repeat(32);
 
+test('Last.fm code 33 pauses all metadata requests until retry or key change', async (t) => {
+  let now = Date.now(),
+    calls = 0;
+  t.mock.method(Date, 'now', () => now);
+  LastFmService.configureApiKey(key);
+  setDesktopFetch(async () => {
+    calls++;
+    return Response.json({ error: 33 }, { status: 403 });
+  });
+  t.after(() => {
+    LastFmService.configureApiKey('');
+    setDesktopFetch(null);
+  });
+  assert.deepEqual(await LastFmService.getGenreTracks('ambient'), []);
+  assert.equal(LastFmService.hasApiKey(), true);
+  assert.equal(LastFmService.metadataAvailable(), false);
+  await assert.rejects(LastFmService.getTopTags('Singer', 'Song'), /33/);
+  await LastFmService.getSimilarArtists('Vocalist', 3);
+  assert.equal(calls, 1);
+  now += 30 * 60 * 1000;
+  await LastFmService.getGenreTracks('jazz');
+  assert.equal(calls, 2);
+  LastFmService.configureApiKey('b'.repeat(32));
+  assert.equal(LastFmService.metadataAvailable(), true);
+});
+
 test('Windows key storage migrates legacy data atomically, rejects corruption and supports deletion', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'soso-lastfm-key-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

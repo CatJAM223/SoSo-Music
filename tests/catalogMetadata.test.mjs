@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { extractAlbumFromFlexColumns } from '../src/shared/services/parsers/youtubeMusicParser.ts';
 import { cleanAlbumTitle } from '../src/shared/utils/albumMetadata.ts';
 import { likedTrackToTrack } from '../src/shared/utils/libraryTrack.ts';
-import { getGenreArtists, loadGenreCatalog } from '../src/shared/services/genreCatalog.ts';
+import { loadGenreCatalog } from '../src/shared/services/genreCatalog.ts';
 
 const column = (runs) => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs } } });
 const artistRun = {
@@ -80,8 +80,8 @@ test('Library picker retains source, recording ID and release ID while cleaning 
 test('Genre artist pools generate a substantial YouTube selection with bounded requests and diverse ordering', async () => {
   let active = 0;
   let maxActive = 0;
-  const artists = getGenreArtists(8);
-  assert.equal(artists.length, 6);
+  const artists = Array.from({ length: 6 }, (_, i) => 'New band ' + i);
+  let calls = 0;
   const result = await loadGenreCatalog(8, 'youtube', {
     soundcloud: async () => {
       assert.fail('YouTube selection must be independent');
@@ -91,8 +91,19 @@ test('Genre artist pools generate a substantial YouTube selection with bounded r
       maxActive = Math.max(active, maxActive);
       await new Promise((resolve) => setImmediate(resolve));
       active--;
-      const artist = artists.find((name) => query === name);
-      if (!artist) return { data: [] };
+      calls++;
+      const artist = artists.find((name) => query.startsWith(name + ' '));
+      if (!artist)
+        return {
+          data: artists.map((name, i) => ({
+            id: 'lead' + i,
+            artist: { name },
+            title: 'Lead',
+            source: 'youtube',
+            genre: 'alternative rock',
+            duration: 180,
+          })),
+        };
       return {
         data: [
           {
@@ -120,7 +131,8 @@ test('Genre artist pools generate a substantial YouTube selection with bounded r
       };
     },
   });
-  assert.equal(result.data.length, 30);
+  assert.equal(result.data.length, 31);
+  assert.equal(calls, 8);
   assert.ok(maxActive <= 3);
   assert.deepEqual(
     result.data.slice(0, 6).map((track) => track.artist.name),
@@ -132,6 +144,7 @@ test('Genre artist pools generate a substantial YouTube selection with bounded r
 test('Mixed genres remove duplicate songs across services and survive a single artist query failing', async () => {
   const song = {
     id: 'sc-song',
+    genre: 'alternative rock',
     title: 'Creep',
     artist: { name: 'Radiohead' },
     source: 'soundcloud',
@@ -140,9 +153,12 @@ test('Mixed genres remove duplicate songs across services and survive a single a
   const result = await loadGenreCatalog(8, 'all', {
     soundcloud: async () => ({ data: [song] }),
     youtube: async (query) => {
-      if (query === 'Muse') throw new Error('One query failed');
+      if (query === 'alt rock') throw new Error('One query failed');
       return {
-        data: query.startsWith('Radiohead') ? [{ ...song, id: 'yt-song', source: 'youtube' }] : [],
+        data:
+          query === 'alternative rock' || query.startsWith('Radiohead')
+            ? [{ ...song, id: 'yt-song', source: 'youtube' }]
+            : [],
       };
     },
   });

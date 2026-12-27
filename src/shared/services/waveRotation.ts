@@ -1,9 +1,15 @@
 import type { Track, WaveMood } from '../types/index.ts';
 import { createWaveShowMatcher, readWaveArtistKeys } from '../utils/waveIdentity.ts';
 import { waveMusicProfile } from '../utils/waveMusicProfile.ts';
+import type { StyleBias } from './waveListeningBias.ts';
+import type { BeatFeatures } from '../compute/beatFeatures.ts';
 
 const day = 86400000;
-export type Feature = { bpm: number; energy: number; seconds: number };
+export type Feature = Pick<
+  NonNullable<ReturnType<BeatFeatures['read']>>,
+  'bpm' | 'energy' | 'seconds'
+> &
+  Partial<NonNullable<ReturnType<BeatFeatures['read']>>>;
 type Rating = {
   value: number;
   at: number;
@@ -13,6 +19,15 @@ type Rating = {
   repeats?: number;
 };
 export type RecordData = {
+  evidence?: {
+    revision: number;
+    at: number;
+    lastPlay?: number;
+    styles: string[];
+    plays: number[];
+    count: number;
+    explicit: boolean;
+  };
   recordingId?: string;
   features?: Feature;
   until?: number;
@@ -23,10 +38,42 @@ export type RecordData = {
 export const listeningPeriod = (stamp: number) => Math.floor(new Date(stamp).getHours() / 6);
 
 // Keep transitions a tie-breaker. Tempo estimates can be off by a factor of two.
-function transitionCost(a?: Feature, b?: Feature) {
+export function transitionCost(a?: Feature, b?: Feature) {
   if (!a || !b || !(a.seconds >= 12 && b.seconds >= 12)) return 0;
   const octaves = a.bpm > 0 && b.bpm > 0 ? Math.log2(a.bpm / b.bpm) : 0;
-  return Math.min(1, Math.abs(a.energy - b.energy) + Math.abs(octaves - Math.round(octaves)));
+  let cost = Math.abs(a.energy - b.energy) * 1.5 + Math.abs(octaves - Math.round(octaves));
+  for (const key of [
+    'bass',
+    'brightness',
+    'rhythm',
+    'mid',
+    'treble',
+    'dynamicRangeDb',
+    'instrumentalHint',
+  ] as const) {
+    const x = a[key],
+      y = b[key];
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x + y)) continue;
+    cost +=
+      Math.min(1, Math.abs(x - y) / (key === 'dynamicRangeDb' ? 24 : 1)) *
+      (key === 'instrumentalHint' ? 0.1 : 0.35);
+  }
+  return Number.isFinite(cost) ? Math.min(2, cost) : 0;
+}
+
+function listeningScore(row: RecordData, mood: WaveMood, now: number) {
+  const e = row.evidence;
+  if (!e) return 0;
+  const plays = Array.isArray(e.plays) ? e.plays.filter((t) => now >= t && now - t < 7 * day) : [];
+  const fatigue = plays.slice(2).reduce((sum, t) => sum + 1 - (now - t) / (7 * day), 0);
+  const age = (now - (e.lastPlay ?? e.at)) / day;
+  const oldFavourite =
+    mood !== 'discover' && age >= 30 && age <= 365 && e.count >= 3 && !row.ratings?.[mood]?.skips;
+  return (
+    (oldFavourite ? 1.2 : 0) +
+    (e.explicit ? 0.65 * Math.pow(0.5, Math.max(0, now - e.at) / (60 * day)) : 0) -
+    Math.min(4, fatigue * 1.35)
+  );
 }
 
 function score(
@@ -38,7 +85,7 @@ function score(
 ) {
   const r = data.ratings?.[mood];
   const affinity = r
-    ? (r.value - r.skips * 0.65) * Math.pow(0.5, Math.max(0, now - r.at) / (14 * day))
+    ? (r.value - Math.log1p(r.skips)) * Math.pow(0.5, Math.max(0, now - r.at) / (14 * day))
     : 0;
   const direction = mood === 'energy' ? 1 : mood === 'chill' ? -1 : 0;
   const energy = Number.isFinite(data.features?.energy)
@@ -61,14 +108,16 @@ export function orderWaveSlots(
   mood: WaveMood,
   previous: Track[] = [],
   openings: Track[] = [],
+  bias?: StyleBias,
 ) {
   const list = slots.map((index) => queue[index]);
   if (list.length < 2) return list;
   const period = listeningPeriod(now);
-  const history = previous.slice(-5);
+  const spacing = list.length >= 16 ? 9 : 6;
+  const history = previous.slice(-spacing);
   const context = new Set(history);
   for (const index of slots)
-    for (let i = Math.max(0, index - 5); i <= Math.min(queue.length - 1, index + 1); i++)
+    for (let i = Math.max(0, index - spacing); i <= Math.min(queue.length - 1, index + 1); i++)
       context.add(queue[i]);
   const tracks = [...context];
   const artists = readWaveArtistKeys(tracks);
@@ -87,13 +136,19 @@ export function orderWaveSlots(
       const row = read(track);
       const profile = waveMusicProfile(track);
       const age = recentStarts.get(track);
+      const weights = [...profile.styles].map((style) => bias?.styles.get(style) ?? 0);
+      const preference = Math.min(0, ...weights) * 3 + Math.max(0, ...weights) * 2;
       return [
         track,
         {
           artists: artists[i],
           features: row.features,
           styles: profile.styles,
-          score: score(row, mood, profile.energy, now, period),
+          score:
+            score(row, mood, profile.energy, now, period) +
+            listeningScore(row, mood, now) +
+            preference -
+            0.5 * transitionCost(bias?.sound, row.features),
           repeat: age === undefined ? 0 : age < 5 ? 7 : 2 * (1 - age / 40),
         },
       ];
@@ -102,13 +157,13 @@ export function orderWaveSlots(
   const chosen = new Map<number, Track>();
   for (const [i, slot] of slots.entries()) {
     const nearby = new Map<string, number>();
-    for (let gap = 5; gap > 0; gap--) {
+    for (let gap = spacing - 1; gap > 0; gap--) {
       const index = slot - gap;
       const track =
         index < 0 ? history[history.length + index] : (chosen.get(index) ?? queue[index]);
       if (track)
         for (const artist of details.get(track)!.artists)
-          nearby.set(artist, gap === 1 ? 12 : 6 - gap);
+          nearby.set(artist, gap === 1 ? 16 : spacing - gap + 1);
     }
     const last = chosen.get(slot - 1) ?? queue[slot - 1] ?? history[history.length - 1];
     const before = last && details.get(last);
@@ -118,9 +173,23 @@ export function orderWaveSlots(
       high = -Infinity;
     for (let j = i; j < Math.min(i + 16, list.length); j++) {
       const t = list[j];
-      if (t.waveModeGroup !== list[i].waveModeGroup) continue;
+      // Preserve mood evidence. Other group changes cost score instead of
+      // pinning a genre to a predetermined position.
+      const sameGroup = t.waveModeGroup === list[i].waveModeGroup;
+      if (
+        !sameGroup &&
+        (t.waveModeGroup === 'outside' ||
+          ((mood === 'energy' || mood === 'chill') && t.waveModeGroup === 'unknown'))
+      )
+        continue;
       const candidate = details.get(t)!;
       let fatigue = 0;
+      if (
+        last?.source &&
+        last.source === t.source &&
+        (chosen.get(slot - 2) ?? queue[slot - 2])?.source === t.source
+      )
+        fatigue = 2.2;
       for (const artist of candidate.artists) fatigue = Math.max(fatigue, nearby.get(artist) || 0);
       let styleBonus = 0;
       if (before && mood !== 'discover')
@@ -130,7 +199,8 @@ export function orderWaveSlots(
             break;
           }
       const rank =
-        candidate.score +
+        candidate.score -
+        (sameGroup ? 0 : 1.6) +
         styleBonus -
         transitionCost(before?.features, candidate.features) -
         (i < 5 ? candidate.repeat : 0) -
@@ -141,14 +211,8 @@ export function orderWaveSlots(
         best = j;
       }
     }
-    // Move only within the group's slots, retaining the worker's relative order.
-    const winner = list[best];
-    for (let j = best - 1; j >= i; j--)
-      if (list[j].waveModeGroup === winner.waveModeGroup) {
-        list[best] = list[j];
-        best = j;
-      }
-    list[i] = winner;
+    const [winner] = list.splice(best, 1);
+    list.splice(i, 0, winner);
     chosen.set(slot, winner);
   }
   // Greedy ranking can use up all the other artists before the end of a batch.
@@ -182,6 +246,53 @@ export function orderWaveSlots(
         list[i] = other;
         list[j] = current;
         continue repair;
+      }
+    }
+  }
+  // The worker ranks each batch separately. Spread a reserve through the
+  // remaining queue, counting the fixed prefix and never moving manual slots.
+  if (list.length >= 4 && list.every((t) => t.waveModeGroup && t.source)) {
+    const sources = new Set(list.map((t) => t.source));
+    if (sources.size === 2) {
+      const source = list[0].source;
+      const protectedTracks = queue.slice(Math.max(0, slots[0] - 5), slots[0]);
+      const total = [...protectedTracks, ...list];
+      const share = total.filter((t) => t.source === source).length / total.length;
+      let used = protectedTracks.filter((t) => t.source === source).length;
+      const last = protectedTracks.slice(-2);
+      for (let i = 0; i < list.length; i++) {
+        const preferred = (protectedTracks.length + i + 1) * share - used >= 0.5;
+        const repeat =
+          share >= 1 / 3 &&
+          share <= 2 / 3 &&
+          last.length >= 2 &&
+          last.every((t) => t.source === list[i].source);
+        if (
+          (i > 0 || protectedTracks.length) &&
+          (repeat || preferred !== (list[i].source === source))
+        ) {
+          const overlaps = (a: Track, b: Track | undefined) =>
+            b && details.get(a)!.artists.some((key) => details.get(b)?.artists.includes(key));
+          const previous = slots[i - 1] === slots[i] - 1 ? list[i - 1] : queue[slots[i] - 1];
+          for (let j = i + 1; j < Math.min(i + 24, list.length); j++) {
+            const other = list[j];
+            if (other.source === list[i].source || other.waveModeGroup === 'outside') continue;
+            if (i < 5 && details.get(other)!.repeat > details.get(list[i])!.repeat) continue;
+            if (slots[j] - slots[i] !== j - i) break;
+            const after = slots[j + 1] === slots[j] + 1 ? list[j + 1] : queue[slots[j] + 1];
+            if (
+              overlaps(other, previous) ||
+              overlaps(other, list[i]) ||
+              overlaps(list[j - 1], after)
+            )
+              continue;
+            list.splice(i, 0, ...list.splice(j, 1));
+            break;
+          }
+        }
+        used += Number(list[i].source === source);
+        last.push(list[i]);
+        if (last.length > 2) last.shift();
       }
     }
   }

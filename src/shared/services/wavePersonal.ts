@@ -3,6 +3,7 @@ import { recordingKey } from '../types/musicDomain.ts';
 import { waveExclusionKey } from '../utils/waveHistoryLimits.ts';
 import { listeningPeriod, orderWaveSlots, type Feature, type RecordData } from './waveRotation.ts';
 import { mergeWaveUpcoming } from '../utils/waveQueue.ts';
+import { createListeningBias } from './waveListeningBias.ts';
 
 const day = 86400000;
 const key = 'soso:wave:personal:v1';
@@ -28,6 +29,35 @@ export function createPersonalWave(
   clock = Date.now,
 ) {
   const entries = new Map<string, RecordData>();
+  const bias = createListeningBias(clock);
+  const unavailable = new Map<string, number>();
+  function markUnavailable(track: Track) {
+    const id = waveExclusionKey(track.id);
+    unavailable.delete(id);
+    unavailable.set(id, clock() + 15 * 60 * 1000);
+    if (unavailable.size > 100) unavailable.delete(unavailable.keys().next().value!);
+  }
+  function unavailableIds() {
+    const now = clock();
+    for (const [id, until] of unavailable) if (until <= now) unavailable.delete(id);
+    return [...unavailable.keys()];
+  }
+  function measurements(): [string, number][] {
+    const rows: [string, number][] = [];
+    for (const [id, { features }] of entries) {
+      if (
+        id.length &&
+        id.length <= 128 &&
+        features &&
+        features.seconds >= 12 &&
+        Number.isFinite(features.energy) &&
+        features.energy >= 0 &&
+        features.energy <= 1
+      )
+        rows.push([id, features.energy]);
+    }
+    return rows.slice(-256);
+  }
   const byRecording = new Map<string, Set<string>>();
   function remove(id: string) {
     const row = entries.get(id);
@@ -75,6 +105,8 @@ export function createPersonalWave(
     const id = waveExclusionKey(track.id);
     let row = entries.get(id) || {};
     for (const other of linked(track, id).ids) row = mergeRules(row, entries.get(other)!);
+    if (row.evidence && row.evidence.revision !== bias.revision())
+      return { ...row, evidence: undefined };
     return row;
   }
   let dirty = false;
@@ -121,15 +153,16 @@ export function createPersonalWave(
     if (features.seconds > (row.features?.seconds || 0)) update(track, { ...row, features });
   }
   function allowed(track: Track, mood: WaveMood, row = read(track)) {
-    if ((row.until || 0) > clock() || row.blocked?.includes(mood)) return false;
+    const now = clock();
+    if ((unavailable.get(waveExclusionKey(track.id)) || 0) > now) return false;
+    if ((row.until || 0) > now || row.blocked?.includes(mood)) return false;
     const energy = row.features?.energy;
     if (
       energy !== undefined &&
       ((mood === 'energy' && energy < 0.44) || (mood === 'chill' && energy > 0.72))
     )
       return false;
-    const rating = row.ratings?.[mood];
-    return !(rating && rating.skips >= 3 && clock() - rating.at < 14 * day);
+    return true;
   }
   function rate(
     track: Track,
@@ -164,14 +197,37 @@ export function createPersonalWave(
         kind === 'seek'
           ? old?.skips || 0
           : value < 0
-            ? 1 + (age < 21 * day ? old?.skips || 0 : 0)
+            ? 1 + (old?.skips ?? 0) * Math.pow(0.5, age / (14 * day))
             : 0,
       lastPlay: listened ? now : old?.lastPlay,
       period,
       repeats,
       at: now,
     };
-    save(track, { ...row, ratings: { ...row.ratings, [mood]: next } });
+    const evidence = kind === 'seek' ? undefined : bias.signal(track, row, mood, value, listened);
+    save(track, {
+      ...row,
+      evidence: evidence ?? row.evidence,
+      ratings: { ...row.ratings, [mood]: next },
+    });
+  }
+  function remember(track: Track, kind: 'playlist' | 'listen' | 'return', revision: number) {
+    if (revision < 0 || '__SOSO_PRIVATE_MODE__' in globalThis) return;
+    if (bias.revision() !== revision) bias.configure([], revision);
+    const row = read(track);
+    const evidence = bias.signal(
+      track,
+      row,
+      track.waveRecommendation?.mood ?? 'default',
+      1,
+      kind === 'listen' ||
+        (kind === 'return' && clock() - (row.evidence?.lastPlay ?? -Infinity) > 1000),
+    );
+    if (evidence)
+      save(track, {
+        ...row,
+        evidence: { ...evidence, explicit: evidence.explicit || kind !== 'listen' },
+      });
   }
   function rotateSlots(
     queue: Track[],
@@ -180,7 +236,16 @@ export function createPersonalWave(
     previous: Track[] = [],
     openings: Track[] = [],
   ) {
-    return orderWaveSlots(read, clock(), queue, slots, mood, previous, openings);
+    return orderWaveSlots(
+      read,
+      clock(),
+      queue,
+      slots,
+      mood,
+      previous,
+      openings,
+      bias.profile(entries.values(), mood),
+    );
   }
   function rotate(
     input: Track[],
@@ -206,6 +271,25 @@ export function createPersonalWave(
   }
   return {
     read,
+    remember,
+    configure: bias.configure,
+    resetSession: bias.reset,
+    adapt(queue: Track[], announced: number, mood: WaveMood) {
+      const slots = queue.flatMap((t, i) =>
+        i > announced && t.queueEntryRole === 'wave' ? [i] : [],
+      );
+      if (slots.length < 2) return queue;
+      const ordered = rotateSlots(queue, slots, mood);
+      const result = queue.slice();
+      slots.forEach((slot, i) => {
+        result[slot] = ordered[i];
+      });
+      return result;
+    },
+    styleBias: (mood: WaveMood) => [...bias.profile(entries.values(), mood).styles].slice(0, 64),
+    measurements,
+    unavailableIds,
+    markUnavailable,
     save,
     measure,
     flush,

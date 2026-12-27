@@ -3,7 +3,6 @@ import { t } from '../../i18n/locale';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDownToLine, Check, ExternalLink, Loader2, X } from 'lucide-react';
-import { platformBridge } from '../../bridge/platformBridge.ts';
 import { usePlaylistImport } from '../../hooks/usePlaylistImport.ts';
 import type { ImportSearchSource } from '../../types/playlistImport.ts';
 
@@ -205,33 +204,23 @@ export function ImportPlaylistModal({ onClose, onSaved }: Props) {
           )}
           {state.needsVkLogin && (
             <div className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm dark:border-zinc-700">
-              {platformBridge.canOpenVkImportWindow ? (
-                <>
-                  <p>
-                    {t(
-                      'Войдите на сайте VK в отдельном окне. После загрузки плейлиста окно закроется, а временная сессия будет удалена.',
-                    )}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPage(0);
-                      setName(null);
-                      void actions.load(url, true);
-                    }}
-                    className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 font-semibold dark:bg-zinc-800"
-                  >
-                    <ExternalLink size={16} />
-                    {t('Открыть VK и загрузить плейлист')}
-                  </button>
-                </>
-              ) : (
-                <p>
-                  {t(
-                    'Для этого плейлиста VK нужен вход. Перенесите его в SoSo Music на ПК, затем отправьте медиатеку на телефон через синхронизацию.',
-                  )}
-                </p>
-              )}
+              <p>
+                {t(
+                  'Войдите на сайте VK в отдельном окне. После загрузки плейлиста окно закроется, а временная сессия будет удалена.',
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setPage(0);
+                  setName(null);
+                  void actions.load(url);
+                }}
+                className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 font-semibold dark:bg-zinc-800"
+              >
+                <ExternalLink size={16} />
+                {t('Открыть VK и загрузить плейлист')}
+              </button>
             </div>
           )}
           {state.phase === 'loading' && (

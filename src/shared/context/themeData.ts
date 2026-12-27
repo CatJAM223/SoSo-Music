@@ -90,7 +90,6 @@ export interface ThemeOption {
   previewGradient: string;
   bgPreview: string;
   badge?: string;
-  desktopOnly?: boolean;
 }
 
 export const EASTER_EGG_THEME_OPTION: ThemeOption = {

@@ -483,6 +483,8 @@ fn execute(bytes: &[u8]) -> Option<Vec<u8>> {
         mood,
         previous_liked,
         novelty: discovery(mood, adjustment),
+        novelty_setting,
+        adjustment,
         familiarity_targets: novelty_setting
             .filter(|_| mood != 5)
             .map(|setting| familiarity_targets(mood, setting, adjustment)),

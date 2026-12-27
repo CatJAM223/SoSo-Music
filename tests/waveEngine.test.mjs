@@ -1,3 +1,4 @@
+import { waveMusicProfile } from '../src/shared/utils/waveMusicProfile.ts';
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -61,6 +62,50 @@ test('The main Wave engine filters a hidden collaborator and prioritizes the exp
     [solo.id],
   );
 });
+
+for (const source of ['soundcloud', 'youtube']) {
+  test(`Track mix uses the equivalent recording on ${source} or returns no batch`, async (t) => {
+    const youtube = source === 'youtube';
+    const seed = {
+      id: youtube ? 'sc_100' : 'yt_original123',
+      source: youtube ? 'soundcloud' : 'youtube',
+      title: 'Paper Lantern',
+      artist: { name: 'Birch' },
+      duration: 180,
+    };
+    const equivalent = { ...seed, source, id: youtube ? 'yt_match123456' : 'sc_101' };
+    const unrelated = {
+      ...equivalent,
+      id: youtube ? 'yt_other123456' : 'sc_102',
+      title: 'Another Song',
+    };
+    const fresh = {
+      ...equivalent,
+      id: youtube ? 'yt_fresh123456' : 'sc_103',
+      title: 'Distant Light',
+      artist: { name: 'Cedar' },
+    };
+    const results = [unrelated, equivalent];
+    const service = youtube ? YouTubeMusicService : SoundCloudService;
+    t.mock.method(service, 'search', async () => ({ data: results }));
+    const radio = t.mock.method(
+      service,
+      youtube ? 'getRadioTracks' : 'getRelatedTracks',
+      async (id) => (id === equivalent.id ? [equivalent, fresh] : []),
+    );
+    const request = () =>
+      WaveEngine.getWaveBatch('default', [seed], [], [], [], { source, mixSeedId: seed.id }, false);
+    assert.deepEqual(
+      (await request()).map((track) => track.id),
+      [fresh.id],
+    );
+    assert.equal(radio.mock.calls[0].arguments[0], equivalent.id);
+    const calls = radio.mock.callCount();
+    results.pop();
+    assert.deepEqual(await request(), []);
+    assert.equal(radio.mock.callCount(), calls);
+  });
+}
 
 test('Track mix refills from the selected radio even after its first candidates were heard', async (t) => {
   const track = (id, title, name) => ({
@@ -509,17 +554,8 @@ test('WaveEngine: getWaveBatch works correctly across distinct moods (energy, ch
     assert.ok(track.artist, 'Energy track must have an artist');
   }
   assert.ok(
-    queriesReceived.some(
-      (q) =>
-        q.includes('phonk') ||
-        q.includes('DVRST') ||
-        q.includes('Interworld') ||
-        q.includes('Kordhell') ||
-        q.includes('Nirvana') ||
-        q.includes('Гражданская') ||
-        q.includes('cupsize') ||
-        q.includes('shadowraze'),
-    ),
+    queriesReceived.length &&
+      queriesReceived.every((genre) => waveMusicProfile({ genre }).energy > 0),
   );
 
   // 2. Chill mood
@@ -532,18 +568,8 @@ test('WaveEngine: getWaveBatch works correctly across distinct moods (energy, ch
     assert.ok(track.artist, 'Chill track must have an artist');
   }
   assert.ok(
-    queriesReceived.some(
-      (q) =>
-        q.includes('snowfall') ||
-        q.includes('leadwave') ||
-        q.includes('antent') ||
-        q.includes('ambient') ||
-        q.includes('acoustic') ||
-        q.includes('reidenshi') ||
-        q.includes('empty') ||
-        q.includes('Стрыкало') ||
-        q.includes('акустика'),
-    ),
+    queriesReceived.length &&
+      queriesReceived.every((genre) => waveMusicProfile({ genre }).energy < 0),
   );
 
   // 3. Discover mood

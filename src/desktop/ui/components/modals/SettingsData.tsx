@@ -1,8 +1,12 @@
 import { t } from '../../../../shared/i18n/locale';
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { useAudioControls } from '../../../../shared/context/AudioContext';
 import { offlineCacheService } from '../../../../shared/services/offlineCacheService';
+import {
+  getDownloadOnLike,
+  setDownloadOnLike,
+} from '../../../../shared/services/offlineDownloadSettings';
 import { platformBridge } from '../../../../shared/bridge/platformBridge';
 import type { LanSyncSession } from '../../../../shared/types';
 import { createLanPairingPayload } from '../../../../shared/utils/lanSyncPairing';
@@ -23,6 +27,7 @@ type Props = {
 export function SettingsData({ active, cache, loadListeningStats }: Props) {
   const { cacheStats, loadCacheStats } = cache;
   const { refreshLikedTracks, refreshSavedAlbums, refreshFollowedArtists } = useAudioControls();
+  const [downloadOnLikeEnabled, setDownloadOnLikeEnabled] = useState(getDownloadOnLike);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<StatusFeedback | null>(null);
@@ -112,8 +117,6 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
     return () => clearTimeout(timer);
   }, [statusMessage]);
 
-  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
-
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [confirmCacheClear, setConfirmCacheClear] = useState(false);
   const cacheClearButton = useRef<HTMLButtonElement>(null);
@@ -124,6 +127,13 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
     cacheCleared.current = false;
     if (cacheClearButton.current?.disabled) cacheHeading.current?.focus();
   }, [confirmCacheClear]);
+
+  const handleToggleDownloadOnLike = () => {
+    const enabled = !downloadOnLikeEnabled;
+    setDownloadOnLike(enabled);
+    setDownloadOnLikeEnabled(enabled);
+  };
+
   const handleExportBackup = async () => {
     setIsExporting(true);
     setStatusMessage(null);
@@ -155,13 +165,13 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
     }
   };
 
-  // 2. Import Process Logic
-  const processImportData = async (jsonString: string) => {
+  const handleImportBackup = async () => {
     setIsImporting(true);
     setStatusMessage(null);
     try {
-      const res = await platformBridge.importDatabase(jsonString);
+      const res = await platformBridge.importDatabase();
       if (res.success) {
+        window.dispatchEvent(new CustomEvent('soso:playlists-updated'));
         await Promise.all([
           refreshLikedTracks(),
           refreshSavedAlbums(),
@@ -188,7 +198,7 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
         setStatusMessage({
           type: 'error',
           title: t('Ошибка импорта базы данных'),
-          details: res.error || res.message || t('Не удалось применить резервную копию.'),
+          details: res.message || res.error || t('Не удалось применить резервную копию.'),
         });
       }
     } catch (err: any) {
@@ -199,32 +209,7 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
       });
     } finally {
       setIsImporting(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
     }
-  };
-
-  // 3. Import File Handler
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (content) {
-        processImportData(content);
-      }
-    };
-    reader.onerror = () => {
-      setStatusMessage({
-        type: 'error',
-        title: t('Ошибка чтения файла'),
-        details: t('Не удалось прочитать выбранный файл.'),
-      });
-    };
-    reader.readAsText(file);
   };
 
   const handleClearCache = async () => {
@@ -347,17 +332,14 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
               >
                 {isExporting ? t('Сохраняем…') : t('Экспорт JSON')}
               </button>
-              <label className="settings-action settings-file-action">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleFileChange}
-                  disabled={isExporting || isImporting}
-                  aria-label={t('Загрузить файл базы')}
-                />
+              <button
+                type="button"
+                className="settings-action"
+                onClick={handleImportBackup}
+                disabled={isExporting || isImporting}
+              >
                 {isImporting ? t('Загружаем…') : t('Импорт JSON')}
-              </label>
+              </button>
             </div>
           </div>
         </section>
@@ -365,6 +347,22 @@ export function SettingsData({ active, cache, loadListeningStats }: Props) {
           <h4 ref={cacheHeading} tabIndex={-1}>
             {t('Хранилище')}
           </h4>
+          <div className="settings-row">
+            <div className="settings-row-copy">
+              <strong>{t('Скачивать треки при лайке')}</strong>
+              <p>{t('Сохранять новые понравившиеся треки для офлайн-прослушивания.')}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={downloadOnLikeEnabled}
+              aria-label={t('Скачивать треки при лайке')}
+              className={'settings-switch ' + (downloadOnLikeEnabled ? 'enabled' : '')}
+              onClick={handleToggleDownloadOnLike}
+            >
+              <span />
+            </button>
+          </div>
           <div className="settings-row">
             <div className="settings-row-copy">
               <strong>{t('Офлайн треки')}</strong>

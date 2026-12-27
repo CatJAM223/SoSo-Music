@@ -2,7 +2,7 @@ import { useLocale } from '../../../shared/i18n/useLocale';
 import { t } from '../../../shared/i18n/locale';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
-import { ArrowLeftRight, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, RotateCcw, Pause, Play, Square } from 'lucide-react';
 import type { MusicSource, WaveMood } from '../../../shared/types';
 import './WaveControl.css';
 
@@ -24,7 +24,7 @@ const records = [
   {
     id: 'default',
     label: 'Поток',
-    description: 'Поровну твоих треков и новых артистов в твоих жанрах.',
+    description: 'Знакомые песни и новые находки в твоих жанрах.',
     color: '#ffc260',
     ink: '#192b2d',
   },
@@ -45,14 +45,14 @@ const records = [
   {
     id: 'discover',
     label: 'Открытия',
-    description: '20% знакомого и 80% музыки в близких жанрах.',
+    description: 'Около 80% треков от новых для тебя артистов.',
     color: '#c0a5ec',
     ink: '#362054',
   },
   {
     id: 'mix',
     label: 'Микс',
-    description: 'Половина «Потока», половина «Открытий».',
+    description: 'Примерно поровну знакомых и новых артистов.',
     color: '#f1a4b7',
     ink: '#682c41',
   },
@@ -215,6 +215,14 @@ export function WaveControl({
             >
               {!exchange && <span className="wave-record" aria-hidden="true" />}
               <span className="wave-spindle" aria-hidden="true" />
+              {!exchange && (
+                <span className="wave-action" aria-hidden="true">
+                  {isLoading ? <Square /> : playing ? <Pause /> : <Play />}
+                </span>
+              )}
+              <span className="wave-action-hint" aria-hidden="true">
+                {toggleLabel}
+              </span>
               <span className="wave-arm" aria-hidden="true" />
             </button>
             <div className="wave-deck-controls">

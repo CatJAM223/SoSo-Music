@@ -88,7 +88,10 @@ test('Novelty changes the number of new artists near the start and respects Favo
   assert.ok(freshStarts('chill', 'fresh') > freshStarts('chill', 'familiar'));
   assert.ok(freshStarts('discover', 'familiar') > freshStarts('default', 'familiar'));
   const ids = (items) => items.map((track) => track.id);
-  assert.deepEqual(ids(run('favorites', 'fresh')), ids(run('favorites')));
+  const favorites = run('favorites', 'fresh');
+  assert.deepEqual(ids(favorites), ids(run('favorites', 'familiar')));
+  assert.deepEqual(ids(favorites), ids(run('favorites', 'balanced', { sequenceOffset: 1 })));
+  assert.ok(favorites.every((item) => item.waveFamiliarity === 'heard'));
 });
 
 test('Candidate duplicates preserve the same capped attribution regardless of arrival order', () => {

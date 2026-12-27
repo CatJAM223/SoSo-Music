@@ -72,6 +72,19 @@ export const english: Record<string, string> = {
   'Подключение заняло слишком много времени. Проверьте адрес и попробуйте снова.':
     'The connection timed out. Check the address and try again.',
   'Совместное прослушивание': 'Listen together',
+  'Плейлистов пока нет': 'No playlists yet',
+  'Нажмите «+», чтобы создать': 'Click + to create one',
+  'Выберите трек': 'Choose a track',
+  'Соберите общую очередь треков с друзьями': 'Build a shared queue with friends',
+  'Слушать вместе': 'Listen together',
+  'Трек, исполнитель или альбом': 'Track, artist or album',
+  'Фильтр медиатеки': 'Filter library',
+  'Не удалось загрузить жанры': 'Could not load genres',
+  'Список жанров пока пуст': 'No genres available yet',
+  'Не удалось загрузить медиатеку': 'Could not load your library',
+  'Не удалось обновить медиатеку': 'Could not update your library',
+  'Не удалось обновить сведения о медиатеке.': 'Could not update library details.',
+  'За последние 7 дней прослушиваний нет': 'No plays in the last 7 days',
   'Слушайте вместе': 'Listen together',
   'Одна комната, одна очередь и любимая музыка. Создайте свою комнату или присоединитесь к друзьям.':
     'One room, one queue and your favorite music. Create a room or join your friends.',
@@ -421,8 +434,6 @@ export const english: Record<string, string> = {
   'Ошибка импорта базы данных': 'Database import failed',
   'Не удалось применить резервную копию.': "Couldn't restore the backup.",
   'Сбой импорта': 'Import failed',
-  'Ошибка чтения файла': 'File read error',
-  'Не удалось прочитать выбранный файл.': "Couldn't read the selected file.",
   'Не удалось удалить скачанные треки. Попробуйте ещё раз.':
     "Couldn't delete downloaded tracks. Try again.",
   'Офлайн кэш очищен': 'Offline cache cleared',
@@ -501,10 +512,12 @@ export const english: Record<string, string> = {
   Медиатека: 'Library',
   'Сохраняем…': 'Saving…',
   'Экспорт JSON': 'Export JSON',
-  'Загрузить файл базы': 'Load database file',
   'Загружаем…': 'Loading…',
   'Импорт JSON': 'Import JSON',
   Хранилище: 'Storage',
+  'Скачивать треки при лайке': 'Download tracks when liked',
+  'Сохранять новые понравившиеся треки для офлайн-прослушивания.':
+    'Save newly liked tracks for offline listening.',
   'Офлайн треки': 'Offline tracks',
   'сохранено ·': 'saved ·',
   занято: 'used',
@@ -657,21 +670,21 @@ export const english: Record<string, string> = {
   Название: 'Title',
   Длительность: 'Duration',
   Поток: 'Flow',
-  'Поровну твоих треков и новых артистов в твоих жанрах.':
-    'Your tracks and new artists in your genres, 50/50.',
+  'Знакомые песни и новые находки в твоих жанрах.':
+    'Familiar songs and new finds in your favorite genres.',
   'Слушать поток': 'Listen to Flow',
   Бодрое: 'Energy',
   'Самые энергичные жанры из твоей музыки.': 'The most energetic genres in your library.',
   'Добавить энергии': 'Add some energy',
   Открытия: 'Discover',
-  '20% знакомого и 80% музыки в близких жанрах.': '20% familiar music and 80% in related genres.',
+  'Около 80% треков от новых для тебя артистов.': 'About 80% of tracks are by artists new to you.',
   'Открывать новое': 'Discover new music',
   Сброс: 'Reset',
   'Заново собрать подборку. Избранное сохранится.':
     'Build a fresh selection. Your favorites are kept.',
   'Собрать заново': 'Start fresh',
   Микс: 'Mix',
-  'Половина «Потока», половина «Открытий».': 'Half Flow, half Discover.',
+  'Примерно поровну знакомых и новых артистов.': 'A roughly even mix of familiar and new artists.',
   'Перемешать волну': 'Shuffle My Wave',
   Спокойное: 'Chill',
   'Твои треки и находки в самых спокойных жанрах.':
@@ -1027,8 +1040,6 @@ export const english: Record<string, string> = {
   'Войдите на сайте VK в отдельном окне. После загрузки плейлиста окно закроется, а временная сессия будет удалена.':
     'Sign in to VK in a separate window. It will close after the playlist loads, and the temporary session will be removed.',
   'Открыть VK и загрузить плейлист': 'Open VK and load playlist',
-  'Для этого плейлиста VK нужен вход. Перенесите его в SoSo Music на ПК, затем отправьте медиатеку на телефон через синхронизацию.':
-    'This VK playlist requires sign-in. Import it in SoSo Music on your PC, then send the library to your phone using sync.',
   'Войдите в открывшемся окне VK. После входа список треков загрузится автоматически.':
     'Sign in in the VK window. The track list will load automatically.',
   'Загрузка списка треков…': 'Loading track list…',

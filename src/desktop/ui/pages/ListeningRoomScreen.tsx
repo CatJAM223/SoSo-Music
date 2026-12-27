@@ -311,20 +311,9 @@ export function ListeningRoomScreen({
         <>
           {!form && (
             <div className="room-hero">
-              <div className="room-orbit" aria-hidden="true">
-                <span />
-                <span />
-                <div>
-                  <Headphones size={43} />
-                </div>
-                <UsersRound size={21} className="room-orbit-friend" />
-              </div>
+              <Headphones className="room-headphones" size={40} aria-hidden="true" />
               <h2>{t('Слушайте вместе')}</h2>
-              <p>
-                {t(
-                  'Одна комната, одна очередь и любимая музыка. Создайте свою комнату или присоединитесь к друзьям.',
-                )}
-              </p>
+              <p>{t('Соберите общую очередь треков с друзьями')}</p>
             </div>
           )}
           {!form ? (

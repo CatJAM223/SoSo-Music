@@ -30,6 +30,7 @@ export interface PlaybackEngineDependencies {
     mood?: WaveMood,
   ) => number | undefined;
   observeWavePlayback: (track: Track, playedSeconds: number) => void;
+  personalListen?: (track: Track, kind: 'return' | 'listen') => void;
   observeWaveQuality?: (track: Track, event: WaveQualityEvent) => void;
   volumeRef: ValueRef<number>;
   isMutedRef: ValueRef<boolean>;
